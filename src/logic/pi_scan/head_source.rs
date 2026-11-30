@@ -11,7 +11,7 @@ pub const MAX_SOURCE_REDIRECTS: usize = 5;
 /// What: A validated source locator with complete or explicitly incomplete identity.
 ///
 /// Inputs:
-/// - Static HTTPS URL or `git+https` URL.
+/// - Static HTTPS URL, `git+https` URL, or scheme-less recipe file name.
 ///
 /// Output:
 /// - Transport-specific immutable policy representation.
@@ -40,6 +40,11 @@ pub enum SourceLocator {
         repository_url: String,
         /// Fully qualified branch/tag ref or `HEAD`.
         reference: String,
+    },
+    /// File shipped inside the recipe itself, named without a URL scheme.
+    RecipeLocal {
+        /// Exact source declaration retained for provenance.
+        declaration: String,
     },
     /// Syntactically valid but unsupported source.
     Incomplete {
@@ -80,14 +85,18 @@ impl std::error::Error for SourcePolicyError {}
 /// - `declaration`: Locator text after any `name::` prefix is removed.
 ///
 /// Output:
-/// - Static HTTPS, immutable Git HTTPS, or explicit incomplete policy state.
+/// - Static HTTPS, immutable Git HTTPS, recipe-local file, or explicit incomplete policy state.
 ///
 /// Details:
+/// - A locator without `://` is a file makepkg takes from the recipe directory.
 /// - Unsupported schemes and mutable Git refs are represented as incomplete rather than fabricated.
 #[must_use]
 pub fn classify_source_locator(declaration: &str) -> SourceLocator {
     if let Some(git_url) = declaration.strip_prefix("git+") {
         return classify_git_locator(declaration, git_url);
+    }
+    if !declaration.contains("://") {
+        return classify_recipe_local_locator(declaration);
     }
     match validate_https_url(declaration, false) {
         Ok(url) => SourceLocator::StaticHttps { url },
@@ -95,6 +104,32 @@ pub fn classify_source_locator(declaration: &str) -> SourceLocator {
             declaration: declaration.to_string(),
             reason: error.reason,
         },
+    }
+}
+
+/// What: Classify a scheme-less locator that makepkg resolves from the recipe directory.
+///
+/// Inputs:
+/// - `declaration`: Locator text without a `://` scheme separator.
+///
+/// Output:
+/// - `RecipeLocal`, or `Incomplete` when the path is absolute, uses `..`, or uses backslashes.
+///
+/// Details:
+/// - makepkg looks such files up by their basename next to the PKGBUILD; declarations that
+///   reach outside the recipe are refused rather than silently mapped to a basename.
+fn classify_recipe_local_locator(declaration: &str) -> SourceLocator {
+    let escapes = declaration.starts_with('/')
+        || declaration.contains('\\')
+        || declaration.split('/').any(|component| component == "..");
+    if escapes {
+        return SourceLocator::Incomplete {
+            declaration: declaration.to_string(),
+            reason: "local source path points outside the recipe".to_string(),
+        };
+    }
+    SourceLocator::RecipeLocal {
+        declaration: declaration.to_string(),
     }
 }
 

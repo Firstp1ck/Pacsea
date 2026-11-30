@@ -866,6 +866,45 @@ fn single_details_section_is_package_labeled_and_readable() {
     );
 }
 
+/// What: Verify local-source limitations render in plain language.
+///
+/// Inputs:
+/// - Coverage limitations for a local source missing from the recipe and one escaping it.
+///
+/// Output:
+/// - Details name each file with a readable explanation and hide the raw scanner wording.
+#[test]
+fn local_source_limitations_are_readable() {
+    let mut app = AppState {
+        app_mode: AppMode::PiScan,
+        ..AppState::default()
+    };
+    load_english(&mut app);
+    let mut result = display_result("local", 1);
+    result.validated.coverage = Coverage::Incomplete;
+    result.validated.limitations = vec![
+        "source `fix.patch` is Incomplete: `fix.patch` is listed as a local recipe file but the recipe does not contain it"
+            .to_string(),
+        "source `escape.patch` is Incomplete: ../escape.patch is unsupported: local source path points outside the recipe"
+            .to_string(),
+    ];
+    app.pi_scan.results.push(result);
+    app.pi_scan.set_view(PiScanView::Details);
+    assert!(app.pi_scan.toggle_result_expansion(0));
+
+    let rendered = render_text(&mut app, 160, 45);
+    for expected in [
+        "`fix.patch` is named as a file in the package recipe, but the recipe does not include it.",
+        "`escape.patch` points to a file outside the package recipe, so it was not inspected.",
+    ] {
+        assert!(
+            rendered.contains(expected),
+            "missing {expected:?}: {rendered:?}"
+        );
+    }
+    assert!(!rendered.contains("is unsupported"), "{rendered:?}");
+}
+
 /// Verify dry-run queue action requests bounded acquisition without local queue mutation.
 #[test]
 fn dry_run_target_action_creates_preview_without_queue_mutation() {

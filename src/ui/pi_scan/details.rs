@@ -529,6 +529,20 @@ fn humanize_limitation(app: &AppState, limitation: &str) -> String {
             },
         );
     }
+    if limitation.contains("local recipe file but the recipe does not contain it") {
+        return subject_limitation(
+            app,
+            limitation,
+            "app.pi_scan.details.limit_local_source_missing",
+        );
+    }
+    if limitation.contains("local source path points outside the recipe") {
+        return subject_limitation(
+            app,
+            limitation,
+            "app.pi_scan.details.limit_local_source_escapes",
+        );
+    }
     if limitation.contains("archive entry-count limit exceeded")
         || limitation.contains("exceeded the archive entry-count limit")
     {
@@ -556,6 +570,30 @@ fn humanize_limitation(app: &AppState, limitation: &str) -> String {
         );
     }
     limitation.to_string()
+}
+
+/// What: Explain a limitation that names one source file, falling back to a generic sentence.
+///
+/// Inputs:
+/// - `app`: Application state used for localized explanations.
+/// - `limitation`: Exact limitation text.
+/// - `key_prefix`: i18n key for the generic sentence; `{key_prefix}_subject` follows the name.
+///
+/// Output:
+/// - `` `name` <subject sentence>`` when a name is found, otherwise the generic sentence.
+///
+/// Details:
+/// - Shares the subject extraction used by the other per-file explanations.
+fn subject_limitation(app: &AppState, limitation: &str, key_prefix: &str) -> String {
+    limitation_subject(limitation).map_or_else(
+        || crate::i18n::t(app, key_prefix),
+        |subject| {
+            format!(
+                "`{subject}` {}",
+                crate::i18n::t(app, &format!("{key_prefix}_subject"))
+            )
+        },
+    )
 }
 
 /// What: Extract a source or archive subject from a validated limitation.

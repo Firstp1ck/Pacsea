@@ -1752,6 +1752,8 @@ struct SourceContext<'a> {
     manifest: Vec<ManifestEntry>,
     /// Mutable Git refs resolved during advisory acquisition.
     mutable_sources: Vec<MutableSourceIdentity>,
+    /// Recipe snapshot manifest, used to confirm files that local sources name.
+    recipe_manifest: &'a CanonicalManifest,
 }
 
 /// What: Acquire the immutable recipe and every declared source for one frozen commit.
@@ -1874,6 +1876,7 @@ fn acquire_package_inner(
         &mut seams,
         &workspace,
         &recipe.srcinfo,
+        &recipe.manifest,
         DownloadBudget {
             used: recipe.fetched_bytes,
         },
@@ -2105,6 +2108,7 @@ fn acquire_sources(
     seams: &mut Seams<'_>,
     workspace: &EphemeralWorkspace,
     srcinfo: &SrcInfo,
+    recipe_manifest: &CanonicalManifest,
     mut budget: DownloadBudget,
     limits: AcquisitionLimits,
     coverage: &mut Vec<String>,
@@ -2124,6 +2128,7 @@ fn acquire_sources(
         analyzed_bytes: 0,
         manifest: Vec::new(),
         mutable_sources: Vec::new(),
+        recipe_manifest,
     };
     let mut outcomes = Vec::new();
     let mut analyzed = Vec::new();
@@ -2316,6 +2321,53 @@ fn acquire_one_source(
             &reference,
         ),
         SourceLocator::StaticHttps { url } => acquire_static_source(seams, context, source, &url),
+        SourceLocator::RecipeLocal { .. } => (recipe_local_source(context, source), Vec::new()),
+    }
+}
+
+/// What: Classify a source that names a file shipped inside the recipe.
+///
+/// Inputs:
+/// - `context`: Source context carrying the recipe manifest and mandatory signatures.
+/// - `source`: Declared source whose locator has no URL scheme.
+///
+/// Output:
+/// - `Complete` when the recipe snapshot contains the effective name, otherwise `Incomplete`.
+///
+/// Details:
+/// - makepkg reads such files from the PKGBUILD directory by effective name, and the recipe
+///   snapshot already scans them, so nothing is downloaded or copied.
+/// - A file that must pass detached-signature verification stays incomplete because local
+///   signatures are not verified.
+fn recipe_local_source(context: &SourceContext<'_>, source: &RecipeSource) -> SourceOutcome {
+    let name = &source.effective_name;
+    let Some(entry) = context.recipe_manifest.find_entry(RECIPE_CATEGORY, name) else {
+        return incomplete_source(
+            source,
+            vec![format!(
+                "`{name}` is listed as a local recipe file but the recipe does not contain it"
+            )],
+        );
+    };
+    if context.required_signatures.contains(name) {
+        return incomplete_source(
+            source,
+            vec![format!(
+                "`{name}` is a local recipe file with a detached signature, which Pi Scan does not verify"
+            )],
+        );
+    }
+    SourceOutcome {
+        declaration: source.value.clone(),
+        effective_name: name.clone(),
+        status: AcquisitionStatus::Complete,
+        redirect_chain: Vec::new(),
+        address_provenance: Vec::new(),
+        bytes: entry.size_bytes,
+        signature: SignatureStatus::NotRequired,
+        reasons: vec![format!(
+            "`{name}` is a local recipe file covered by the recipe snapshot"
+        )],
     }
 }
 

@@ -700,6 +700,115 @@ fn ws8_recipe_fetch_is_storage_bounded_and_charged_to_the_package() {
     );
 }
 
+/// What: Verify local recipe files in `source=()` count as covered by the recipe snapshot.
+///
+/// Inputs:
+/// - A recipe shipping `fix.patch` and `renamed.patch`, declared as `fix.patch` and
+///   `renamed.patch::upstream.patch`.
+///
+/// Output:
+/// - Both sources are `Complete`, nothing is downloaded, and the package is `Complete`.
+///
+/// Details:
+/// - Regression: bare names were parsed as malformed URLs, so any package with a local patch
+///   could never be complete.
+#[test]
+fn ws8_local_recipe_sources_are_covered_by_the_recipe_snapshot() {
+    let temp = tempfile::tempdir().expect("temp parent");
+    let srcinfo = "pkgbase = demo\npkgname = demo\nsource = fix.patch\nsource = renamed.patch::upstream.patch\nsha256sums = SKIP\nsha256sums = SKIP\n";
+    let recipe = tar_bytes(&[
+        (".SRCINFO", srcinfo.as_bytes()),
+        ("fix.patch", b"--- a\n+++ b\n"),
+        ("renamed.patch", b"--- c\n+++ d\n"),
+    ]);
+    let mut git = FakeGit::with_recipe(recipe);
+    let mut http = FakeHttp {
+        scripted: VecDeque::new(),
+        seen: Vec::new(),
+    };
+    let outcome = acquire_package(
+        &request("scan-local", false),
+        temp.path(),
+        Path::new("/usr/bin/git"),
+        &mut http,
+        &mut PublicResolver,
+        &mut git,
+        &mut UnavailableSignatureVerifier,
+    )
+    .expect("acquisition completes");
+
+    assert!(http.seen.is_empty(), "local files are never downloaded");
+    for source in &outcome.provenance.sources {
+        assert_eq!(
+            source.status,
+            AcquisitionStatus::Complete,
+            "{}: {:?}",
+            source.effective_name,
+            source.reasons
+        );
+    }
+    assert_eq!(outcome.status, AcquisitionStatus::Complete);
+}
+
+/// What: Verify missing or escaping local sources stay incomplete with an accurate reason.
+///
+/// Inputs:
+/// - `missing.patch` absent from the recipe, `../escape.patch`, and `/etc/passwd`.
+///
+/// Output:
+/// - Each source is `Incomplete`; the missing one says the recipe does not contain it, and
+///   the escaping ones say the path leaves the recipe.
+#[test]
+fn ws8_missing_or_escaping_local_sources_are_incomplete() {
+    let temp = tempfile::tempdir().expect("temp parent");
+    let srcinfo = "pkgbase = demo\npkgname = demo\nsource = missing.patch\nsource = ../escape.patch\nsource = /etc/passwd\nsha256sums = SKIP\nsha256sums = SKIP\nsha256sums = SKIP\n";
+    let recipe = tar_bytes(&[
+        (".SRCINFO", srcinfo.as_bytes()),
+        ("escape.patch", b"x"),
+        ("passwd", b"x"),
+    ]);
+    let mut git = FakeGit::with_recipe(recipe);
+    let mut http = FakeHttp {
+        scripted: VecDeque::new(),
+        seen: Vec::new(),
+    };
+    let outcome = acquire_package(
+        &request("scan-local-missing", false),
+        temp.path(),
+        Path::new("/usr/bin/git"),
+        &mut http,
+        &mut PublicResolver,
+        &mut git,
+        &mut UnavailableSignatureVerifier,
+    )
+    .expect("acquisition completes");
+
+    let sources = &outcome.provenance.sources;
+    assert!(
+        sources
+            .iter()
+            .all(|source| source.status == AcquisitionStatus::Incomplete)
+    );
+    assert!(
+        sources[0]
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("recipe does not contain")),
+        "{:?}",
+        sources[0].reasons
+    );
+    for escaping in &sources[1..] {
+        assert!(
+            escaping
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("outside the recipe")),
+            "{:?}",
+            escaping.reasons
+        );
+    }
+}
+
 #[test]
 fn ws8_dry_run_publishes_no_root_and_leaves_no_workspace() {
     let temp = tempfile::tempdir().expect("temp parent");

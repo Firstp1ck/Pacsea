@@ -437,6 +437,10 @@ hu-HU:
         limit_no_tool_reads: "The model did not successfully read any package file, so this result is not a full review." # TODO: translate to Hungarian
         limit_incomplete_address: "A source file could not be inspected because its download address is incomplete." # TODO: translate to Hungarian
         limit_incomplete_address_subject: "could not be inspected because its download address is incomplete." # TODO: translate to Hungarian
+        limit_local_source_missing: "A file named in the package recipe is missing from the recipe, so it could not be inspected." # TODO: translate to Hungarian
+        limit_local_source_missing_subject: "is named as a file in the package recipe, but the recipe does not include it." # TODO: translate to Hungarian
+        limit_local_source_escapes: "A source file points outside the package recipe, so it was not inspected." # TODO: translate to Hungarian
+        limit_local_source_escapes_subject: "points to a file outside the package recipe, so it was not inspected." # TODO: translate to Hungarian
         limit_archive_too_large: "A source archive was only partially checked because it contains too many files." # TODO: translate to Hungarian
         limit_archive_too_large_subject: "was only partially checked because the archive contains too many files." # TODO: translate to Hungarian
         limit_unsupported_entry: "The package archive contains an unsupported entry." # TODO: translate to Hungarian
