@@ -9,6 +9,7 @@ use crate::logic::pi_scan::acquisition::{
     AcquisitionError, AddressResolver, AurRpcData, HttpFetcher, HttpRequest, HttpResponse,
 };
 use crate::logic::pi_scan::head_source::{validate_https_url, validate_public_addresses};
+use crate::util::network::IpPreference;
 use futures::StreamExt as _;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -39,6 +40,8 @@ const MAX_AUR_RPC_URI_BYTES: usize = 4_000;
 pub struct SystemNetworkAdapter {
     /// Explicit credential-free HTTPS proxy, or direct-only when absent.
     proxy: Option<String>,
+    /// Address-family policy applied to every resolved hop.
+    ip_preference: IpPreference,
 }
 
 impl SystemNetworkAdapter {
@@ -53,7 +56,27 @@ impl SystemNetworkAdapter {
     /// - No client is cached, preventing DNS pins from leaking across hops or hosts.
     #[must_use]
     pub const fn new() -> Self {
-        Self { proxy: None }
+        Self {
+            proxy: None,
+            ip_preference: IpPreference::System,
+        }
+    }
+
+    /// What: Return this adapter with an explicit address-family policy.
+    ///
+    /// Inputs:
+    /// - `ip_preference`: Policy every hop resolved through this adapter follows.
+    ///
+    /// Output:
+    /// - The same adapter carrying the policy.
+    ///
+    /// Details:
+    /// - Production callers pass `configured_ip_preference()`; acquisition itself never reads
+    ///   the process-wide setting, so tests stay independent of `settings.conf`.
+    #[must_use]
+    pub const fn with_ip_preference(mut self, ip_preference: IpPreference) -> Self {
+        self.ip_preference = ip_preference;
+        self
     }
 
     /// Construct an adapter with one validated credential-free HTTPS proxy.
@@ -63,7 +86,10 @@ impl SystemNetworkAdapter {
     pub fn with_https_proxy(proxy: &str) -> Result<Self, AcquisitionError> {
         let proxy =
             validate_https_url(proxy, false).map_err(|error| network_error(proxy, error.reason))?;
-        Ok(Self { proxy: Some(proxy) })
+        Ok(Self {
+            proxy: Some(proxy),
+            ip_preference: IpPreference::System,
+        })
     }
 
     /// What: Resolve one HTTPS host under a bounded deadline.
@@ -232,6 +258,10 @@ impl AddressResolver for SystemNetworkAdapter {
             Self::resolve_async(host.to_string(), port, timeout.min(Duration::from_secs(15))),
             host,
         )
+    }
+
+    fn ip_preference(&self) -> IpPreference {
+        self.ip_preference
     }
 }
 

@@ -258,7 +258,11 @@ impl IsolatedSignatureVerifier {
     /// - Tool paths are resolved once; every invocation uses the resulting direct path.
     #[must_use]
     pub fn production(workspace_parent: PathBuf) -> Self {
-        Self::production_with_network(workspace_parent, SystemNetworkAdapter::new())
+        Self::production_with_network(
+            workspace_parent,
+            SystemNetworkAdapter::new()
+                .with_ip_preference(crate::util::network::configured_ip_preference()),
+        )
     }
 
     /// Construct a production verifier using the scanner's explicit network policy.

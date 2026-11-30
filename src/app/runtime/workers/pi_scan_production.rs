@@ -282,12 +282,13 @@ impl ProductionOrchestrationAdapter {
 
     /// Build the direct-only or explicitly proxied adapter from validated network policy.
     fn network(&self) -> Result<SystemNetworkAdapter, String> {
-        self.config.https_proxy.as_deref().map_or_else(
+        let adapter = self.config.https_proxy.as_deref().map_or_else(
             || Ok(SystemNetworkAdapter::new()),
             |proxy| {
                 SystemNetworkAdapter::with_https_proxy(proxy).map_err(|error| error.to_string())
             },
-        )
+        )?;
+        Ok(adapter.with_ip_preference(crate::util::network::configured_ip_preference()))
     }
 
     /// Run one production Git invocation through direct-only or explicit proxy policy.

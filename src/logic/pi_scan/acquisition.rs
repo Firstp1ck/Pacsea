@@ -46,6 +46,7 @@ use crate::logic::pi_scan::source::{
     AcquisitionStatus, ArchiveFormat, ArchiveLimits, InspectionReport, SignatureStatus,
     evaluate_integrity, inspect_source,
 };
+use crate::util::network::IpPreference;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -327,6 +328,20 @@ pub trait AddressResolver {
         _timeout: Duration,
     ) -> Result<Vec<IpAddr>, AcquisitionError> {
         self.resolve(host, port)
+    }
+
+    /// What: Address-family policy applied to this resolver's answers before contact.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - The `network_ip_preference` policy every hop resolved through this seam follows.
+    ///
+    /// Details:
+    /// - Defaults to [`IpPreference::System`] so test doubles never depend on the developer's
+    ///   `settings.conf`. The production adapter returns the policy its builder set.
+    fn ip_preference(&self) -> IpPreference {
+        IpPreference::System
     }
 }
 
@@ -1393,13 +1408,18 @@ pub fn download_static_source(
     for _ in 0..=MAX_SOURCE_REDIRECTS {
         let dns_timeout = remaining_download_time(timeout, started_at, &current)?;
         let mut address = verify_public_destination(resolver, &current, dns_timeout)?;
+        let candidates =
+            policy_ordered_addresses(&address.resolved_addresses, resolver.ip_preference());
         chain.push(current.clone());
         let response = fetch_from_validated_addresses(
             http,
             &current,
-            max_bytes,
-            timeout,
-            started_at,
+            &candidates,
+            DownloadDeadline {
+                max_bytes,
+                timeout,
+                started_at,
+            },
             &mut address,
         )?;
         provenance.push(address);
@@ -1434,14 +1454,24 @@ pub fn download_static_source(
     })
 }
 
+/// Byte cap and shared wall-clock budget of one complete redirected download.
+#[derive(Debug, Clone, Copy)]
+struct DownloadDeadline {
+    /// Hard response-body cap.
+    max_bytes: u64,
+    /// Whole-download timeout shared by redirects and address attempts.
+    timeout: Duration,
+    /// Start of the complete download operation.
+    started_at: Instant,
+}
+
 /// What: Try each fully validated DNS address within one shared download deadline.
 ///
 /// Inputs:
 /// - `http`: Bounded HTTPS transport.
 /// - `url`: Canonical HTTPS URL for the current hop.
-/// - `max_bytes`: Hard response-body cap.
-/// - `timeout`: Whole-download timeout shared by redirects and address attempts.
-/// - `started_at`: Start of the complete download operation.
+/// - `candidates`: Validated addresses in `network_ip_preference` order.
+/// - `deadline`: Byte cap and whole-download deadline.
 /// - `provenance`: Validated answer set whose successful pin is updated in place.
 ///
 /// Output:
@@ -1449,23 +1479,22 @@ pub fn download_static_source(
 ///
 /// Details:
 /// - Every candidate passed public-address validation before this function runs. Transport errors
-///   advance to the next answer, while the remaining deadline prevents unbounded fallback delay.
+///   advance to the next candidate, while the remaining deadline prevents unbounded fallback
+///   delay. Addresses the policy filtered out are never contacted.
 fn fetch_from_validated_addresses(
     http: &mut dyn HttpFetcher,
     url: &str,
-    max_bytes: u64,
-    timeout: Duration,
-    started_at: Instant,
+    candidates: &[IpAddr],
+    deadline: DownloadDeadline,
     provenance: &mut AddressProvenance,
 ) -> Result<HttpResponse, AcquisitionError> {
-    let candidates = provenance.resolved_addresses.clone();
     let mut last_failure = None;
-    for pinned_address in &candidates {
-        let request_timeout = remaining_download_time(timeout, started_at, url)?;
+    for pinned_address in candidates {
+        let request_timeout = remaining_download_time(deadline.timeout, deadline.started_at, url)?;
         let request = HttpRequest {
             url: url.to_string(),
             pinned_address: *pinned_address,
-            max_bytes,
+            max_bytes: deadline.max_bytes,
             timeout: request_timeout,
         };
         match http.fetch(&request) {
@@ -1557,17 +1586,16 @@ fn verify_public_destination(
         url: url.to_string(),
         reason: error.reason,
     })?;
-    let preference = crate::util::network::configured_ip_preference();
-    let pinned_address = select_pinned_address(&addresses, port, preference).ok_or_else(|| {
-        AcquisitionError::Network {
+    let preference = resolver.ip_preference();
+    let pinned_address =
+        select_pinned_address(&addresses, preference).ok_or_else(|| AcquisitionError::Network {
             url: url.to_string(),
             reason: format!(
                 "no address of the family allowed by network_ip_preference = {}; \
                  change network_ip_preference in settings.conf",
                 preference.as_config_key()
             ),
-        }
-    })?;
+        })?;
     Ok(AddressProvenance {
         host,
         resolved_addresses: addresses,
@@ -1575,32 +1603,45 @@ fn verify_public_destination(
     })
 }
 
-/// What: Choose the validated address one Pi Scan hop connects to.
+/// What: Choose the validated address one Pi Scan Git hop connects to.
 ///
 /// Inputs:
 /// - `addresses`: Sorted, deduplicated addresses that already passed the public-address policy.
-/// - `port`: Destination port, needed by the shared ordering helper.
-/// - `preference`: The configured `network_ip_preference`.
+/// - `preference`: The caller-supplied `network_ip_preference`.
 ///
 /// Output:
 /// - The first address in policy order, or `None` when an only-mode removes every address.
 ///
 /// Details:
-/// - Reuses `order_addresses` so Pi Scan honors the same policy as Pacsea's other clients.
 /// - `System` keeps the earlier choice of the first sorted address. Sorting is what dedup
 ///   needs, so the resolver's own order is no longer available here.
-fn select_pinned_address(
-    addresses: &[IpAddr],
-    port: u16,
-    preference: crate::util::network::IpPreference,
-) -> Option<IpAddr> {
+fn select_pinned_address(addresses: &[IpAddr], preference: IpPreference) -> Option<IpAddr> {
+    policy_ordered_addresses(addresses, preference)
+        .first()
+        .copied()
+}
+
+/// What: Order validated addresses by `network_ip_preference` for connection attempts.
+///
+/// Inputs:
+/// - `addresses`: Addresses that already passed the public-address policy.
+/// - `preference`: Address-family policy for this hop.
+///
+/// Output:
+/// - Addresses to try, in order; only-modes drop the other family entirely.
+///
+/// Details:
+/// - Reuses `order_addresses` so Pi Scan honors the same policy as Pacsea's other clients.
+///   The port is irrelevant to ordering, so a placeholder is used for the socket form.
+fn policy_ordered_addresses(addresses: &[IpAddr], preference: IpPreference) -> Vec<IpAddr> {
     let sockets = addresses
         .iter()
-        .map(|address| std::net::SocketAddr::new(*address, port))
+        .map(|address| std::net::SocketAddr::new(*address, 0))
         .collect();
     crate::util::network::order_addresses(sockets, preference)
-        .first()
+        .iter()
         .map(std::net::SocketAddr::ip)
+        .collect()
 }
 
 /// Accumulated per-package download accounting.
@@ -2970,6 +3011,89 @@ mod tests {
         );
     }
 
+    /// Resolver returning one IPv4 and one IPv6 public address under a fixed policy.
+    struct DualStackResolver {
+        /// Policy reported to the acquisition layer.
+        preference: crate::util::network::IpPreference,
+    }
+
+    impl AddressResolver for DualStackResolver {
+        fn resolve(&mut self, _host: &str, _port: u16) -> Result<Vec<IpAddr>, AcquisitionError> {
+            Ok(vec![
+                dual_stack_ipv6(),
+                IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+            ])
+        }
+
+        fn ip_preference(&self) -> crate::util::network::IpPreference {
+            self.preference
+        }
+    }
+
+    /// Public IPv6 address used by the dual-stack resolver.
+    fn dual_stack_ipv6() -> IpAddr {
+        IpAddr::V6(std::net::Ipv6Addr::new(
+            0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111,
+        ))
+    }
+
+    /// Fetcher refusing every address so the full attempt order is observable.
+    #[derive(Default)]
+    struct RefuseEveryAddressHttp {
+        /// Pinned addresses attempted in order.
+        seen: Vec<IpAddr>,
+    }
+
+    impl HttpFetcher for RefuseEveryAddressHttp {
+        fn fetch(&mut self, request: &HttpRequest) -> Result<HttpResponse, AcquisitionError> {
+            self.seen.push(request.pinned_address);
+            Err(AcquisitionError::Network {
+                url: request.url.clone(),
+                reason: "simulated connect failure".to_string(),
+            })
+        }
+    }
+
+    #[test]
+    /// What: HTTPS attempts follow `network_ip_preference` across every validated address.
+    ///
+    /// Inputs:
+    /// - A dual-stack answer set and a transport that refuses every address.
+    ///
+    /// Output:
+    /// - `system` keeps sorted order, `prefer_ipv6` tries IPv6 first, and the only-modes never
+    ///   contact the other family.
+    ///
+    /// Details:
+    /// - Provenance still records the complete validated answer set.
+    fn download_attempts_follow_network_ip_preference() {
+        use crate::util::network::IpPreference;
+        let ipv4 = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
+        let ipv6 = dual_stack_ipv6();
+        let cases = [
+            (IpPreference::System, vec![ipv4, ipv6]),
+            (IpPreference::PreferIpv6, vec![ipv6, ipv4]),
+            (IpPreference::Ipv6Only, vec![ipv6]),
+            (IpPreference::Ipv4Only, vec![ipv4]),
+        ];
+        for (preference, expected) in cases {
+            let mut http = RefuseEveryAddressHttp::default();
+            let error = download_static_source(
+                &mut http,
+                &mut DualStackResolver { preference },
+                "https://example.com/file.tar.gz",
+                MAX_SOURCE_BYTES,
+                Duration::from_secs(5),
+            )
+            .expect_err("every address refuses");
+            assert_eq!(http.seen, expected, "{preference:?}");
+            assert!(
+                error.to_string().contains("validated DNS address"),
+                "{error}"
+            );
+        }
+    }
+
     #[test]
     fn redirects_are_bounded_and_recorded() {
         let mut http = FakeHttp {
@@ -3083,28 +3207,25 @@ mod tests {
         let both = [ipv4, ipv6];
 
         assert_eq!(
-            select_pinned_address(&both, 443, IpPreference::System),
+            select_pinned_address(&both, IpPreference::System),
             Some(ipv4)
         );
         assert_eq!(
-            select_pinned_address(&both, 443, IpPreference::Ipv4Only),
+            select_pinned_address(&both, IpPreference::Ipv4Only),
             Some(ipv4)
         );
         assert_eq!(
-            select_pinned_address(&both, 443, IpPreference::PreferIpv6),
+            select_pinned_address(&both, IpPreference::PreferIpv6),
             Some(ipv6)
         );
         assert_eq!(
-            select_pinned_address(&both, 443, IpPreference::Ipv6Only),
+            select_pinned_address(&both, IpPreference::Ipv6Only),
             Some(ipv6)
         );
         assert_eq!(
-            select_pinned_address(&[ipv4], 443, IpPreference::PreferIpv6),
+            select_pinned_address(&[ipv4], IpPreference::PreferIpv6),
             Some(ipv4)
         );
-        assert_eq!(
-            select_pinned_address(&[ipv4], 443, IpPreference::Ipv6Only),
-            None
-        );
+        assert_eq!(select_pinned_address(&[ipv4], IpPreference::Ipv6Only), None);
     }
 }
