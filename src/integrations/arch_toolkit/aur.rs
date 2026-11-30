@@ -34,7 +34,48 @@ pub async fn search(context: &ToolkitContext, query: &str) -> Result<Vec<Package
                 .filter_map(package_item)
                 .collect()
         })
-        .map_err(|error| format!("AUR search unavailable: {error}; check the network and retry"))
+        .map_err(|error| search_error_message(&error))
+}
+
+/// What: Build the user-facing message for a failed AUR request.
+///
+/// Inputs:
+/// - `operation`: Message prefix naming the failed operation (for example
+///   `AUR package details unavailable for paru`).
+/// - `error`: Toolkit error.
+///
+/// Output:
+/// - `"{operation}: {server text}"` for an AUR RPC rejection, otherwise
+///   `"{operation}: {error}; check the network and retry"`.
+///
+/// Details:
+/// - Since arch-toolkit 0.4.0 an RPC rejection (for example "Too many package results.") arrives
+///   as `Error::Parse` carrying the server's message; telling the user to check the network
+///   would be wrong there. Every other variant keeps the network hint (D2).
+fn aur_error_message(operation: &str, error: &arch_toolkit::Error) -> String {
+    match error {
+        arch_toolkit::Error::Parse(message) => format!("{operation}: {message}"),
+        _ => format!("{operation}: {error}; check the network and retry"),
+    }
+}
+
+/// What: Build the user-facing message for a failed AUR search.
+///
+/// Inputs:
+/// - `error`: Toolkit error.
+///
+/// Output:
+/// - [`aur_error_message`] text; RPC rejections additionally suggest a more specific query.
+///
+/// Details:
+/// - The usual rejection for searches is "Too many package results." for short queries.
+fn search_error_message(error: &arch_toolkit::Error) -> String {
+    let message = aur_error_message("AUR search unavailable", error);
+    if matches!(error, arch_toolkit::Error::Parse(_)) {
+        format!("{message}; use a longer or more specific query")
+    } else {
+        message
+    }
 }
 
 /// What: Fetch one AUR package detail record through arch-toolkit.
@@ -58,9 +99,9 @@ pub async fn details(
         .info(&[item.name.as_str()])
         .await
         .map_err(|error| {
-            format!(
-                "AUR package details unavailable for {}: {error}; check the network and retry",
-                item.name
+            aur_error_message(
+                &format!("AUR package details unavailable for {}", item.name),
+                &error,
             )
         })?;
     let Some(details) = records.into_iter().next() else {
@@ -227,6 +268,47 @@ fn comment(comment: arch_toolkit::AurComment) -> AurComment {
 #[cfg(test)]
 mod tests {
     use crate::state::{PackageItem, Source};
+
+    /// What: AUR RPC rejections show the server text instead of a network hint.
+    ///
+    /// Inputs:
+    /// - `Error::Parse` with arch-toolkit's rejection text for "Too many package results.".
+    /// - `Error::RateLimited` as an example of every other variant.
+    ///
+    /// Output:
+    /// - The rejection keeps the server text without "check the network"; the other variant
+    ///   keeps "check the network"; the details message keeps the prefix the event loop matches.
+    ///
+    /// Details:
+    /// - `app/runtime/event_loop.rs` suppresses the alert by matching
+    ///   `"AUR package details unavailable for"`.
+    #[test]
+    fn aur_error_message_uses_server_text_for_rpc_rejection() {
+        let rejection = arch_toolkit::Error::Parse(
+            "AUR search for query 'py' was rejected by the AUR RPC: Too many package results."
+                .to_string(),
+        );
+        let search = super::search_error_message(&rejection);
+        assert!(search.contains("Too many package results."), "{search}");
+        assert!(!search.contains("check the network"), "{search}");
+        assert!(
+            search.ends_with("use a longer or more specific query"),
+            "{search}"
+        );
+
+        let other = arch_toolkit::Error::RateLimited { retry_after: None };
+        let search_other = super::search_error_message(&other);
+        assert!(search_other.contains("check the network"), "{search_other}");
+        assert!(
+            !search_other.contains("more specific query"),
+            "{search_other}"
+        );
+
+        let details =
+            super::aur_error_message("AUR package details unavailable for paru", &rejection);
+        assert!(details.starts_with("AUR package details unavailable for paru"));
+        assert!(!details.contains("check the network"), "{details}");
+    }
 
     /// What: Verify toolkit AUR search rows preserve Pacsea status fields.
     ///
