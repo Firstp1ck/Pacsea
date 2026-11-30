@@ -146,11 +146,11 @@ If config keys or schema change:
 - Prefer rustdoc for code documentation.
 - Use internal `dev/` docs only when the user explicitly asks.
 
-## Pull request files (`dev/PR/`)
+## Pull request descriptions
+- **Source of truth:** the description of the open GitHub pull request. Keep it in sync with the branch when changes are pushed.
 - **Template:** `.github/PULL_REQUEST_TEMPLATE.md`.
-- **Creating:** If no PR file exists in `dev/PR/` for the current branch, create one based on the template. Name it `PR_<branch-name>.md` or `PR_<short-description>.md`.
-- **Updating:** If a PR file already exists, **always update it** when changes are made to the codebase.
 - **Content:** Document only changes that differ from the **main** branch. Remove entries for changes that were reverted. Focus on the final state, not intermediate iterations.
+- **Local drafts:** `dev/PR/` is gitignored and optional. Use it for a draft before a PR exists; it is not required once the PR is open.
 
 ## Complexity and linting (summary)
 | Concern | Enforcement | Threshold |
@@ -216,4 +216,4 @@ Full findings and remediation steps: `dev/SECURITY_AUDIT_REPORT.md` and `dev/SEC
 ## General rules
 - No unsolicited `*.md` / wiki / README edits.
 - Preserve dry-run semantics and graceful handling of missing external tools.
-- Keep PR description files in `dev/PR/` in sync with the branch when that workflow applies.
+- Keep the open pull request's description in sync with the branch.

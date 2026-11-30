@@ -70,5 +70,7 @@ src/Pacsea/
 .pi-subagents/artifacts/
 .pi-subagents/
 
-# Local agent handoff files
+# Agent reports and handoffs stay local
+reports/
+.pi/
 handoffs/
