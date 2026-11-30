@@ -16,3 +16,4 @@ pub mod result;
 pub mod result_store;
 pub mod signature;
 pub mod source;
+pub mod xz_guard;

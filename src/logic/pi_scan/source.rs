@@ -655,9 +655,7 @@ fn inspect_format(
             source_name,
             bzip2::read::MultiBzDecoder::new(bytes),
         ),
-        ArchiveFormat::Xz => {
-            inspect_compressed_raw(context, source_name, lzma_rust2::XzReader::new(bytes, true))
-        }
+        ArchiveFormat::Xz => inspect_compressed_raw(context, source_name, xz_reader(bytes)?),
         ArchiveFormat::Zstd => {
             let decoder = zstd::stream::read::Decoder::new(bytes)
                 .map_err(|error| failed(format!("invalid zstd stream: {error}")))?;
@@ -669,9 +667,7 @@ fn inspect_format(
         ArchiveFormat::TarBzip2 => {
             inspect_compressed_tar(context, bzip2::read::MultiBzDecoder::new(bytes))
         }
-        ArchiveFormat::TarXz => {
-            inspect_compressed_tar(context, lzma_rust2::XzReader::new(bytes, true))
-        }
+        ArchiveFormat::TarXz => inspect_compressed_tar(context, xz_reader(bytes)?),
         ArchiveFormat::TarZstd => {
             let decoder = zstd::stream::read::Decoder::new(bytes)
                 .map_err(|error| failed(format!("invalid zstd stream: {error}")))?;
@@ -946,6 +942,16 @@ fn failed_report(error: InspectionError) -> InspectionReport {
     }
 }
 
+/// Admit XZ input through the dictionary memory cap before constructing its decoder.
+fn xz_reader(bytes: &[u8]) -> Result<lzma_rust2::XzReader<&[u8]>, InspectionError> {
+    use crate::logic::pi_scan::xz_guard::{XzGuardError, checked_xz_reader};
+
+    checked_xz_reader(bytes).map_err(|error| match error {
+        XzGuardError::DictionaryTooLarge { .. } => incomplete(error.to_string()),
+        XzGuardError::Malformed(_) => failed(error.to_string()),
+    })
+}
+
 /// Construct an incomplete inspection rejection.
 fn incomplete(reason: impl Into<String>) -> InspectionError {
     InspectionError::new(AcquisitionStatus::Incomplete, reason)
@@ -954,4 +960,37 @@ fn incomplete(reason: impl Into<String>) -> InspectionError {
 /// Construct a failed corruption/decoder rejection.
 fn failed(reason: impl Into<String>) -> InspectionError {
     InspectionError::new(AcquisitionStatus::Failed, reason)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AcquisitionStatus, ArchiveFormat, ArchiveLimits, inspect_source};
+    use crate::logic::pi_scan::xz_guard::tests::{with_dictionary_property, xz};
+
+    /// What: XZ input declaring a 4 GiB dictionary is refused before decoding.
+    ///
+    /// Inputs:
+    /// - A valid XZ stream whose block header declares the maximum LZMA2 dictionary.
+    ///
+    /// Output:
+    /// - An `Incomplete` report naming the dictionary memory limit, for raw and tar XZ.
+    ///
+    /// Details:
+    /// - Regression: the decoder allocated the declared dictionary before any output bound.
+    #[test]
+    fn oversized_xz_dictionary_is_refused_before_decoding() {
+        let huge = with_dictionary_property(xz(b"payload"), 40);
+        for format in [ArchiveFormat::Xz, ArchiveFormat::TarXz] {
+            let report = inspect_source("payload.xz", &huge, format, ArchiveLimits::default());
+            assert_eq!(report.status, AcquisitionStatus::Incomplete, "{format:?}");
+            assert!(
+                report
+                    .reasons
+                    .iter()
+                    .any(|reason| reason.contains("LZMA2 dictionary")),
+                "{:?}",
+                report.reasons
+            );
+        }
+    }
 }

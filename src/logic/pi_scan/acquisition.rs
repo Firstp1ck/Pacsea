@@ -2688,7 +2688,7 @@ fn materialize_source_entries(
             context.limits.archive,
         )?,
         ArchiveFormat::TarXz => materialize_tar(
-            &decode_stream(lzma_rust2::XzReader::new(bytes, true), context.limits)?,
+            &decode_stream(checked_xz(bytes, source)?, context.limits)?,
             context.limits.archive,
         )?,
         ArchiveFormat::TarZstd => {
@@ -2734,7 +2734,7 @@ fn decode_standalone(
     match format {
         ArchiveFormat::Gzip => decode_stream(flate2::read::MultiGzDecoder::new(bytes), limits),
         ArchiveFormat::Bzip2 => decode_stream(bzip2::read::MultiBzDecoder::new(bytes), limits),
-        ArchiveFormat::Xz => decode_stream(lzma_rust2::XzReader::new(bytes, true), limits),
+        ArchiveFormat::Xz => decode_stream(checked_xz(bytes, source)?, limits),
         ArchiveFormat::Zstd => {
             let decoder = zstd::stream::read::Decoder::new(bytes).map_err(|error| {
                 AcquisitionError::Network {
@@ -2752,6 +2752,19 @@ fn decode_standalone(
         | ArchiveFormat::TarXz
         | ArchiveFormat::TarZstd => Ok(bytes.to_vec()),
     }
+}
+
+/// Admit XZ input through the dictionary memory cap before constructing its decoder.
+fn checked_xz<'a>(
+    bytes: &'a [u8],
+    source: &RecipeSource,
+) -> Result<lzma_rust2::XzReader<&'a [u8]>, AcquisitionError> {
+    crate::logic::pi_scan::xz_guard::checked_xz_reader(bytes).map_err(|error| {
+        AcquisitionError::Network {
+            url: source.effective_name.clone(),
+            reason: error.to_string(),
+        }
+    })
 }
 
 /// Read a decoder to completion under a hard expanded-byte ceiling.
