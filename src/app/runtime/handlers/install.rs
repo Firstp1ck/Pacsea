@@ -201,118 +201,6 @@ impl HandlerConfig for DependencyHandlerConfig {
             cancelled
         );
     }
-
-    fn is_resolution_complete(&self, app: &AppState, results: &[Self::Result]) -> bool {
-        // Check if preflight modal is open
-        if let crate::state::Modal::Preflight { items, action, .. } = &app.modal {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-
-            if item_names.is_empty() {
-                return true;
-            }
-
-            // For Remove action: reverse dependency resolution is always complete when we get
-            // a result back. Having 0 results means no packages depend on the removal targets,
-            // which is a valid complete state.
-            if matches!(action, crate::state::PreflightAction::Remove) {
-                tracing::debug!(
-                    "[Runtime] handle_dependency_result: Remove action - resolution complete with {} results",
-                    results.len()
-                );
-                return true;
-            }
-
-            // For Install action: check if all items have been processed
-            // Collect all packages that appear in required_by fields
-            let result_packages: std::collections::HashSet<String> = results
-                .iter()
-                .flat_map(|d| d.required_by.iter().cloned())
-                .collect();
-            let cache_packages: std::collections::HashSet<String> = app
-                .install_list_deps
-                .iter()
-                .flat_map(|d| d.required_by.iter().cloned())
-                .collect();
-
-            // Check if all items appear in required_by (meaning they've been processed)
-            // OR if they're in the cache from a previous resolution
-            let all_processed = item_names
-                .iter()
-                .all(|name| result_packages.contains(name) || cache_packages.contains(name));
-
-            if !all_processed {
-                let missing: Vec<String> = item_names
-                    .iter()
-                    .filter(|name| {
-                        !result_packages.contains(*name) && !cache_packages.contains(*name)
-                    })
-                    .cloned()
-                    .collect();
-                tracing::debug!(
-                    "[Runtime] handle_dependency_result: Resolution incomplete - missing deps for: {:?}",
-                    missing
-                );
-            }
-
-            return all_processed;
-        }
-
-        // If no preflight modal, check preflight_deps_items
-        if let Some((ref install_items, ref action)) = app.preflight_deps_items {
-            let item_names: std::collections::HashSet<String> =
-                install_items.iter().map(|i| i.name.clone()).collect();
-
-            if item_names.is_empty() {
-                return true;
-            }
-
-            // For Remove action: always complete when we get a result
-            if matches!(action, crate::state::PreflightAction::Remove) {
-                tracing::debug!(
-                    "[Runtime] handle_dependency_result: Remove action (no modal) - resolution complete with {} results",
-                    results.len()
-                );
-                return true;
-            }
-
-            // For Install action: check if all items have been processed
-            // Collect all packages that appear in required_by fields
-            let result_packages: std::collections::HashSet<String> = results
-                .iter()
-                .flat_map(|d| d.required_by.iter().cloned())
-                .collect();
-            let cache_packages: std::collections::HashSet<String> = app
-                .install_list_deps
-                .iter()
-                .flat_map(|d| d.required_by.iter().cloned())
-                .collect();
-
-            // Check if all items appear in required_by (meaning they've been processed)
-            let all_processed = item_names
-                .iter()
-                .all(|name| result_packages.contains(name) || cache_packages.contains(name));
-
-            if !all_processed {
-                let missing: Vec<String> = item_names
-                    .iter()
-                    .filter(|name| {
-                        !result_packages.contains(*name) && !cache_packages.contains(*name)
-                    })
-                    .cloned()
-                    .collect();
-                tracing::debug!(
-                    "[Runtime] handle_dependency_result: Resolution incomplete - missing deps for: {:?}",
-                    missing
-                );
-            }
-
-            return all_processed;
-        }
-
-        // No items to check, resolution is complete
-        true
-    }
 }
 
 /// What: Handle dependency resolution result event.
@@ -627,5 +515,59 @@ mod tests {
             panic!("preflight modal should stay open");
         };
         assert_eq!(*deps_error, None);
+    }
+
+    #[test]
+    /// What: A finished install resolution with no dependency rows clears the resolving flags.
+    ///
+    /// Inputs:
+    /// - Install preflight for one package; `deps_resolving` and `preflight_deps_resolving` set.
+    /// - A matching result with no rows and no error.
+    ///
+    /// Output:
+    /// - Both flags are false afterwards.
+    ///
+    /// Details:
+    /// - Regression: the completeness check treated "no rows for this package" as unfinished,
+    ///   so `deps_resolving` stayed true. That blocked every later dependency resolution and
+    ///   kept "Resolving dependencies" on screen for packages without dependencies.
+    fn handle_dependency_result_clears_flags_for_package_without_dependencies() {
+        let mut app = new_app();
+        app.modal = crate::state::modal::preflight_modal_for_tests(
+            vec![PackageItem {
+                name: "solo".to_string(),
+                version: "1.0-1".to_string(),
+                description: String::new(),
+                source: Source::Official {
+                    repo: "extra".to_string(),
+                    arch: "x86_64".to_string(),
+                },
+                popularity: None,
+                out_of_date: None,
+                orphaned: false,
+            }],
+            crate::state::modal::PreflightAction::Install,
+            crate::state::modal::PreflightTab::Summary,
+        );
+        app.deps_resolving = true;
+        app.preflight_deps_resolving = true;
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+
+        handle_dependency_result(
+            &mut app,
+            &crate::state::modal::DependencyResolutionResult {
+                action: crate::state::modal::PreflightAction::Install,
+                targets: vec!["solo".to_string()],
+                dependencies: Vec::new(),
+                error: None,
+            },
+            &tick_tx,
+        );
+
+        assert!(!app.deps_resolving, "deps_resolving stayed set");
+        assert!(
+            !app.preflight_deps_resolving,
+            "preflight_deps_resolving stayed set"
+        );
     }
 }

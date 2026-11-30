@@ -40,8 +40,6 @@ impl IncompleteFlags {
     const PREFLIGHT_SANDBOX: u16 = 1 << 5;
     /// Flag indicating sandbox data is incomplete.
     const SANDBOX: u16 = 1 << 6;
-    /// Flag indicating dependencies are incomplete (alternative flag).
-    const DEPS_INCOMPLETE: u16 = 1 << 7;
     /// Flag to show dependencies indicator.
     const SHOW_DEPS_INDICATOR: u16 = 1 << 8;
     /// Flag to show files indicator.
@@ -115,7 +113,7 @@ fn log_incomplete_state(state: &IncompleteLogState) {
     if logger.should_log(state) {
         let flags = state.flags;
         tracing::debug!(
-            "[UI] render_incomplete_data_indicator: preflight_deps_resolving={}, deps_resolving={}, computed_deps_resolving={}, files_resolving={}/{}, sandbox_resolving={}/{}, deps_incomplete={}, items={}, packages_with_deps={}, dependency_info={}, show_deps_indicator={}, show_files_indicator={}, show_sandbox_indicator={}",
+            "[UI] render_incomplete_data_indicator: preflight_deps_resolving={}, deps_resolving={}, computed_deps_resolving={}, files_resolving={}/{}, sandbox_resolving={}/{}, items={}, packages_with_deps={}, dependency_info={}, show_deps_indicator={}, show_files_indicator={}, show_sandbox_indicator={}",
             flags.is_set(IncompleteFlags::PREFLIGHT_DEPS),
             flags.is_set(IncompleteFlags::DEPS),
             flags.is_set(IncompleteFlags::COMPUTED_DEPS),
@@ -123,7 +121,6 @@ fn log_incomplete_state(state: &IncompleteLogState) {
             flags.is_set(IncompleteFlags::FILES),
             flags.is_set(IncompleteFlags::PREFLIGHT_SANDBOX),
             flags.is_set(IncompleteFlags::SANDBOX),
-            flags.is_set(IncompleteFlags::DEPS_INCOMPLETE),
             state.item_count,
             state.packages_with_deps_count,
             state.dependency_info_count,
@@ -223,41 +220,24 @@ fn render_incomplete_data_indicator(
     app: &AppState,
     items: &[PackageItem],
     dependency_info: &[DependencyInfo],
-    action: PreflightAction,
 ) -> Vec<Line<'static>> {
     let th = theme();
     let mut lines = Vec::new();
 
-    let item_names: std::collections::HashSet<String> =
-        items.iter().map(|i| i.name.clone()).collect();
-    let packages_with_deps: std::collections::HashSet<String> = dependency_info
+    let packages_with_deps_count = dependency_info
         .iter()
         .flat_map(|d| d.required_by.iter())
-        .cloned()
-        .collect();
-    let packages_with_deps_count = packages_with_deps.len();
+        .collect::<std::collections::HashSet<_>>()
+        .len();
 
-    // Check if deps data is incomplete for current items (when not resolving)
+    // A finished resolution is complete even with zero rows: a package without dependencies
+    // (install) or without dependents (removal) legitimately has none. Only a requested or
+    // running resolution counts as loading, matching the Deps tab status in the header.
     let deps_resolving = app.preflight_deps_resolving || app.deps_resolving;
-    let deps_incomplete = !deps_resolving
-        && action != PreflightAction::Remove
-        && !item_names.is_empty()
-        && packages_with_deps_count < items.len()
-        && dependency_info.len() < items.len();
-
-    // Check if we actually need to wait for data for the current items
-    // Only show loading indicator if:
-    // 1. Preflight-specific resolution is running (preflight_*_resolving), OR
-    // 2. Global resolution is running (files_resolving, deps_resolving, etc.)
-    // 3. We're missing data for current items (deps_incomplete heuristic)
+    let show_deps_indicator = deps_resolving || app.preflight_deps_items.is_some();
     let files_resolving = app.preflight_files_resolving || app.files_resolving;
     let sandbox_resolving = app.preflight_sandbox_resolving || app.sandbox_resolving;
-
-    // Show deps indicator when deps are resolving (matches render_deps_tab logic)
-    let show_deps_indicator = deps_resolving || (deps_incomplete && dependency_info.is_empty());
-    // Show files indicator when files are resolving (matches render_files_tab logic)
     let show_files_indicator = files_resolving;
-    // Show sandbox indicator when sandbox is resolving
     let show_sandbox_indicator = sandbox_resolving;
 
     let mut flags = IncompleteFlags::default();
@@ -277,7 +257,6 @@ fn render_incomplete_data_indicator(
         app.preflight_sandbox_resolving,
     );
     flags.set(IncompleteFlags::SANDBOX, app.sandbox_resolving);
-    flags.set(IncompleteFlags::DEPS_INCOMPLETE, deps_incomplete);
     flags.set(IncompleteFlags::SHOW_DEPS_INDICATOR, show_deps_indicator);
     flags.set(IncompleteFlags::SHOW_FILES_INDICATOR, show_files_indicator);
     flags.set(
@@ -292,8 +271,7 @@ fn render_incomplete_data_indicator(
         dependency_info_count: dependency_info.len(),
     });
 
-    let has_incomplete_data =
-        show_deps_indicator || show_files_indicator || show_sandbox_indicator || deps_incomplete;
+    let has_incomplete_data = show_deps_indicator || show_files_indicator || show_sandbox_indicator;
 
     if has_incomplete_data {
         let mut resolving_parts = Vec::new();
@@ -1337,7 +1315,6 @@ pub fn render_summary_tab(
         app,
         items,
         dependency_info,
-        action,
     ));
 
     match action {
@@ -1435,20 +1412,20 @@ mod tests {
         assert_eq!(control_style.fg, Some(th.green));
     }
 
-    /// What: A finished removal analysis with no dependents shows no "still resolving" line.
+    /// What: A finished resolution with no dependency rows shows no "still resolving" indicator.
     ///
     /// Inputs:
-    /// - Removal of one package, no dependency rows, nothing resolving.
+    /// - One package, no dependency rows, nothing resolving, for install and for removal.
     ///
     /// Output:
-    /// - No indicator lines.
+    /// - No indicator lines for either action.
     ///
     /// Details:
-    /// - Regression: the "fewer rows than packages" heuristic is meant for install
-    ///   dependencies; for a removal the rows are dependents, so zero rows kept
-    ///   "Data is still resolving" on screen forever.
+    /// - Regression: a "fewer rows than packages" heuristic treated zero rows as missing
+    ///   data, so a package without dependencies (install) or without dependents (removal)
+    ///   kept "Data is still resolving" on screen forever.
     #[test]
-    fn removal_without_dependents_is_not_resolving() {
+    fn finished_resolution_without_rows_is_not_resolving() {
         let app = app_with_en_us();
         let items = vec![crate::state::PackageItem {
             name: "foo".to_string(),
@@ -1463,14 +1440,53 @@ mod tests {
             orphaned: false,
         }];
 
-        let lines = super::render_incomplete_data_indicator(
-            &app,
-            &items,
-            &[],
+        for action in [
+            crate::state::modal::PreflightAction::Install,
             crate::state::modal::PreflightAction::Remove,
-        );
+        ] {
+            let lines = super::render_incomplete_data_indicator(&app, &items, &[]);
+            assert!(lines.is_empty(), "{action:?}: {lines:?}");
+        }
+    }
 
-        assert!(lines.is_empty(), "{lines:?}");
+    /// What: A requested or running dependency resolution shows the "resolving" indicator.
+    ///
+    /// Inputs:
+    /// - One package with no rows; each of the three loading signals set on its own.
+    ///
+    /// Output:
+    /// - A non-empty indicator for each signal.
+    ///
+    /// Details:
+    /// - Guards the other side of the fix above: dropping the heuristic must not hide
+    ///   real loading.
+    #[test]
+    fn requested_or_running_resolution_shows_indicator() {
+        let items = vec![crate::state::PackageItem {
+            name: "foo".to_string(),
+            version: "1.0-1".to_string(),
+            description: String::new(),
+            source: crate::state::Source::Aur,
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        }];
+        for signal in 0..3 {
+            let mut app = app_with_en_us();
+            match signal {
+                0 => app.preflight_deps_resolving = true,
+                1 => app.deps_resolving = true,
+                _ => {
+                    app.preflight_deps_items =
+                        Some((items.clone(), crate::state::modal::PreflightAction::Install));
+                }
+            }
+            let lines = super::render_incomplete_data_indicator(&app, &items, &[]);
+            assert!(
+                !lines.is_empty(),
+                "signal {signal} should show the indicator"
+            );
+        }
     }
 
     /// What: Zero dependents while the analysis still runs is shown as pending, not as safe.
