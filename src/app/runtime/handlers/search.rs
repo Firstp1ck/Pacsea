@@ -613,4 +613,67 @@ mod tests {
             ("aalocal", "local nano")
         );
     }
+
+    #[test]
+    /// What: Returning to Search shows the selected search row's details again.
+    ///
+    /// Inputs:
+    /// - Search row `core/nano` selected; the pane shows fetched `aalocal/nano` details from
+    ///   the Install pane (cached); focus returns to Search and `core` details arrive.
+    ///
+    /// Output:
+    /// - A request for `core/nano` is sent and its answer replaces the `aalocal` details.
+    ///
+    /// Details:
+    /// - Regression: `refresh_selected_details` neither refocused nor set a placeholder, so
+    ///   the pane still named `aalocal` and the guard rejected the `core` answer.
+    fn returning_to_search_accepts_selected_row_details() {
+        let mut app = new_app();
+        app.results = vec![PackageItem {
+            name: "nano".to_string(),
+            version: "9.3-1".to_string(),
+            description: "core nano".to_string(),
+            source: Source::Official {
+                repo: "core".to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        }];
+        app.selected = 0;
+        let local = PackageDetails {
+            name: "nano".to_string(),
+            repository: "aalocal".to_string(),
+            description: "local nano".to_string(),
+            ..PackageDetails::default()
+        };
+        app.details_cache.insert("nano".to_string(), local.clone());
+        app.details = local;
+        app.details_focus = Some("nano".to_string());
+        let (details_tx, mut details_rx) = mpsc::unbounded_channel();
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+
+        crate::events::utils::refresh_selected_details(&mut app, &details_tx);
+        let requested = details_rx.try_recv().expect("core/nano details requested");
+        assert_eq!(requested.name, "nano");
+
+        handle_details_update(
+            &mut app,
+            &PackageDetails {
+                name: "nano".to_string(),
+                repository: "core".to_string(),
+                description: "core nano details".to_string(),
+                ..PackageDetails::default()
+            },
+            &tick_tx,
+        );
+        assert_eq!(
+            (
+                app.details.repository.as_str(),
+                app.details.description.as_str()
+            ),
+            ("core", "core nano details")
+        );
+    }
 }
