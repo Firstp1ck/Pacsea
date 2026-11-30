@@ -1437,6 +1437,10 @@ impl<T: AddressResolver> AddressResolver for Cancellable<'_, T> {
         }
         self.inner.resolve_with_timeout(host, port, timeout)
     }
+
+    fn ip_preference(&self) -> crate::util::network::IpPreference {
+        self.inner.ip_preference()
+    }
 }
 
 /// What: Spawn the production single-owner orchestration service behind the existing UI channels.
@@ -6076,5 +6080,38 @@ mod cancellable_seam_tests {
             );
         }
         assert_eq!((git.calls, http.calls, dns.calls), (1, 1, 1));
+    }
+
+    /// Resolver double that reports a fixed address-family policy.
+    struct PreferenceResolver(crate::util::network::IpPreference);
+
+    impl AddressResolver for PreferenceResolver {
+        fn resolve(&mut self, _host: &str, _port: u16) -> Result<Vec<IpAddr>, AcquisitionError> {
+            Ok(vec![IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))])
+        }
+
+        fn ip_preference(&self) -> crate::util::network::IpPreference {
+            self.0
+        }
+    }
+
+    /// What: Verify the cancellation wrapper passes the wrapped resolver's IP policy through.
+    ///
+    /// Inputs:
+    /// - A resolver reporting `ipv6_only`, wrapped as production acquisition wraps it.
+    ///
+    /// Output:
+    /// - The wrapper reports `ipv6_only`, not the trait default `system`.
+    ///
+    /// Details:
+    /// - Regression: real scans always wrap the resolver, so a missing forward silently reset
+    ///   `network_ip_preference` to `system` for every download and Git hop.
+    #[test]
+    fn cancellable_resolver_forwards_the_ip_preference() {
+        use crate::util::network::IpPreference;
+        let cancelled = AtomicBool::new(false);
+        let mut inner = PreferenceResolver(IpPreference::Ipv6Only);
+        let wrapped = Cancellable::new(&mut inner, &cancelled);
+        assert_eq!(wrapped.ip_preference(), IpPreference::Ipv6Only);
     }
 }
