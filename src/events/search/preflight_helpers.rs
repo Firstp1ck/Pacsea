@@ -304,6 +304,7 @@ pub fn open_preflight_modal(app: &mut AppState, items: Vec<PackageItem>, use_cac
             summary,
             header,
             reverse_deps_report: _,
+            targets: _,
         } = crate::logic::preflight::compute_preflight_summary(
             &items,
             crate::state::PreflightAction::Install,

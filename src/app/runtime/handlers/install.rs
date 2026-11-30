@@ -55,7 +55,11 @@ pub fn handle_add_to_install_list(
 }
 
 /// What: Handler configuration for dependency results.
-struct DependencyHandlerConfig;
+struct DependencyHandlerConfig {
+    /// Whether the result may replace the open preflight modal's rows; `false` for a removal
+    /// modal receiving a result for another request (W11-I-R1-2).
+    sync_rows_to_modal: bool,
+}
 
 impl HandlerConfig for DependencyHandlerConfig {
     type Result = crate::state::modal::DependencyInfo;
@@ -93,6 +97,12 @@ impl HandlerConfig for DependencyHandlerConfig {
     }
 
     fn sync_to_modal(&self, app: &mut AppState, results: &[Self::Result], was_preflight: bool) {
+        if !self.sync_rows_to_modal {
+            tracing::debug!(
+                "[Runtime] sync_to_modal: result belongs to another request, keeping removal rows"
+            );
+            return;
+        }
         // Sync dependencies to preflight modal if it's open (whether preflight or install list resolution)
         if let crate::state::Modal::Preflight {
             items,
@@ -314,9 +324,11 @@ impl HandlerConfig for DependencyHandlerConfig {
 ///
 /// Details:
 /// - Updates cached dependencies
-/// - Syncs dependencies to preflight modal if open
-/// - Stores `result.error` in the open preflight modal's `deps_error`, so a failed reverse
-///   analysis is shown as an error instead of "no dependents"; a successful result clears it
+/// - Syncs dependencies to preflight modal if open; a removal modal only takes rows from a result
+///   whose action and targets match it
+/// - For a matching result, stores `result.error` in the modal's `deps_error`, so a failed
+///   reverse analysis is shown as an error instead of "no dependents" and a successful one
+///   clears it, and replaces the reverse-dependency part of a removal summary's risk
 /// - Respects cancellation flag
 pub fn handle_dependency_result(
     app: &mut AppState,
@@ -326,12 +338,44 @@ pub fn handle_dependency_result(
     let cancelled = app
         .preflight_cancelled
         .load(std::sync::atomic::Ordering::Relaxed);
-    handle_result(app, &result.dependencies, tick_tx, &DependencyHandlerConfig);
-    if cancelled {
+    let (matches_modal, sync_rows_to_modal) = match &app.modal {
+        crate::state::Modal::Preflight { items, action, .. } => {
+            let matches = result.matches_request(*action, items);
+            (
+                matches,
+                matches || *action != crate::state::PreflightAction::Remove,
+            )
+        }
+        _ => (false, true),
+    };
+    handle_result(
+        app,
+        &result.dependencies,
+        tick_tx,
+        &DependencyHandlerConfig { sync_rows_to_modal },
+    );
+    if cancelled || !matches_modal {
         return;
     }
-    if let crate::state::Modal::Preflight { deps_error, .. } = &mut app.modal {
+    if let crate::state::Modal::Preflight {
+        action,
+        deps_error,
+        summary,
+        header_chips,
+        ..
+    } = &mut app.modal
+    {
         deps_error.clone_from(&result.error);
+        if *action == crate::state::PreflightAction::Remove
+            && let Some(summary) = summary.as_mut()
+        {
+            crate::logic::preflight::replace_remove_dependents_risk(
+                summary,
+                header_chips,
+                result.dependencies.len(),
+                result.error.is_some(),
+            );
+        }
     }
 }
 
@@ -451,6 +495,8 @@ mod tests {
         handle_dependency_result(
             &mut app,
             &crate::state::modal::DependencyResolutionResult {
+                action: crate::state::modal::PreflightAction::Install,
+                targets: vec!["test-package".to_string()],
                 dependencies: deps,
                 error: None,
             },
@@ -504,6 +550,8 @@ mod tests {
         handle_dependency_result(
             &mut app,
             &crate::state::modal::DependencyResolutionResult {
+                action: crate::state::modal::PreflightAction::Install,
+                targets: vec!["test-package".to_string()],
                 dependencies: deps,
                 error: None,
             },
@@ -553,6 +601,8 @@ mod tests {
         handle_dependency_result(
             &mut app,
             &crate::state::modal::DependencyResolutionResult {
+                action: crate::state::modal::PreflightAction::Remove,
+                targets: vec!["foo".to_string()],
                 dependencies: Vec::new(),
                 error: Some("x".to_string()),
             },
@@ -565,7 +615,12 @@ mod tests {
 
         handle_dependency_result(
             &mut app,
-            &crate::state::modal::DependencyResolutionResult::default(),
+            &crate::state::modal::DependencyResolutionResult {
+                action: crate::state::modal::PreflightAction::Remove,
+                targets: vec!["foo".to_string()],
+                dependencies: Vec::new(),
+                error: None,
+            },
             &tick_tx,
         );
         let crate::state::Modal::Preflight { deps_error, .. } = &app.modal else {

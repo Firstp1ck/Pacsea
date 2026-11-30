@@ -394,12 +394,78 @@ pub struct DependencyInfo {
 /// - `error` is set only when reverse analysis for a removal failed; `dependencies` is then
 ///   empty and must not be read as "no dependents". Forward resolution keeps degrading to an
 ///   empty list with `error: None`.
-#[derive(Clone, Debug, Default)]
+/// - `action` and `targets` identify the request, so the receiver can tell a removal result for
+///   the open modal apart from an install-list or stale response (W11-I-R1-2).
+#[derive(Clone, Debug)]
 pub struct DependencyResolutionResult {
+    /// Operation the request was made for.
+    pub action: PreflightAction,
+    /// Names of the packages the request resolved, in request order.
+    pub targets: Vec<String>,
     /// Resolved dependency rows (forward dependencies or reverse dependents).
     pub dependencies: Vec<DependencyInfo>,
     /// Why the analysis could not run, when it failed.
     pub error: Option<String>,
+}
+
+impl DependencyResolutionResult {
+    /// What: Build a result with no rows and no error for one request.
+    ///
+    /// Inputs:
+    /// - `action`: Operation the request was made for.
+    /// - `items`: Packages the request covered.
+    ///
+    /// Output:
+    /// - Result carrying the request identity, empty `dependencies` and `error: None`.
+    ///
+    /// Details:
+    /// - Used for skipped actions (downgrade) and the worker's panic fallback, which must still
+    ///   reset the resolving flags.
+    #[must_use]
+    pub fn empty(action: PreflightAction, items: &[PackageItem]) -> Self {
+        Self {
+            action,
+            targets: items.iter().map(|item| item.name.clone()).collect(),
+            dependencies: Vec::new(),
+            error: None,
+        }
+    }
+
+    /// What: Check whether this result answers a request for `action` on `items`.
+    ///
+    /// Inputs:
+    /// - `action`: Operation of the open preflight modal.
+    /// - `items`: Packages of the open preflight modal.
+    ///
+    /// Output:
+    /// - `true` when the actions are equal and the target names are the same set.
+    ///
+    /// Details:
+    /// - A response for the same targets from an earlier modal is accepted; it describes the
+    ///   same packages.
+    #[must_use]
+    pub fn matches_request(&self, action: PreflightAction, items: &[PackageItem]) -> bool {
+        self.action == action && same_target_names(&self.targets, items)
+    }
+}
+
+/// What: Compare request target names with a modal's package items.
+///
+/// Inputs:
+/// - `targets`: Package names carried by a worker response.
+/// - `items`: Packages of the open preflight modal.
+///
+/// Output:
+/// - `true` when both contain the same names, ignoring order and duplicates.
+///
+/// Details:
+/// - Order differs between the install list and modal selection, so the names are compared as
+///   sets.
+#[must_use]
+pub fn same_target_names(targets: &[String], items: &[PackageItem]) -> bool {
+    let target_set: HashSet<&str> = targets.iter().map(String::as_str).collect();
+    let item_set: HashSet<&str> = items.iter().map(|item| item.name.as_str()).collect();
+    target_set == item_set
 }
 
 /// Summary statistics for reverse dependency analysis of removal targets.

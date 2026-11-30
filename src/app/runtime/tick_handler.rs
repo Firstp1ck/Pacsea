@@ -200,6 +200,7 @@ pub fn handle_comments_result(
 ///
 /// Details:
 /// - Updates preflight modal with computed summary
+/// - Sets the removal modal's `deps_error` only from a report for the modal's own targets
 /// - Respects cancellation flag
 pub fn handle_summary_result(
     app: &mut AppState,
@@ -220,6 +221,7 @@ pub fn handle_summary_result(
             "[Runtime] Preflight summary computation worker completed"
         );
         if let crate::state::Modal::Preflight {
+            items,
             action,
             summary,
             header_chips,
@@ -231,6 +233,7 @@ pub fn handle_summary_result(
             *summary = Some(Box::new(summary_outcome.summary));
             *header_chips = summary_outcome.header;
             if *action == crate::state::PreflightAction::Remove
+                && crate::state::modal::same_target_names(&summary_outcome.targets, items)
                 && let Some(report) = summary_outcome.reverse_deps_report.as_ref()
             {
                 // The summary worker already ran reverse analysis; its failure must reach the
@@ -1901,6 +1904,7 @@ mod tests {
                 risk_level: crate::state::modal::RiskLevel::Low,
             },
             reverse_deps_report: None,
+            targets: vec![],
         };
 
         handle_summary_result(&mut app, summary_outcome, &tick_tx);
@@ -1997,6 +2001,7 @@ mod tests {
                 summaries: vec![],
                 error: error.map(ToString::to_string),
             }),
+            targets: vec!["foo".to_string()],
         }
     }
 
@@ -2167,9 +2172,357 @@ mod tests {
 
         super::super::handlers::handle_dependency_result(
             &mut app,
-            &crate::state::modal::DependencyResolutionResult::default(),
+            &removal_result(Vec::new(), None),
             &tick_tx,
         );
         assert_eq!(preflight_tab_and_error(&app).1, None);
+    }
+
+    /// What: Build an installed reverse-dependency row that requires `foo`.
+    ///
+    /// Inputs:
+    /// - `name`: Dependent package name.
+    ///
+    /// Output:
+    /// - `DependencyInfo` row as the reverse analysis reports it for the removal of `foo`.
+    ///
+    /// Details:
+    /// - Shared by the wave 11 round-1 fix tests.
+    fn dependent_row(name: &str) -> crate::state::modal::DependencyInfo {
+        crate::state::modal::DependencyInfo {
+            name: name.to_string(),
+            version: "1.0-1".to_string(),
+            status: crate::state::modal::DependencyStatus::Installed {
+                version: "1.0-1".to_string(),
+            },
+            source: crate::state::modal::DependencySource::Official {
+                repo: "extra".to_string(),
+            },
+            required_by: vec!["foo".to_string()],
+            depends_on: Vec::new(),
+            is_core: false,
+            is_system: false,
+        }
+    }
+
+    /// What: Build a dependency worker result for a removal of `foo`.
+    ///
+    /// Inputs:
+    /// - `dependencies`: Reverse-dependency rows.
+    /// - `error`: Analysis error, or `None` on success.
+    ///
+    /// Output:
+    /// - Result carrying the `Remove` action and the `foo` target.
+    ///
+    /// Details:
+    /// - Matches the modal built by `removal_preflight_app`.
+    fn removal_result(
+        dependencies: Vec<crate::state::modal::DependencyInfo>,
+        error: Option<&str>,
+    ) -> crate::state::modal::DependencyResolutionResult {
+        crate::state::modal::DependencyResolutionResult {
+            action: PreflightAction::Remove,
+            targets: vec!["foo".to_string()],
+            dependencies,
+            error: error.map(ToString::to_string),
+        }
+    }
+
+    /// What: Build a removal summary outcome with explicit rows and risk reasons.
+    ///
+    /// Inputs:
+    /// - `dependencies`: Reverse-dependency rows of the report.
+    /// - `error`: Reverse analysis error, or `None` on success.
+    /// - `reasons`: Risk reasons as `(text, points)` the summary worker computed.
+    ///
+    /// Output:
+    /// - Outcome for target `foo` whose summary and header scores equal the sum of `points`.
+    ///
+    /// Details:
+    /// - Reasons are copied into `summary_warnings`, as `build_summary_data` does.
+    fn removal_outcome_with(
+        dependencies: Vec<crate::state::modal::DependencyInfo>,
+        error: Option<&str>,
+        reasons: &[(&str, u8)],
+    ) -> crate::logic::preflight::PreflightSummaryOutcome {
+        let score = reasons.iter().map(|(_, points)| *points).sum::<u8>();
+        let level = crate::logic::preflight::risk_level_for_score(score);
+        let texts: Vec<String> = reasons
+            .iter()
+            .map(|(text, _)| (*text).to_string())
+            .collect();
+        let mut outcome = removal_outcome(error);
+        outcome.summary.risk_score = score;
+        outcome.summary.risk_level = level;
+        outcome.summary.risk_reasons.clone_from(&texts);
+        outcome.summary.summary_warnings = texts;
+        outcome.header.risk_score = score;
+        outcome.header.risk_level = level;
+        if let Some(report) = outcome.reverse_deps_report.as_mut() {
+            report.dependencies = dependencies;
+        }
+        outcome
+    }
+
+    /// What: Read the open modal's summary risk, header risk and rows.
+    ///
+    /// Inputs:
+    /// - `app`: Application state with the preflight modal open and a summary loaded.
+    ///
+    /// Output:
+    /// - `(risk_reasons, summary_warnings, summary score, header score, header level, row count)`.
+    ///
+    /// Details:
+    /// - Panics when the modal or its summary is missing.
+    fn removal_risk_state(
+        app: &AppState,
+    ) -> (
+        Vec<String>,
+        Vec<String>,
+        u8,
+        u8,
+        crate::state::modal::RiskLevel,
+        usize,
+    ) {
+        let Modal::Preflight {
+            summary,
+            header_chips,
+            dependency_info,
+            ..
+        } = &app.modal
+        else {
+            panic!("preflight modal should be open");
+        };
+        let summary = summary.as_ref().expect("summary should be loaded");
+        assert_eq!(summary.risk_level, header_chips.risk_level);
+        (
+            summary.risk_reasons.clone(),
+            summary.summary_warnings.clone(),
+            summary.risk_score,
+            header_chips.risk_score,
+            header_chips.risk_level,
+            dependency_info.len(),
+        )
+    }
+
+    #[test]
+    /// What: Refreshing a successful analysis with dependents never shows "no dependents".
+    ///
+    /// Inputs:
+    /// - Removal summary reporting one dependent `bar`; Right to Deps; `r`; Left to Summary
+    ///   before the worker response arrives.
+    ///
+    /// Output:
+    /// - The Summary keeps the dependent row and its "block removal" line; the green
+    ///   "No installed packages depend" text is absent.
+    ///
+    /// Details:
+    /// - Regression for W11-I-R1-1: the retry used to clear the rows while `deps_error` stayed
+    ///   `None`.
+    fn refresh_keeps_known_dependents_in_summary() {
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let (deps_req_tx, mut deps_req_rx) = mpsc::unbounded_channel();
+        let mut app = removal_preflight_app(PreflightTab::Summary);
+        handle_summary_result(
+            &mut app,
+            removal_outcome_with(
+                vec![dependent_row("bar")],
+                None,
+                &[("Removing packages with 1 dependent package(s) (+1)", 1)],
+            ),
+            &tick_tx,
+        );
+        press(&mut app, crossterm::event::KeyCode::Right);
+        assert_eq!(removal_risk_state(&app).5, 1);
+
+        press(&mut app, crossterm::event::KeyCode::Char('r'));
+        check_and_trigger_deps_resolution(&mut app, &deps_req_tx);
+        assert!(deps_req_rx.try_recv().is_ok(), "r must queue a retry");
+        press(&mut app, crossterm::event::KeyCode::Left);
+        assert_eq!(preflight_tab_and_error(&app), (PreflightTab::Summary, None));
+
+        assert_eq!(removal_risk_state(&app).5, 1, "rows must survive the retry");
+        let screen = render_screen(&mut app);
+        assert!(!screen.contains("No installed packages depend"), "{screen}");
+        assert!(screen.contains("currently block removal"), "{screen}");
+    }
+
+    #[test]
+    /// What: An install-list result does not clear a failed removal analysis.
+    ///
+    /// Inputs:
+    /// - Failed removal summary (`deps_error: Some("x")`); then an `Install` dependency result
+    ///   for `foo` with `error: None` and no rows.
+    ///
+    /// Output:
+    /// - `deps_error` stays `Some("x")` and the Summary still shows "could not determine".
+    ///
+    /// Details:
+    /// - Regression for W11-I-R1-2: install-list requests share the dependency result channel.
+    fn install_result_keeps_removal_error() {
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let mut app = removal_preflight_app(PreflightTab::Summary);
+        handle_summary_result(&mut app, removal_outcome(Some("x")), &tick_tx);
+
+        super::super::handlers::handle_dependency_result(
+            &mut app,
+            &crate::state::modal::DependencyResolutionResult {
+                action: PreflightAction::Install,
+                ..removal_result(Vec::new(), None)
+            },
+            &tick_tx,
+        );
+
+        assert_eq!(preflight_tab_and_error(&app).1, Some("x".to_string()));
+        let screen = render_screen(&mut app);
+        assert!(screen.contains("Could not determine which"), "{screen}");
+        assert!(!screen.contains("No installed packages depend"), "{screen}");
+    }
+
+    #[test]
+    /// What: Responses for other targets leave the open removal modal untouched.
+    ///
+    /// Inputs:
+    /// - Modal for `foo` with a known dependent row and no error; a removal dependency result
+    ///   for `other` with an error; a removal summary for `other` with an error.
+    /// - Modal for `foo` with `deps_error: Some("x")`; a successful result for `other`.
+    ///
+    /// Output:
+    /// - Rows and errors keep their values in both cases.
+    ///
+    /// Details:
+    /// - Models a late response after the modal was closed and reopened for other packages
+    ///   (W11-I-R1-2).
+    fn other_targets_response_leaves_modal_untouched() {
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let other = |result: crate::state::modal::DependencyResolutionResult| {
+            crate::state::modal::DependencyResolutionResult {
+                targets: vec!["other".to_string()],
+                ..result
+            }
+        };
+
+        let mut app = removal_preflight_app(PreflightTab::Summary);
+        handle_summary_result(
+            &mut app,
+            removal_outcome_with(
+                vec![dependent_row("bar")],
+                None,
+                &[("Removing packages with 1 dependent package(s) (+1)", 1)],
+            ),
+            &tick_tx,
+        );
+        press(&mut app, crossterm::event::KeyCode::Right);
+        super::super::handlers::handle_dependency_result(
+            &mut app,
+            &other(removal_result(Vec::new(), Some("y"))),
+            &tick_tx,
+        );
+        let mut stale_summary = removal_outcome(Some("y"));
+        stale_summary.targets = vec!["other".to_string()];
+        handle_summary_result(&mut app, stale_summary, &tick_tx);
+        assert_eq!(preflight_tab_and_error(&app).1, None);
+        assert_eq!(removal_risk_state(&app).5, 1);
+
+        let mut failed = removal_preflight_app(PreflightTab::Summary);
+        handle_summary_result(&mut failed, removal_outcome(Some("x")), &tick_tx);
+        super::super::handlers::handle_dependency_result(
+            &mut failed,
+            &other(removal_result(vec![dependent_row("bar")], None)),
+            &tick_tx,
+        );
+        assert_eq!(preflight_tab_and_error(&failed).1, Some("x".to_string()));
+        assert_eq!(removal_risk_state(&failed).5, 0);
+    }
+
+    #[test]
+    /// What: A failed retry adds the unknown-dependents risk exactly once.
+    ///
+    /// Inputs:
+    /// - Successful removal summary with no dependents (score 0); then two failed matching
+    ///   removal results.
+    ///
+    /// Output:
+    /// - After each failure: one "could not be determined (+3)" reason, score 3, Medium, in the
+    ///   summary and the header.
+    ///
+    /// Details:
+    /// - Regression for W11-I-R1-3; also checks that repeated failures do not accumulate.
+    fn failed_retry_sets_unknown_risk_once() {
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let mut app = removal_preflight_app(PreflightTab::Summary);
+        handle_summary_result(&mut app, removal_outcome_with(vec![], None, &[]), &tick_tx);
+        let unknown = vec!["Reverse dependencies could not be determined (+3)".to_string()];
+        let expected = (
+            unknown.clone(),
+            unknown,
+            3,
+            3,
+            crate::state::modal::RiskLevel::Medium,
+            0,
+        );
+
+        for _ in 0..2 {
+            super::super::handlers::handle_dependency_result(
+                &mut app,
+                &removal_result(Vec::new(), Some("x")),
+                &tick_tx,
+            );
+            assert_eq!(preflight_tab_and_error(&app).1, Some("x".to_string()));
+            assert_eq!(removal_risk_state(&app), expected);
+        }
+    }
+
+    #[test]
+    /// What: A successful retry replaces the unknown-dependents risk with the dependents tier.
+    ///
+    /// Inputs:
+    /// - Failed removal summary with a core reason (+3) and the unknown reason (+3, total 6);
+    ///   then a matching successful result with two dependents.
+    ///
+    /// Output:
+    /// - `deps_error` clears; reasons are the core reason plus "2 dependent package(s) (+2)";
+    ///   score 5, High, in the summary and the header; two rows.
+    ///
+    /// Details:
+    /// - Regression for W11-I-R1-3; also the matching-result control for W11-I-R1-2.
+    fn successful_retry_replaces_unknown_risk() {
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let mut app = removal_preflight_app(PreflightTab::Summary);
+        handle_summary_result(
+            &mut app,
+            removal_outcome_with(
+                vec![],
+                Some("x"),
+                &[
+                    ("Core/system packages involved (+3)", 3),
+                    ("Reverse dependencies could not be determined (+3)", 3),
+                ],
+            ),
+            &tick_tx,
+        );
+
+        super::super::handlers::handle_dependency_result(
+            &mut app,
+            &removal_result(vec![dependent_row("bar"), dependent_row("baz")], None),
+            &tick_tx,
+        );
+
+        let reasons = vec![
+            "Core/system packages involved (+3)".to_string(),
+            "Removing packages with 2 dependent package(s) (+2)".to_string(),
+        ];
+        assert_eq!(preflight_tab_and_error(&app).1, None);
+        assert_eq!(
+            removal_risk_state(&app),
+            (
+                reasons.clone(),
+                reasons,
+                5,
+                5,
+                crate::state::modal::RiskLevel::High,
+                2,
+            )
+        );
     }
 }

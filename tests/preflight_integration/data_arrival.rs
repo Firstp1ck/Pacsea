@@ -384,6 +384,7 @@ async fn process_and_verify_summary_result(
             risk_level: crate_root::state::modal::RiskLevel::Low,
         },
         reverse_deps_report: None,
+        targets: test_packages.iter().map(|p| p.name.clone()).collect(),
     };
     let _ = summary_res_tx.send(summary_result.clone());
 
