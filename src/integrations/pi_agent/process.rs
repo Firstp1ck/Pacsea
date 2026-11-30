@@ -600,10 +600,11 @@ pub fn launch_pi(spec: &PiLaunchSpec) -> Result<PiProcess, ProcessError> {
 /// Output: Provenance for cancellation and shutdown reporting.
 ///
 /// Details:
-/// - `Exited` means the child settled inside the grace period without a signal.
+/// - `Exited` means the leader settled inside the grace period without a signal. Any group
+///   member that outlived it is still killed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminationOutcome {
-    /// The child exited on its own before any signal was sent.
+    /// The leader exited on its own before `SIGTERM` was needed.
     Exited(ExitStatus),
     /// The group was terminated with `SIGTERM` and reaped.
     Terminated,
@@ -702,6 +703,14 @@ impl PiProcess {
     ///   this function performs only the process-level half of cancellation.
     /// - Signals target the negative pgid through `nix::sys::signal::killpg`, so a forked
     ///   grandchild cannot survive as an orphan.
+    /// - The group is always sent `SIGKILL` once the leader has exited, even when the leader
+    ///   exited on its own, because a remaining member could hold Pi's stdout or stderr open
+    ///   and block the reader threads forever.
+    /// - On Linux the leader's exit is observed with `waitid(WNOWAIT)`, which leaves it as an
+    ///   unreaped zombie. Its pid, which is also the pgid, cannot be reused until it is
+    ///   reaped, so the final group kill can never hit an unrelated recycled group.
+    /// - Elsewhere the leader is reaped while polling, so the final group kill is skipped
+    ///   rather than risk a recycled pgid; the scanner only runs on Linux.
     /// - The child is always waited on, so no zombie remains even after `SIGKILL`.
     ///
     /// # Errors
@@ -712,31 +721,41 @@ impl PiProcess {
         deadline: Duration,
     ) -> Result<TerminationOutcome, ProcessError> {
         let started = Instant::now();
-        if let Some(status) = self.poll_until(started, grace.min(deadline))? {
-            return Ok(TerminationOutcome::Exited(status));
-        }
-        self.signal_group(Signal::Term)?;
-        if self
-            .poll_until(started, deadline.min(started.elapsed() + grace))?
-            .is_some()
-        {
-            return Ok(TerminationOutcome::Terminated);
-        }
-        self.signal_group(Signal::Kill)?;
-        if self.poll_until(started, deadline)?.is_some() {
-            return Ok(TerminationOutcome::Killed);
-        }
-        Err(ProcessError::TerminationTimeout { deadline })
+        let (exit, signalled) = if let Some(exit) = self.poll_until(started, grace.min(deadline))? {
+            (exit, None)
+        } else {
+            self.signal_group(Signal::Term)?;
+            if let Some(exit) = self.poll_until(started, deadline.min(started.elapsed() + grace))? {
+                (exit, Some(TerminationOutcome::Terminated))
+            } else {
+                self.signal_group(Signal::Kill)?;
+                let exit = self
+                    .poll_until(started, deadline)?
+                    .ok_or(ProcessError::TerminationTimeout { deadline })?;
+                (exit, Some(TerminationOutcome::Killed))
+            }
+        };
+        let status = match exit {
+            LeaderExit::Unreaped => {
+                self.signal_group(Signal::Kill)?;
+                self.child.wait().map_err(|error| ProcessError::Signal {
+                    operation: "wait",
+                    reason: error.to_string(),
+                })?
+            }
+            LeaderExit::Reaped(status) => status,
+        };
+        Ok(signalled.unwrap_or(TerminationOutcome::Exited(status)))
     }
 
-    /// What: Poll the child until it exits or the elapsed budget runs out.
+    /// What: Poll the leader until it exits or the elapsed budget runs out.
     ///
     /// Inputs:
     /// - `started`: Start of the whole termination sequence.
     /// - `budget`: Maximum elapsed time since `started`.
     ///
     /// Output:
-    /// - `Some(status)` when the child was reaped, `None` on timeout.
+    /// - `Some(exit)` once the leader exited, `None` on timeout.
     ///
     /// Details:
     /// - Polls at a short fixed interval so shutdown stays responsive without busy waiting.
@@ -747,23 +766,77 @@ impl PiProcess {
         &mut self,
         started: Instant,
         budget: Duration,
-    ) -> Result<Option<ExitStatus>, ProcessError> {
+    ) -> Result<Option<LeaderExit>, ProcessError> {
         loop {
-            match self.child.try_wait() {
-                Ok(Some(status)) => return Ok(Some(status)),
-                Ok(None) => {}
-                Err(error) => {
-                    return Err(ProcessError::Signal {
-                        operation: "wait",
-                        reason: error.to_string(),
-                    });
-                }
+            if let Some(exit) = self.observe_leader_exit()? {
+                return Ok(Some(exit));
             }
             if started.elapsed() >= budget {
                 return Ok(None);
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// What: Check once, without blocking, whether the group leader has exited.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - `Some(Unreaped)` when Linux observed the exit but left the zombie in place,
+    ///   `Some(Reaped(status))` when the leader is already reaped, `None` while it runs.
+    ///
+    /// Details:
+    /// - `ECHILD` from `waitid` means the standard library already reaped the leader, so its
+    ///   cached status is returned and no further group signal is sent.
+    ///
+    /// # Errors
+    /// - Returns `Err` when the wait syscall fails.
+    #[cfg(target_os = "linux")]
+    fn observe_leader_exit(&mut self) -> Result<Option<LeaderExit>, ProcessError> {
+        use nix::errno::Errno;
+        use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
+        use nix::unistd::Pid;
+
+        let raw = i32::try_from(self.child.id()).map_err(|error| ProcessError::Signal {
+            operation: "pid conversion",
+            reason: error.to_string(),
+        })?;
+        let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOHANG | WaitPidFlag::WNOWAIT;
+        match waitid(Id::Pid(Pid::from_raw(raw)), flags) {
+            Ok(WaitStatus::StillAlive) => Ok(None),
+            Ok(_) => Ok(Some(LeaderExit::Unreaped)),
+            Err(Errno::ECHILD) => Ok(self.try_reap()?.map(LeaderExit::Reaped)),
+            Err(errno) => Err(ProcessError::Signal {
+                operation: "waitid",
+                reason: errno.to_string(),
+            }),
+        }
+    }
+
+    /// What: Check once, without blocking, whether the leader has exited, reaping it.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - `Some(Reaped(status))` once the leader exited, `None` while it runs.
+    ///
+    /// Details:
+    /// - Non-Linux fallback without `waitid(WNOWAIT)`; see [`Self::terminate_group`].
+    ///
+    /// # Errors
+    /// - Returns `Err` when the wait syscall fails.
+    #[cfg(not(target_os = "linux"))]
+    fn observe_leader_exit(&mut self) -> Result<Option<LeaderExit>, ProcessError> {
+        Ok(self.try_reap()?.map(LeaderExit::Reaped))
+    }
+
+    /// Reap the leader if it has exited, returning its status.
+    fn try_reap(&mut self) -> Result<Option<ExitStatus>, ProcessError> {
+        self.child.try_wait().map_err(|error| ProcessError::Signal {
+            operation: "wait",
+            reason: error.to_string(),
+        })
     }
 
     /// What: Send one signal to the child's entire process group.
@@ -815,6 +888,22 @@ impl PiProcess {
             Ok(())
         }
     }
+}
+
+/// What: How the group leader's exit was observed during teardown.
+///
+/// Inputs: Produced by `PiProcess::poll_until`.
+///
+/// Output: Decides whether the final group kill is safe.
+///
+/// Details:
+/// - Only an unreaped leader pins the pgid against reuse.
+#[derive(Debug, Clone, Copy)]
+enum LeaderExit {
+    /// The leader exited and is still an unreaped zombie.
+    Unreaped,
+    /// The leader was already reaped with this status.
+    Reaped(ExitStatus),
 }
 
 /// What: The two signals used by bounded Pi teardown.
@@ -1134,6 +1223,67 @@ mod tests {
             process.child.try_wait().expect("reaped").is_some(),
             "the child must already be reaped"
         );
+    }
+
+    /// What: Verify a group member outliving its leader is killed so pipe readers finish.
+    ///
+    /// Inputs:
+    /// - A leader that starts a background `sleep` sharing its stdout pipe, then exits.
+    ///
+    /// Output:
+    /// - `Exited`, and the stdout reader reaches EOF well before the sleep would end.
+    ///
+    /// Details:
+    /// - Regression: teardown returned once the leader was reaped and never signalled the
+    ///   group, so the orphan held the pipe open and blocked the reader join.
+    #[test]
+    #[cfg(unix)]
+    fn group_member_outliving_the_leader_is_killed() {
+        use super::{PiProcess, TerminationOutcome};
+        use std::io::Read as _;
+        use std::os::unix::process::CommandExt as _;
+        use std::process::Stdio;
+        use std::time::Duration;
+
+        let Ok(shell) = which::which("sh") else {
+            eprintln!("skipping: no POSIX shell available");
+            return;
+        };
+        let mut command = Command::new(shell);
+        command
+            .arg("-c")
+            .arg("sleep 30 & exit 0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        command.process_group(0);
+        let mut child = command.spawn().expect("child must start");
+        let pgid = i32::try_from(child.id()).expect("pid fits");
+        let mut stdout = child.stdout.take().expect("piped stdout");
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut sink = Vec::new();
+            let _ = stdout.read_to_end(&mut sink);
+            let _ = done_tx.send(());
+        });
+        let mut process = PiProcess {
+            child,
+            extension_sha256: embedded_extension_sha256(),
+            tool_contract_version: super::TOOL_CONTRACT_VERSION,
+        };
+        let outcome = process
+            .terminate_group(Duration::from_secs(2), Duration::from_secs(5))
+            .expect("teardown must succeed");
+        let finished = done_rx.recv_timeout(Duration::from_secs(3)).is_ok();
+        if !finished {
+            let _ = nix::sys::signal::killpg(
+                nix::unistd::Pid::from_raw(pgid),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+        }
+        let _ = reader.join();
+        assert!(matches!(outcome, TerminationOutcome::Exited(_)));
+        assert!(finished, "the orphaned group member kept the pipe open");
     }
 
     /// Verify a cooperative child exits inside the grace period without a signal.
