@@ -208,12 +208,14 @@ pub fn load(path: &Path) -> Result<OfficialIndex, String> {
 /// - `path`: Destination path.
 ///
 /// Output:
-/// - Success or an actionable error.
+/// - `Ok(true)` when the file was written, `Ok(false)` when the index was empty and the previous
+///   file was kept, or an actionable error.
 ///
 /// Details:
 /// - Serialization preserves the existing `pkgs` schema and skips the derived name map.
-pub fn save(index: &OfficialIndex, path: &Path) -> Result<(), String> {
-    arch_toolkit::index::save_to_disk(&toolkit_index(index), path)
+/// - arch-toolkit replaces the file atomically.
+pub fn save(index: &OfficialIndex, path: &Path) -> Result<bool, String> {
+    arch_toolkit::index::save_to_disk_if_nonempty(&toolkit_index(index), path)
         .map_err(|error| format!("failed to save official package index: {error}"))
 }
 
