@@ -86,7 +86,7 @@ pub(super) fn load_from_disk_cache(source: &str) -> Option<Vec<NewsFeedItem>> {
     let path = disk_cache_path(source);
     let content = std::fs::read_to_string(&path).ok()?;
     let entry: DiskCacheEntry = serde_json::from_str(&content).ok()?;
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let age = now - entry.saved_at;
     let ttl = disk_cache_ttl_seconds();
     if age < ttl {
@@ -121,7 +121,7 @@ pub(super) fn load_from_disk_cache(source: &str) -> Option<Vec<NewsFeedItem>> {
 pub(super) fn save_to_disk_cache(source: &str, data: &[NewsFeedItem]) {
     let entry = DiskCacheEntry {
         data: data.to_vec(),
-        saved_at: chrono::Utc::now().timestamp(),
+        saved_at: jiff::Timestamp::now().as_second(),
     };
     let path = disk_cache_path(source);
     match serde_json::to_string_pretty(&entry) {

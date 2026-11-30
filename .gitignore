@@ -69,3 +69,6 @@ src/Pacsea/
 .DS_Store
 .pi-subagents/artifacts/
 .pi-subagents/
+
+# Local agent handoff files
+handoffs/

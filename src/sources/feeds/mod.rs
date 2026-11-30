@@ -47,34 +47,34 @@ pub fn optimize_max_age_for_startup(
     };
 
     // Parse timestamp: YYYYMMDD:HHMMSS
-    let parsed = chrono::NaiveDateTime::parse_from_str(ts, "%Y%m%d:%H%M%S").ok();
+    let parsed = jiff::civil::DateTime::strptime("%Y%m%d:%H%M%S", ts).ok();
     let Some(last_dt) = parsed else {
         tracing::debug!(timestamp = %ts, "failed to parse last startup timestamp");
         return default_max_age;
     };
 
-    let now = chrono::Local::now().naive_local();
-    let elapsed = now.signed_duration_since(last_dt);
+    let now = jiff::ZonedDateTime::now().datetime();
+    let elapsed = now.duration_since(last_dt);
 
-    if elapsed.num_hours() < 1 {
+    if elapsed.as_hours() < 1 {
         // Very recent startup (< 1 hour): minimal fresh fetch needed
         info!(
-            hours_since_last = elapsed.num_hours(),
+            hours_since_last = elapsed.as_hours(),
             "recent startup detected, using minimal fetch window"
         );
         Some(1)
-    } else if elapsed.num_hours() < 24 {
+    } else if elapsed.as_hours() < 24 {
         // Within last day: use 2 days to be safe
         info!(
-            hours_since_last = elapsed.num_hours(),
+            hours_since_last = elapsed.as_hours(),
             "startup within 24h, using 2-day fetch window"
         );
         Some(2)
-    } else if elapsed.num_days() < 7 {
+    } else if (elapsed.as_hours() / 24) < 7 {
         // Within last week: use configured or 7 days
         let optimized = default_max_age.map_or(7, |d| d.min(7));
         info!(
-            days_since_last = elapsed.num_days(),
+            days_since_last = (elapsed.as_hours() / 24),
             optimized_max_age = optimized,
             "startup within 7 days, using optimized fetch window"
         );
@@ -394,9 +394,11 @@ where
     );
 
     let cutoff_date = max_age_days.and_then(|days| {
-        chrono::Utc::now()
-            .checked_sub_signed(chrono::Duration::days(i64::from(days)))
-            .map(|dt| dt.format("%Y-%m-%d").to_string())
+        jiff::Timestamp::now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .checked_sub(jiff::Span::new().days(i64::from(days)))
+            .ok()
+            .map(|dt| dt.date().to_string())
     });
     let updates_versions = if force_emit_all {
         load_update_versions(updates_list_path.as_ref())

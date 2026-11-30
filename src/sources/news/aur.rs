@@ -39,10 +39,10 @@ pub fn extract_aur_pkg_from_url(url: &str) -> Option<String> {
 /// - Plaintext content including pinned comments (marked) and newest comments from the last 7 days
 ///   (or the latest available if timestamps are missing).
 pub fn render_aur_comments(pkg: &str, comments: &[crate::state::types::AurComment]) -> String {
-    use chrono::{Duration, Utc};
+    use jiff::Timestamp;
 
-    let now = Utc::now().timestamp();
-    let cutoff = now - Duration::days(7).num_seconds();
+    let now = Timestamp::now().as_second();
+    let cutoff = now - 7 * 24 * 60 * 60;
 
     let pinned: Vec<&crate::state::types::AurComment> =
         comments.iter().filter(|c| c.pinned).collect();

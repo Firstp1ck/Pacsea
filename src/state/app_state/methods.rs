@@ -4,7 +4,7 @@ use crate::state::app_state::{AppState, recent_capacity};
 use crate::state::types::{
     NewsBookmark, NewsFeedItem, NewsReadFilter, NewsSortMode, severity_rank,
 };
-use chrono::{NaiveDate, Utc};
+use jiff::{civil::Date, tz::TimeZone};
 
 impl AppState {
     /// What: Return recent searches in most-recent-first order.
@@ -253,12 +253,14 @@ impl AppState {
         }
 
         if let Some(max_days) = self.news_max_age_days
-            && let Some(cutoff_date) = Utc::now()
-                .date_naive()
-                .checked_sub_days(chrono::Days::new(u64::from(max_days)))
+            && let Some(cutoff_date) = jiff::Timestamp::now()
+                .to_zoned_datetime(TimeZone::UTC)
+                .date()
+                .checked_sub(jiff::Span::new().days(i64::from(max_days)))
+                .ok()
         {
             filtered.retain(|it| {
-                NaiveDate::parse_from_str(&it.date, "%Y-%m-%d").map_or(true, |d| d >= cutoff_date)
+                Date::strptime("%Y-%m-%d", &it.date).map_or(true, |d| d >= cutoff_date)
             });
         }
 

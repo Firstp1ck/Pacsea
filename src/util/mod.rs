@@ -1058,7 +1058,7 @@ mod tests {
     /// - Strings reflect empty/default, passthrough, epoch baseline, and leap day formatting.
     ///
     /// Details:
-    /// - Exercises `ts_to_date` across typical edge cases to ensure correct chrono arithmetic.
+    /// - Exercises `ts_to_date` across typical edge cases to ensure correct UTC date arithmetic.
     fn util_ts_to_date_and_leap() {
         assert_eq!(ts_to_date(None), "");
         assert_eq!(ts_to_date(Some(-1)), "-1");

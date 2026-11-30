@@ -266,7 +266,7 @@ fn test_load_from_disk_cache_handles_ttl_and_corruption() {
             severity: None,
             packages: Vec::new(),
         }],
-        saved_at: chrono::Utc::now().timestamp(),
+        saved_at: jiff::Timestamp::now().as_second(),
     };
     fs::write(
         &cache_path,
@@ -279,7 +279,7 @@ fn test_load_from_disk_cache_handles_ttl_and_corruption() {
     // For now, test the serialization/deserialization logic
     let content = fs::read_to_string(&cache_path).expect("Failed to read cache file");
     let entry: DiskCacheEntry = serde_json::from_str(&content).expect("Failed to parse cache");
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let age = now - entry.saved_at;
     let ttl = disk_cache_ttl_seconds();
     assert!(age < ttl, "Valid cache should not be expired");
@@ -287,7 +287,7 @@ fn test_load_from_disk_cache_handles_ttl_and_corruption() {
     // Test 2: Expired cache
     let expired_entry = DiskCacheEntry {
         data: vec![],
-        saved_at: chrono::Utc::now().timestamp() - (ttl + 86400), // 1 day past TTL
+        saved_at: jiff::Timestamp::now().as_second() - (ttl + 86400), // 1 day past TTL
     };
     fs::write(
         &cache_path,
@@ -405,7 +405,7 @@ fn test_disk_cache_save_and_load() {
     // Save to disk
     let entry = DiskCacheEntry {
         data: items.clone(),
-        saved_at: chrono::Utc::now().timestamp(),
+        saved_at: jiff::Timestamp::now().as_second(),
     };
     fs::write(
         &cache_path,
@@ -498,9 +498,11 @@ fn test_news_feed_context_toggles() {
 fn test_max_age_cutoff_date_calculation() {
     let max_age_days = Some(7u32);
     let cutoff_date = max_age_days.and_then(|days| {
-        chrono::Utc::now()
-            .checked_sub_signed(chrono::Duration::days(i64::from(days)))
-            .map(|dt| dt.format("%Y-%m-%d").to_string())
+        jiff::Timestamp::now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .checked_sub(jiff::Span::new().days(i64::from(days)))
+            .ok()
+            .map(|dt| dt.date().to_string())
     });
 
     let cutoff = cutoff_date.expect("cutoff_date should be Some");
@@ -547,4 +549,52 @@ fn test_seen_map_updates_for_comments() {
 
     // Should update seen map with latest comment ID
     assert_eq!(seen.get("foo"), Some(&"c2".to_string()));
+}
+
+/// What: Preserve feed date normalization and timestamp storage conventions.
+///
+/// Inputs: Unix epoch, leap day, offset midnight and fractional-second dates.
+/// Output: UTC dates for epoch seconds and the source calendar date for offset strings.
+/// Details: Expected values are fixed independently of the date implementation.
+#[test]
+fn feed_dates_preserve_utc_and_source_calendar_dates() {
+    assert_eq!(helpers::ts_to_date_string(0).as_deref(), Some("1970-01-01"));
+    assert_eq!(
+        helpers::ts_to_date_string(1_709_164_800).as_deref(),
+        Some("2024-02-29")
+    );
+    assert_eq!(helpers::ts_to_date_string(i64::MAX), None);
+    assert_eq!(
+        normalize_pkg_date("2024-03-01T00:30:00.123+14:00").as_deref(),
+        Some("2024-03-01")
+    );
+    assert_eq!(
+        normalize_pkg_date("2024-02-29T23:30:00-12:00").as_deref(),
+        Some("2024-02-29")
+    );
+    assert_eq!(normalize_pkg_date("not a date"), None);
+}
+
+/// What: Retain startup timestamps written by previous Pacsea releases.
+///
+/// Inputs: A local civil datetime serialized with the persisted format.
+/// Output: The original datetime and the recent-startup feed window.
+/// Details: Fixed round-trip checks the format; the current timestamp exercises its real caller.
+#[test]
+fn startup_timestamp_preserves_persisted_format() {
+    let timestamp = "20240229:123456";
+    let dt = jiff::civil::DateTime::strptime("%Y%m%d:%H%M%S", timestamp).expect("old format");
+    assert_eq!(dt.to_string(), "2024-02-29T12:34:56");
+    assert_eq!(dt.strftime("%Y%m%d:%H%M%S").to_string(), timestamp);
+    let recent = jiff::ZonedDateTime::now()
+        .strftime("%Y%m%d:%H%M%S")
+        .to_string();
+    assert_eq!(
+        optimize_max_age_for_startup(Some(&recent), Some(30)),
+        Some(1)
+    );
+    assert_eq!(
+        optimize_max_age_for_startup(Some("invalid"), Some(30)),
+        Some(30)
+    );
 }

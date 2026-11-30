@@ -60,7 +60,7 @@ syntect = { version = "5.0", default-features = false, features = [
 fuzzy-matcher = "0.3"
 rpassword = "7.5.0"
 scraper = "0.26.0"
-chrono = "0.4.44"
+jiff = "1.0.3"
 portable-pty = "0.9"
 strip-ansi-escapes = "0.2"
 lru = "0.18.2"
