@@ -84,6 +84,7 @@ pub fn handle_search_results(
     if let Some(item) = app.results.get(app.selected).cloned() {
         app.details_focus = Some(item.name.clone());
         crate::logic::clear_stale_pkgbuild_checks_for_selection(app, item.name.as_str());
+        crate::logic::selection::show_details_placeholder(app, &item);
         if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
             app.details = cached;
         } else {
@@ -153,11 +154,11 @@ pub fn handle_details_update(
     tick_tx: &mpsc::UnboundedSender<()>,
 ) {
     let details_clone = details.clone();
-    // A same-name row of another repository may be selected by the time this answer arrives.
-    let selected_is_other_repo = app.results.get(app.selected).is_some_and(|row| {
-        row.name == details.name && !crate::logic::selection::details_belong_to(details, row)
-    });
-    if app.details_focus.as_deref() == Some(details.name.as_str()) && !selected_is_other_repo {
+    // The pane may show a same-name package of another repository (from any pane) by the time
+    // this answer arrives; its placeholder or cached details name that repository.
+    if app.details_focus.as_deref() == Some(details.name.as_str())
+        && !crate::logic::selection::shows_other_repository(&app.details, details)
+    {
         app.details = details_clone.clone();
     }
     app.details_cache
@@ -549,5 +550,67 @@ mod tests {
         );
         assert_eq!(app.results[1].description, "fetched local nano");
         assert_eq!(app.details.repository, "core");
+    }
+
+    #[test]
+    /// What: Details shown for another pane follow that pane's package, not the search row.
+    ///
+    /// Inputs:
+    /// - Search row `core/nano` selected; the Install pane shows a placeholder for
+    ///   `aalocal/nano`; details for `aalocal/nano`, then a late `core/nano` answer, arrive.
+    ///
+    /// Output:
+    /// - The pane takes the `aalocal` details and ignores the late `core` answer.
+    ///
+    /// Details:
+    /// - Regression: the guard compared answers with the selected search row, so the pane
+    ///   rejected the package it was showing and accepted the other repository's.
+    fn details_update_follows_shown_package_not_search_row() {
+        let mut app = new_app();
+        app.results = vec![PackageItem {
+            name: "nano".to_string(),
+            version: "9.3-1".to_string(),
+            description: "core nano".to_string(),
+            source: Source::Official {
+                repo: "core".to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        }];
+        app.selected = 0;
+        app.details_focus = Some("nano".to_string());
+        app.details = PackageDetails {
+            name: "nano".to_string(),
+            repository: "aalocal".to_string(),
+            version: "99.0-1".to_string(),
+            ..PackageDetails::default()
+        };
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let answer = |repo: &str, description: &str| PackageDetails {
+            name: "nano".to_string(),
+            repository: repo.to_string(),
+            description: description.to_string(),
+            ..PackageDetails::default()
+        };
+
+        handle_details_update(&mut app, &answer("aalocal", "local nano"), &tick_tx);
+        assert_eq!(
+            (
+                app.details.repository.as_str(),
+                app.details.description.as_str()
+            ),
+            ("aalocal", "local nano")
+        );
+
+        handle_details_update(&mut app, &answer("core", "late core nano"), &tick_tx);
+        assert_eq!(
+            (
+                app.details.repository.as_str(),
+                app.details.description.as_str()
+            ),
+            ("aalocal", "local nano")
+        );
     }
 }

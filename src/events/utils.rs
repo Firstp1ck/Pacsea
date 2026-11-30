@@ -524,19 +524,7 @@ pub fn refresh_install_details(
         app.details_focus = Some(item.name.clone());
 
         // Provide an immediate placeholder reflecting the selection
-        app.details.name.clone_from(&item.name);
-        app.details.version.clone_from(&item.version);
-        app.details.description.clear();
-        match &item.source {
-            crate::state::Source::Official { repo, arch } => {
-                app.details.repository.clone_from(repo);
-                app.details.architecture.clone_from(arch);
-            }
-            crate::state::Source::Aur => {
-                app.details.repository = "AUR".to_string();
-                app.details.architecture = "any".to_string();
-            }
-        }
+        crate::logic::selection::show_details_placeholder(app, &item);
 
         if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
             app.details = cached;
@@ -564,19 +552,7 @@ pub fn refresh_remove_details(app: &mut AppState, details_tx: &mpsc::UnboundedSe
         // Reset scroll when package changes
         app.details_scroll = 0;
         app.details_focus = Some(item.name.clone());
-        app.details.name.clone_from(&item.name);
-        app.details.version.clone_from(&item.version);
-        app.details.description.clear();
-        match &item.source {
-            crate::state::Source::Official { repo, arch } => {
-                app.details.repository.clone_from(repo);
-                app.details.architecture.clone_from(arch);
-            }
-            crate::state::Source::Aur => {
-                app.details.repository = "AUR".to_string();
-                app.details.architecture = "any".to_string();
-            }
-        }
+        crate::logic::selection::show_details_placeholder(app, &item);
         if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
             app.details = cached;
         } else {
@@ -606,19 +582,7 @@ pub fn refresh_downgrade_details(
         // Reset scroll when package changes
         app.details_scroll = 0;
         app.details_focus = Some(item.name.clone());
-        app.details.name.clone_from(&item.name);
-        app.details.version.clone_from(&item.version);
-        app.details.description.clear();
-        match &item.source {
-            crate::state::Source::Official { repo, arch } => {
-                app.details.repository.clone_from(repo);
-                app.details.architecture.clone_from(arch);
-            }
-            crate::state::Source::Aur => {
-                app.details.repository = "AUR".to_string();
-                app.details.architecture = "any".to_string();
-            }
-        }
+        crate::logic::selection::show_details_placeholder(app, &item);
         if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
             app.details = cached;
         } else {

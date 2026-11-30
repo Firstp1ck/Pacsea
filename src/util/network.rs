@@ -19,8 +19,10 @@ use std::sync::{Arc, LazyLock};
 /// Details:
 /// - `System` (default): keep the order the system resolver returns.
 /// - `PreferIpv6`: try IPv6 addresses first and fall back to IPv4.
-/// - `Ipv6Only`: connect over IPv6 only.
-/// - `Ipv4Only`: connect over IPv4 only.
+/// - `Ipv6Only`: resolve host names to IPv6 addresses only.
+/// - `Ipv4Only`: resolve host names to IPv4 addresses only.
+/// - The only-modes act on name resolution (and on curl's family flag). A URL or proxy
+///   given as a literal IP address is connected as given.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IpPreference {
     /// Keep the system resolver's address order.
@@ -178,7 +180,10 @@ impl reqwest::dns::Resolve for PreferenceResolver {
             .await??;
             let ordered = order_addresses(resolved, preference);
             if ordered.is_empty() {
-                return Err(no_matching_address_error(&host, preference).into());
+                let error = no_matching_address_error(&host, preference);
+                // reqwest's top-level message hides this source error, so log the actionable part.
+                tracing::warn!(%host, %preference, "{error}");
+                return Err(error.into());
             }
             let addrs: reqwest::dns::Addrs = Box::new(ordered.into_iter());
             Ok(addrs)

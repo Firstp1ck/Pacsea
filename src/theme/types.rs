@@ -198,7 +198,7 @@ pub struct Settings {
     pub privilege_mode: crate::logic::privilege::PrivilegeMode,
     /// Address-family policy for outgoing connections (`network_ip_preference`).
     /// `System` (default) keeps the resolver order; `PreferIpv6` tries IPv6 first;
-    /// the only-modes restrict connections to one family. Applies after restart.
+    /// the only-modes resolve host names to one family only. Applies after restart.
     pub network_ip_preference: crate::util::network::IpPreference,
     /// Authentication mode for privilege escalation.
     /// Controls how Pacsea handles password/authentication before privileged operations.

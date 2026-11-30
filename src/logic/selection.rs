@@ -49,19 +49,7 @@ pub fn move_sel_cached(
         crate::logic::clear_stale_pkgbuild_checks_for_selection(app, item.name.as_str());
 
         // Update details pane immediately with a placeholder reflecting the selection
-        app.details.name.clone_from(&item.name);
-        app.details.version.clone_from(&item.version);
-        app.details.description.clear();
-        match &item.source {
-            crate::state::Source::Official { repo, arch } => {
-                app.details.repository.clone_from(repo);
-                app.details.architecture.clone_from(arch);
-            }
-            crate::state::Source::Aur => {
-                app.details.repository = "AUR".to_string();
-                app.details.architecture = "any".to_string();
-            }
-        }
+        show_details_placeholder(app, &item);
 
         if let Some(cached) = cached_details_for(app, &item) {
             app.details = cached;
@@ -195,6 +183,58 @@ pub fn details_belong_to(
         && (details.repository.is_empty()
             || row_repo.is_empty()
             || details.repository.eq_ignore_ascii_case(row_repo))
+}
+
+/// What: Tell whether the details pane shows a same-name package of another repository.
+///
+/// Inputs:
+/// - `shown`: Details currently in the pane (a placeholder or fetched details).
+/// - `incoming`: Details that just arrived.
+///
+/// Output:
+/// - `true` when the names match but both repositories are known and differ
+///   (case-insensitive).
+///
+/// Details:
+/// - Every pane sets a placeholder naming the selected package's repository before it
+///   requests details, so the pane's own state identifies the package it is waiting for.
+/// - An unknown repository on either side does not count as a mismatch.
+#[must_use]
+pub fn shows_other_repository(
+    shown: &crate::state::PackageDetails,
+    incoming: &crate::state::PackageDetails,
+) -> bool {
+    shown.name == incoming.name
+        && !shown.repository.is_empty()
+        && !incoming.repository.is_empty()
+        && !shown.repository.eq_ignore_ascii_case(&incoming.repository)
+}
+
+/// What: Show a placeholder for a package in the details pane until its details arrive.
+///
+/// Inputs:
+/// - `app`: Application state whose details pane is updated.
+/// - `item`: Package the pane now shows.
+///
+/// Output:
+/// - Sets name, version, repository and architecture from `item` and clears the description.
+///
+/// Details:
+/// - AUR packages show repository `AUR` and architecture `any`.
+pub fn show_details_placeholder(app: &mut AppState, item: &crate::state::PackageItem) {
+    app.details.name.clone_from(&item.name);
+    app.details.version.clone_from(&item.version);
+    app.details.description.clear();
+    match &item.source {
+        crate::state::Source::Official { repo, arch } => {
+            app.details.repository.clone_from(repo);
+            app.details.architecture.clone_from(arch);
+        }
+        crate::state::Source::Aur => {
+            app.details.repository = "AUR".to_string();
+            app.details.architecture = "any".to_string();
+        }
+    }
 }
 
 #[cfg(test)]
