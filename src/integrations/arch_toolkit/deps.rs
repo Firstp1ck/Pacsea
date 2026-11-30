@@ -134,12 +134,13 @@ pub fn is_installed_or_provided<S: BuildHasher>(
 /// - `name`: Package name.
 ///
 /// Output:
-/// - Installed version or actionable string error.
+/// - Installed full version (`[epoch:]pkgver-pkgrel`) or actionable string error.
 ///
 /// Details:
-/// - Preserves the former Pacsea `Result<String, String>` surface.
+/// - Preserves the former Pacsea `Result<String, String>` surface; since arch-toolkit 0.4.0 the
+///   pkgrel is kept, so callers compare full versions.
 pub fn installed_version(name: &str) -> Result<String, String> {
-    arch_toolkit::deps::get_installed_version(name).map_err(|error| error.to_string())
+    arch_toolkit::deps::get_installed_full_version(name).map_err(|error| error.to_string())
 }
 
 /// What: Evaluate an Arch package version requirement through arch-toolkit.
