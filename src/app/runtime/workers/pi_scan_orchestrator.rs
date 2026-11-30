@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::logic::pi_scan::acquisition::MutableSourceIdentity;
 use crate::logic::pi_scan::baseline::{
-    AcceptedBaselineEntry, AcceptedBaselineState, CommitBuildRelevance, load_versioned_state,
-    save_versioned_state_atomic,
+    AcceptedBaselineEntry, AcceptedBaselineState, CommitBuildRelevance, STALE_TEMPORARY_MIN_AGE,
+    load_versioned_state, remove_stale_temporaries, save_versioned_state_atomic,
 };
 use crate::logic::pi_scan::identity::{CommitOid, PackageBase};
 use crate::logic::pi_scan::manifest::CanonicalManifest;
@@ -840,6 +840,9 @@ impl<A: OrchestrationAdapter> PiScanOrchestrator<A> {
                 "Pi scan observation interval must be at least 900 seconds; fix the setting and restart"
                     .to_string(),
             ));
+        }
+        if !config.dry_run {
+            remove_stale_store_temporaries(&config);
         }
         let baselines = if config.dry_run {
             AcceptedBaselineState::default()
@@ -3266,6 +3269,43 @@ fn current_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs())
+}
+
+/// What: Remove abandoned atomic-save temporaries from every store this owner loads.
+///
+/// Inputs:
+/// - `config`: Paths of the orchestration, consent, baseline, and result stores.
+///
+/// Output:
+/// - None; failures are logged and never block startup.
+///
+/// Details:
+/// - Runs once at startup before any load. Only temporaries older than
+///   [`STALE_TEMPORARY_MIN_AGE`] are removed, because another Pacsea process may share the
+///   directory and be saving right now. Result temporaries live in per-package directories;
+///   symlinked package directories are skipped rather than followed.
+fn remove_stale_store_temporaries(config: &OrchestrationConfig) {
+    let mut dirs: Vec<PathBuf> = [
+        &config.state_path,
+        &config.consent_path,
+        &config.baseline_path,
+    ]
+    .into_iter()
+    .filter_map(|path| path.parent().map(Path::to_path_buf))
+    .collect();
+    if let Ok(packages) = fs::read_dir(&config.results_root) {
+        dirs.extend(
+            packages
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|entry| entry.path()),
+        );
+    }
+    dirs.sort();
+    dirs.dedup();
+    for dir in dirs {
+        remove_stale_temporaries(&dir, STALE_TEMPORARY_MIN_AGE);
+    }
 }
 
 /// Load missing state as empty while rejecting malformed and newer documents.

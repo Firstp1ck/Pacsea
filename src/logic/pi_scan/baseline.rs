@@ -8,7 +8,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Monotonic suffix keeping same-process temporary file names unique.
 static TEMPORARY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -40,6 +40,97 @@ pub fn unique_temporary_sibling(path: &Path) -> PathBuf {
         ".{file_name}.{}.{nanos}.{sequence}.tmp",
         std::process::id()
     ))
+}
+
+/// Minimum age before a leftover save temporary is treated as abandoned.
+///
+/// Several Pacsea processes can share one scanner state directory and nothing locks it, so
+/// a young temporary may belong to another process's save in progress. A save writes and
+/// renames within milliseconds, so ten minutes leaves a wide margin.
+pub const STALE_TEMPORARY_MIN_AGE: Duration = Duration::from_mins(10);
+
+/// What: Decide whether a file name is exactly one [`unique_temporary_sibling`] name.
+///
+/// Inputs:
+/// - `name`: One directory entry name.
+///
+/// Output:
+/// - `true` only for `.<target>.<pid>.<nanos>.<sequence>.tmp` with a non-empty target and
+///   three non-empty decimal fields.
+///
+/// Details:
+/// - Fixed-name temporaries from releases before unique names are deliberately not matched.
+fn is_unique_temporary_name(name: &str) -> bool {
+    let Some(inner) = name
+        .strip_prefix('.')
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+    else {
+        return false;
+    };
+    let mut fields = inner.rsplitn(4, '.');
+    let numeric = |field: Option<&str>| {
+        field.is_some_and(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+    };
+    numeric(fields.next())
+        && numeric(fields.next())
+        && numeric(fields.next())
+        && fields.next().is_some_and(|target| !target.is_empty())
+}
+
+/// What: Delete abandoned atomic-save temporaries directly inside one directory.
+///
+/// Inputs:
+/// - `dir`: Directory whose direct entries are checked; it is not recursed into.
+/// - `min_age`: Minimum modification age before a temporary is deleted.
+///
+/// Output:
+/// - Number of temporaries removed.
+///
+/// Details:
+/// - Only regular files whose name matches [`unique_temporary_sibling`] exactly are removed;
+///   symlinks are never followed or deleted. A missing directory or a file that vanished
+///   meanwhile is ignored. Other failures are logged with `tracing::warn!` and skipped, so
+///   cleanup never fails startup. Callers must not invoke this in dry-run mode.
+pub fn remove_stale_temporaries(dir: &Path, min_age: Duration) -> usize {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return 0,
+        Err(error) => {
+            tracing::warn!(dir = %dir.display(), %error, "could not list Pi scan state directory for temporary cleanup");
+            return 0;
+        }
+    };
+    let now = SystemTime::now();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let is_candidate = entry
+            .file_name()
+            .to_str()
+            .is_some_and(is_unique_temporary_name);
+        if !is_candidate {
+            continue;
+        }
+        // DirEntry::metadata does not traverse symlinks, so a planted link is never followed.
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        let old_enough = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= min_age);
+        if !metadata.file_type().is_file() || !old_enough {
+            continue;
+        }
+        match fs::remove_file(entry.path()) {
+            Ok(()) => removed += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(path = %entry.path().display(), %error, "could not remove stale Pi scan temporary file");
+            }
+        }
+    }
+    removed
 }
 
 /// What: Classification of commit changes regarding build relevance.
@@ -699,7 +790,10 @@ fn write_and_rename(
 
 #[cfg(test)]
 mod tests {
-    use super::{AcceptedBaselineState, save_versioned_state_atomic};
+    use super::{
+        AcceptedBaselineState, is_unique_temporary_name, save_versioned_state_atomic,
+        unique_temporary_sibling,
+    };
 
     /// List the names in one directory.
     fn names(dir: &std::path::Path) -> Vec<std::ffi::OsString> {
@@ -742,5 +836,39 @@ mod tests {
             before,
             "failed save left a temporary file"
         );
+    }
+
+    /// What: The cleanup matcher accepts exactly the names atomic saves generate.
+    ///
+    /// Inputs:
+    /// - Generated temporary names for dotted targets, plus near-miss and legacy names.
+    ///
+    /// Output:
+    /// - Generated names match; every other name is rejected.
+    ///
+    /// Details:
+    /// - Guards cleanup against drifting from [`unique_temporary_sibling`]'s format.
+    #[test]
+    fn temporary_matcher_accepts_only_generated_names() {
+        for target in ["orchestration-v1.json", "scan-1.json", "state"] {
+            let generated = unique_temporary_sibling(&std::path::Path::new("/x").join(target));
+            let name = generated
+                .file_name()
+                .and_then(|name| name.to_str())
+                .expect("UTF-8 temporary name");
+            assert!(is_unique_temporary_name(name), "{name}");
+        }
+        for name in [
+            ".tmp-baseline-v1.json",
+            "orchestration-v1.json.tmp",
+            "orchestration-v1.json.1.2.3.tmp",
+            "..1.2.3.tmp",
+            ".a.1.2.tmp",
+            ".a.1.x.3.tmp",
+            ".a.1.2.3.tmp.bak",
+            ".a.1..3.tmp",
+        ] {
+            assert!(!is_unique_temporary_name(name), "{name}");
+        }
     }
 }

@@ -2324,3 +2324,105 @@ async fn observation_revocation_while_first_background_job_is_active_blocks_seco
 async fn background_paid_revocation_while_first_background_job_is_active_blocks_second() {
     assert_unattended_revocation_stops_second_start().await;
 }
+
+/// Create one file whose modification time lies `age` in the past.
+fn write_aged(path: &Path, age: Duration) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("parent directory");
+    }
+    let file = std::fs::File::create(path).expect("aged file");
+    let modified = std::time::SystemTime::now()
+        .checked_sub(age)
+        .expect("representable past time");
+    file.set_modified(modified).expect("set modification time");
+}
+
+/// Name of a temporary file in the shape atomic saves produce for `target`.
+fn save_temporary_name(target: &str) -> String {
+    format!(".{target}.4242.1764633600000000000.7.tmp")
+}
+
+/// What: Startup removes stale atomic-save temporaries and nothing else.
+///
+/// Inputs:
+/// - Stale save temporaries beside the state files and in a result package directory, a
+///   fresh save temporary, non-matching files, and a matching symlink.
+///
+/// Output:
+/// - Only the stale, regular, exactly matching temporaries are deleted.
+///
+/// Details:
+/// - Regression: a crash between temp creation and rename left a uniquely named temp that
+///   no later save or startup ever removed, so they accumulated.
+#[cfg(unix)]
+#[test]
+fn startup_removes_only_stale_save_temporaries() {
+    let temp = tempfile::tempdir().expect("temp root");
+    let root = temp.path();
+    let stale = Duration::from_hours(1);
+    let stale_state = root.join(save_temporary_name("orchestration-v1.json"));
+    let stale_result = root
+        .join("results-v1")
+        .join("yay")
+        .join(save_temporary_name("scan-1.json"));
+    let fresh_consent = root.join(save_temporary_name("consent-v1.json"));
+    let unrelated = root.join("notes.tmp");
+    let near_miss = root.join(".orchestration-v1.json.pid.1.2.tmp");
+    let legacy = root.join(".tmp-baseline-v1.json");
+    write_aged(&stale_state, stale);
+    write_aged(&stale_result, stale);
+    write_aged(&fresh_consent, Duration::ZERO);
+    write_aged(&unrelated, stale);
+    write_aged(&near_miss, stale);
+    write_aged(&legacy, stale);
+    let outside = tempfile::tempdir().expect("symlink target root");
+    let link_target = outside.path().join("victim");
+    write_aged(&link_target, stale);
+    let link = root.join(save_temporary_name("baseline-v1.json"));
+    std::os::unix::fs::symlink(&link_target, &link).expect("symlink");
+
+    let _owner = PiScanOrchestrator::new(config(root, false), FakeAdapter::default())
+        .expect("orchestrator opens");
+
+    assert!(
+        !stale_state.exists(),
+        "stale state temporary must be removed"
+    );
+    assert!(
+        !stale_result.exists(),
+        "stale result temporary must be removed"
+    );
+    assert!(fresh_consent.exists(), "a save in progress must be kept");
+    assert!(unrelated.exists());
+    assert!(near_miss.exists());
+    assert!(legacy.exists());
+    assert!(
+        std::fs::symlink_metadata(&link).is_ok(),
+        "a symlink must be left alone"
+    );
+    assert!(
+        link_target.exists(),
+        "a symlink target must never be touched"
+    );
+}
+
+/// What: Dry-run startup removes no temporary file.
+///
+/// Inputs:
+/// - A stale matching save temporary and a dry-run configuration.
+///
+/// Output:
+/// - The temporary still exists after the orchestrator opens.
+#[test]
+fn dry_run_startup_removes_no_temporaries() {
+    let temp = tempfile::tempdir().expect("temp root");
+    let stale_state = temp
+        .path()
+        .join(save_temporary_name("orchestration-v1.json"));
+    write_aged(&stale_state, Duration::from_hours(1));
+
+    let _owner = PiScanOrchestrator::new(config(temp.path(), true), FakeAdapter::default())
+        .expect("dry-run orchestrator opens");
+
+    assert!(stale_state.exists());
+}
