@@ -232,6 +232,37 @@ fn srcinfo_accepts_empty_package_overrides() {
     assert!(parse_srcinfo("pkgbase = demo\npkgname = demo\n = value\n").is_err());
 }
 
+/// What: Verify makepkg's Launchpad sources are never taken for recipe-local files.
+///
+/// Inputs:
+/// - Scheme-less declarations matching makepkg's `*lp:*` rule.
+///
+/// Output:
+/// - Each is `Incomplete`, while an ordinary scheme-less name stays `RecipeLocal`.
+///
+/// Details:
+/// - Regression: `bzr+lp:project` has no `://`, so it was classified as a local file. A recipe
+///   shipping a file of that name was reported covered, while makepkg runs `bzr branch`.
+#[test]
+fn launchpad_sources_are_not_recipe_local() {
+    for launchpad in ["bzr+lp:project", "lp:project", "name::bzr+lp:project/trunk"] {
+        let locator = launchpad
+            .split_once("::")
+            .map_or(launchpad, |(_, locator)| locator);
+        assert!(
+            matches!(
+                classify_source_locator(locator),
+                SourceLocator::Incomplete { .. }
+            ),
+            "{launchpad} must not be a recipe-local file"
+        );
+    }
+    assert!(matches!(
+        classify_source_locator("fix.patch"),
+        SourceLocator::RecipeLocal { .. }
+    ));
+}
+
 /// What: Verify immutable transport, redirect, userinfo, and explicit public-IP policy.
 ///
 /// Inputs:

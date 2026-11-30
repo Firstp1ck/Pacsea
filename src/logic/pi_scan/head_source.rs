@@ -88,7 +88,8 @@ impl std::error::Error for SourcePolicyError {}
 /// - Static HTTPS, immutable Git HTTPS, recipe-local file, or explicit incomplete policy state.
 ///
 /// Details:
-/// - A locator without `://` is a file makepkg takes from the recipe directory.
+/// - A locator without `://` is a file makepkg takes from the recipe directory, except makepkg's
+///   `*lp:*` Launchpad form, which is always incomplete.
 /// - Unsupported schemes and mutable Git refs are represented as incomplete rather than fabricated.
 #[must_use]
 pub fn classify_source_locator(declaration: &str) -> SourceLocator {
@@ -96,6 +97,14 @@ pub fn classify_source_locator(declaration: &str) -> SourceLocator {
         return classify_git_locator(declaration, git_url);
     }
     if !declaration.contains("://") {
+        // makepkg's get_protocol checks `*lp:*` right after `*://*` and treats it as a
+        // Launchpad bzr branch, so such a name must never be mistaken for a recipe file.
+        if declaration.contains("lp:") {
+            return SourceLocator::Incomplete {
+                declaration: declaration.to_string(),
+                reason: "Launchpad (bzr) sources are not supported".to_string(),
+            };
+        }
         return classify_recipe_local_locator(declaration);
     }
     match validate_https_url(declaration, false) {
