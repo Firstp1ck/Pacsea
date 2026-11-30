@@ -16,7 +16,7 @@ use std::fmt;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Maximum bytes accepted for one retrieved `OpenPGP` key body.
@@ -318,8 +318,37 @@ impl IsolatedSignatureVerifier {
         }
     }
 
+    /// What: Verify one request, stopping before any further key fetch once cancelled.
+    ///
+    /// Inputs:
+    /// - `request`: Detached signature, covered bytes, and exact declared fingerprints.
+    /// - `cancelled`: Sticky scan cancellation flag.
+    ///
+    /// Output:
+    /// - The same status as [`SignatureVerifier::verify`], or `Unavailable` once cancelled.
+    ///
+    /// Details:
+    /// - The flag is checked before each key fetch and before `gpgv`, so a cancelled scan
+    ///   issues no further key requests. Cancellation reports `Unavailable`, never `Failed`:
+    ///   verification was not performed, and the caller reports the scan as cancelled.
+    pub fn verify_until_cancelled(
+        &mut self,
+        request: &SignatureRequest<'_>,
+        cancelled: &AtomicBool,
+    ) -> SignatureStatus {
+        self.verify_inner(request, cancelled)
+    }
+
     /// Verify one request after creating all private one-use artifacts.
-    fn verify_inner(&mut self, request: &SignatureRequest<'_>) -> SignatureStatus {
+    fn verify_inner(
+        &mut self,
+        request: &SignatureRequest<'_>,
+        cancelled: &AtomicBool,
+    ) -> SignatureStatus {
+        let is_cancelled = || cancelled.load(Ordering::SeqCst);
+        if is_cancelled() {
+            return SignatureStatus::Unavailable;
+        }
         let (Some(gpg), Some(gpgv)) = (self.gpg.clone(), self.gpgv.clone()) else {
             return SignatureStatus::Unavailable;
         };
@@ -340,13 +369,16 @@ impl IsolatedSignatureVerifier {
         }
         let mut imported_any = false;
         for (index, fingerprint) in request.fingerprints.iter().enumerate() {
+            if is_cancelled() {
+                return SignatureStatus::Unavailable;
+            }
             match self.import_key(&workspace.root, &keyring_path, &gpg, fingerprint, index) {
                 ImportResult::Imported => imported_any = true,
                 ImportResult::WrongFingerprint => return SignatureStatus::Failed,
                 ImportResult::Unavailable => {}
             }
         }
-        if !imported_any {
+        if !imported_any || is_cancelled() {
             return SignatureStatus::Unavailable;
         }
         self.verify_signature(
@@ -429,7 +461,7 @@ impl IsolatedSignatureVerifier {
 
 impl SignatureVerifier for IsolatedSignatureVerifier {
     fn verify(&mut self, request: &SignatureRequest<'_>) -> SignatureStatus {
-        self.verify_inner(request)
+        self.verify_inner(request, &AtomicBool::new(false))
     }
 }
 

@@ -20,6 +20,7 @@ use std::collections::VecDeque;
 use std::io::Cursor;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -629,4 +630,138 @@ fn ws10_isolated_verifier_fetches_each_key_once() {
         assert_eq!(status, SignatureStatus::Verified);
     }
     assert_eq!(urls.lock().expect("URL lock").len(), 1);
+}
+
+/// Fake key fetcher that requests scan cancellation once it has served its first key.
+struct CancellingKeyFetcher {
+    /// Key body returned for every URL.
+    body: Vec<u8>,
+    /// Requested exact URLs.
+    seen: Arc<Mutex<Vec<String>>>,
+    /// Scan cancellation flag raised after the first fetch.
+    cancelled: Arc<AtomicBool>,
+}
+
+impl SigningKeyFetcher for CancellingKeyFetcher {
+    fn fetch_key(&mut self, url: &str) -> Result<Vec<u8>, AcquisitionError> {
+        self.seen.lock().expect("URL lock").push(url.to_string());
+        self.cancelled.store(true, Ordering::SeqCst);
+        Ok(self.body.clone())
+    }
+}
+
+/// Build a verifier with fake tools around one key fetcher.
+fn verifier_with_fetcher(
+    parent: &Path,
+    fingerprint: &str,
+    fetcher: Box<dyn SigningKeyFetcher + Send>,
+    invocations: &Arc<Mutex<Vec<GpgInvocation>>>,
+) -> IsolatedSignatureVerifier {
+    IsolatedSignatureVerifier::with_seams(
+        parent.to_path_buf(),
+        Some(PathBuf::from("/fake/gpg")),
+        Some(PathBuf::from("/fake/gpgv")),
+        fetcher,
+        Box::new(FakeGpgRunner {
+            fingerprint: fingerprint.to_string(),
+            seen: Arc::clone(invocations),
+        }),
+        Duration::from_secs(1),
+    )
+}
+
+/// What: A scan cancelled before verification fetches no signing key.
+///
+/// Inputs:
+/// - A raised cancellation flag and one declared fingerprint.
+///
+/// Output:
+/// - `Unavailable`, with no key URL requested and no `GnuPG` child run.
+///
+/// Details:
+/// - Cancellation must not surface as a failed signature.
+#[test]
+fn ws10_cancelled_verifier_fetches_no_key() {
+    let temp = tempfile::tempdir().expect("workspace parent");
+    let fingerprint = "0123456789ABCDEF0123456789ABCDEF01234567".to_string();
+    let urls = Arc::new(Mutex::new(Vec::new()));
+    let invocations = Arc::new(Mutex::new(Vec::new()));
+    let mut verifier = verifier_with_fetcher(
+        temp.path(),
+        &fingerprint,
+        Box::new(FakeKeyFetcher {
+            body: b"fake public key".to_vec(),
+            seen: Arc::clone(&urls),
+        }),
+        &invocations,
+    );
+    let cancelled = AtomicBool::new(true);
+    let status = verifier.verify_until_cancelled(
+        &SignatureRequest {
+            data: b"covered bytes",
+            signature: b"detached signature",
+            fingerprints: std::slice::from_ref(&fingerprint),
+        },
+        &cancelled,
+    );
+
+    assert_eq!(status, SignatureStatus::Unavailable);
+    assert_eq!(urls.lock().expect("URL lock").len(), 0);
+    assert_eq!(invocations.lock().expect("invocation lock").len(), 0);
+}
+
+/// What: Cancellation between key fetches stops the remaining fetches.
+///
+/// Inputs:
+/// - Three declared fingerprints and a fetcher that cancels the scan on its first fetch.
+///
+/// Output:
+/// - `Unavailable`, exactly one key URL requested, and no `gpgv` verification run.
+///
+/// Details:
+/// - The first key may still be imported; nothing after the cancellation reaches the
+///   network double.
+#[test]
+fn ws10_cancellation_between_key_fetches_stops_further_fetches() {
+    let temp = tempfile::tempdir().expect("workspace parent");
+    let fingerprints = vec![
+        "0123456789ABCDEF0123456789ABCDEF01234567".to_string(),
+        "1123456789ABCDEF0123456789ABCDEF01234567".to_string(),
+        "2123456789ABCDEF0123456789ABCDEF01234567".to_string(),
+    ];
+    let urls = Arc::new(Mutex::new(Vec::new()));
+    let invocations = Arc::new(Mutex::new(Vec::new()));
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let mut verifier = verifier_with_fetcher(
+        temp.path(),
+        &fingerprints[0],
+        Box::new(CancellingKeyFetcher {
+            body: b"fake public key".to_vec(),
+            seen: Arc::clone(&urls),
+            cancelled: Arc::clone(&cancelled),
+        }),
+        &invocations,
+    );
+    let status = verifier.verify_until_cancelled(
+        &SignatureRequest {
+            data: b"covered bytes",
+            signature: b"detached signature",
+            fingerprints: &fingerprints,
+        },
+        &cancelled,
+    );
+
+    assert_eq!(status, SignatureStatus::Unavailable);
+    assert_eq!(urls.lock().expect("URL lock").len(), 1);
+    assert!(
+        invocations
+            .lock()
+            .expect("invocation lock")
+            .iter()
+            .all(|invocation| invocation
+                .argv_strings()
+                .iter()
+                .any(|arg| arg == "--import")),
+        "no gpgv verification may run after cancellation"
+    );
 }

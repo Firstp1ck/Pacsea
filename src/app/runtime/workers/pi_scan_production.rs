@@ -25,9 +25,9 @@ use crate::app::runtime::workers::pi_scan::{
 use crate::install::resolve_command_on_path;
 use crate::logic::pi_scan::acquisition::{
     AcquisitionError, AcquisitionLimits, AcquisitionOutcome, AcquisitionRequest, AddressResolver,
-    AurRpcData, HttpFetcher, HttpRequest, HttpResponse, acquire_package,
-    acquire_package_with_https_proxy, fetch_commit_invocation, init_repository_invocation,
-    mutable_source_identity_changed, resolve_package_base,
+    AurRpcData, HttpFetcher, HttpRequest, HttpResponse, SignatureRequest, SignatureVerifier,
+    acquire_package, acquire_package_with_https_proxy, fetch_commit_invocation,
+    init_repository_invocation, mutable_source_identity_changed, resolve_package_base,
 };
 use crate::logic::pi_scan::identity::{AurRepoUrl, CommitOid, PackageName};
 use crate::logic::pi_scan::network::{
@@ -47,7 +47,7 @@ use crate::logic::pi_scan::result_store::{
     plan_retention,
 };
 use crate::logic::pi_scan::signature::IsolatedSignatureVerifier;
-use crate::logic::pi_scan::source::AcquisitionStatus;
+use crate::logic::pi_scan::source::{AcquisitionStatus, SignatureStatus};
 use crate::pi_agent::scan_engine::{
     ExecutionError, ProductionScanRequest, ScanExecutionInput, execute_scan,
 };
@@ -974,7 +974,7 @@ impl ProductionOrchestrationAdapter {
     /// - The acquisition outcome or its bounded error.
     ///
     /// Details:
-    /// - Git, HTTP, and DNS seams refuse new work once `cancelled` is set, so a cancelled
+    /// - Git, HTTP, DNS, and signing-key seams refuse new work once `cancelled` is set, so a cancelled
     ///   scan stops after the call in flight instead of walking every remaining source.
     fn acquire_once(
         &mut self,
@@ -986,10 +986,11 @@ impl ProductionOrchestrationAdapter {
             reason,
         })?;
         let mut dns = network.clone();
-        let mut verifier = IsolatedSignatureVerifier::production_with_network(
+        let mut key_verifier = IsolatedSignatureVerifier::production_with_network(
             self.config.workspace_parent.clone(),
             network.clone(),
         );
+        let mut verifier = Cancellable::new(&mut key_verifier, cancelled);
         let mut http = Cancellable::new(&mut network, cancelled);
         let mut resolver = Cancellable::new(&mut dns, cancelled);
         let mut git = Cancellable::new(&mut self.git, cancelled);
@@ -1409,6 +1410,14 @@ impl<T: HttpFetcher> HttpFetcher for Cancellable<'_, T> {
             });
         }
         self.inner.fetch(request)
+    }
+}
+
+impl SignatureVerifier for Cancellable<'_, IsolatedSignatureVerifier> {
+    fn verify(&mut self, request: &SignatureRequest<'_>) -> SignatureStatus {
+        // The verifier checks the flag between key fetches itself, because one request can
+        // fetch up to 16 keys; refusing only at entry would not stop a cancel mid-request.
+        self.inner.verify_until_cancelled(request, self.cancelled)
     }
 }
 
@@ -6113,5 +6122,65 @@ mod cancellable_seam_tests {
         let mut inner = PreferenceResolver(IpPreference::Ipv6Only);
         let wrapped = Cancellable::new(&mut inner, &cancelled);
         assert_eq!(wrapped.ip_preference(), IpPreference::Ipv6Only);
+    }
+
+    /// Key fetcher double that counts every key request reaching the network seam.
+    struct CountingKeyFetcher(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl crate::logic::pi_scan::signature::SigningKeyFetcher for CountingKeyFetcher {
+        fn fetch_key(&mut self, _url: &str) -> Result<Vec<u8>, AcquisitionError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(b"key".to_vec())
+        }
+    }
+
+    /// `GnuPG` double that must never run once the scan is cancelled.
+    struct UnreachableGpg;
+
+    impl crate::logic::pi_scan::signature::GpgCommandRunner for UnreachableGpg {
+        fn run(
+            &mut self,
+            _invocation: &crate::logic::pi_scan::signature::GpgInvocation,
+        ) -> Result<crate::logic::pi_scan::signature::GpgOutput, String> {
+            Err("gpg must not run after cancellation".to_string())
+        }
+    }
+
+    /// What: Verify the signature verifier, wrapped as production wraps it, honours cancellation.
+    ///
+    /// Inputs:
+    /// - An isolated verifier with a counting key fetcher behind a raised cancellation flag.
+    ///
+    /// Output:
+    /// - `Unavailable` and no key request reaching the fetcher.
+    ///
+    /// Details:
+    /// - Regression: the verifier used an unwrapped network adapter, so a cancelled scan
+    ///   still fetched up to 16 signing keys per signed source.
+    #[test]
+    fn cancellable_signature_verifier_fetches_no_key_after_cancellation() {
+        use crate::logic::pi_scan::acquisition::{SignatureRequest, SignatureVerifier};
+        use crate::logic::pi_scan::signature::IsolatedSignatureVerifier;
+        use crate::logic::pi_scan::source::SignatureStatus;
+        let temp = tempfile::tempdir().expect("workspace parent");
+        let fetches = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut inner = IsolatedSignatureVerifier::with_seams(
+            temp.path().to_path_buf(),
+            Some("/fake/gpg".into()),
+            Some("/fake/gpgv".into()),
+            Box::new(CountingKeyFetcher(std::sync::Arc::clone(&fetches))),
+            Box::new(UnreachableGpg),
+            Duration::from_secs(1),
+        );
+        let cancelled = AtomicBool::new(true);
+        let fingerprint = "0123456789ABCDEF0123456789ABCDEF01234567".to_string();
+        let mut verifier = Cancellable::new(&mut inner, &cancelled);
+        let status = verifier.verify(&SignatureRequest {
+            data: b"covered",
+            signature: b"signature",
+            fingerprints: std::slice::from_ref(&fingerprint),
+        });
+        assert_eq!(status, SignatureStatus::Unavailable);
+        assert_eq!(fetches.load(Ordering::SeqCst), 0);
     }
 }
