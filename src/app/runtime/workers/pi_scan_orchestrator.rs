@@ -3382,8 +3382,11 @@ fn save_state(path: &Path, state: &OrchestrationState) -> Result<(), Orchestrati
         state: state.clone(),
     })
     .map_err(|error| OrchestrationError::Persistence(error.to_string()))?;
-    let temporary = path.with_extension("json.tmp");
-    write_private(&temporary, &bytes)?;
+    let temporary = crate::logic::pi_scan::baseline::unique_temporary_sibling(path);
+    if let Err(error) = write_private(&temporary, &bytes) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
     fs::rename(&temporary, path).map_err(|error| {
         let _ = fs::remove_file(&temporary);
         OrchestrationError::Persistence(format!(
@@ -3427,6 +3430,29 @@ mod tests {
     use super::{PiScanExecutionPhaseReporter, unattended_config_allows_start};
     use crate::state::{PiScanExecutionPhase, PiScanExecutionProgress};
     use std::cell::RefCell;
+
+    /// What: A leftover orchestration temporary file never blocks a later state save.
+    ///
+    /// Inputs:
+    /// - A stale `orchestration-v1.json.tmp` left by an interrupted earlier save.
+    ///
+    /// Output:
+    /// - The save succeeds and writes the state file.
+    ///
+    /// Details:
+    /// - Regression: the fixed name with `create_new` failed with `AlreadyExists` forever,
+    ///   which also broke startup recovery.
+    #[test]
+    fn stale_temporary_file_does_not_block_state_save() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("orchestration-v1.json");
+        std::fs::write(dir.path().join("orchestration-v1.json.tmp"), b"partial")
+            .expect("stale tmp");
+
+        super::save_state(&path, &super::OrchestrationState::default())
+            .expect("a stale temporary file must not block the save");
+        assert!(path.is_file());
+    }
 
     /// Dynamic authorization supersedes immutable unattended config without affecting foreground.
     #[test]

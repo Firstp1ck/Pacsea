@@ -7,7 +7,40 @@ use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Monotonic suffix keeping same-process temporary file names unique.
+static TEMPORARY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// What: Build a unique temporary path beside `path` for one atomic replacement.
+///
+/// Inputs:
+/// - `path`: Final destination file.
+///
+/// Output:
+/// - A hidden `.tmp`-suffixed sibling unique to this process, time, and call.
+///
+/// Details:
+/// - A fixed name plus `create_new` turns one interrupted write into a permanent
+///   `AlreadyExists` failure; a unique name keeps `create_new` (no symlink following) while
+///   making a stale leftover harmless. Callers still remove the file on any failure.
+#[must_use]
+pub fn unique_temporary_sibling(path: &Path) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("state");
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let sequence = TEMPORARY_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    parent.join(format!(
+        ".{file_name}.{}.{nanos}.{sequence}.tmp",
+        std::process::id()
+    ))
+}
 
 /// What: Classification of commit changes regarding build relevance.
 ///
@@ -596,7 +629,8 @@ where
 /// - `Ok(())` on success, or `Err(PersistenceError)`.
 ///
 /// Details:
-/// - Writes to temporary file in the same parent directory using mode `0o600` on Unix.
+/// - Writes to a uniquely named temporary file in the same parent directory using mode
+///   `0o600` on Unix, and removes it when any step fails.
 /// - Performs atomic `fs::rename` over target path to prevent partial write corruption.
 ///
 /// # Errors
@@ -617,12 +651,20 @@ where
         quarantined_to: None,
     })?;
 
-    let tmp_name = format!(
-        ".tmp-{}",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("state")
-    );
-    let tmp_path = parent.join(tmp_name);
+    let tmp_path = unique_temporary_sibling(path);
+    let result = write_and_rename(&tmp_path, path, &json_bytes);
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    result
+}
 
+/// Write `bytes` to a new private `tmp_path`, sync it, and rename it over `path`.
+fn write_and_rename(
+    tmp_path: &Path,
+    path: &Path,
+    json_bytes: &[u8],
+) -> Result<(), PersistenceError> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -631,12 +673,12 @@ where
         options.mode(0o600);
     }
 
-    let mut file = options.open(&tmp_path).map_err(|e| PersistenceError::Io {
+    let mut file = options.open(tmp_path).map_err(|e| PersistenceError::Io {
         path: tmp_path.display().to_string(),
         message: format!("Failed opening temporary file for write: {e}"),
     })?;
 
-    file.write_all(&json_bytes)
+    file.write_all(json_bytes)
         .map_err(|e| PersistenceError::Io {
             path: tmp_path.display().to_string(),
             message: format!("Failed writing temporary file: {e}"),
@@ -647,10 +689,58 @@ where
         message: format!("Failed syncing temporary file: {e}"),
     })?;
 
-    fs::rename(&tmp_path, path).map_err(|e| PersistenceError::Io {
+    fs::rename(tmp_path, path).map_err(|e| PersistenceError::Io {
         path: path.display().to_string(),
         message: format!("Failed renaming temporary file into target path: {e}"),
     })?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AcceptedBaselineState, save_versioned_state_atomic};
+
+    /// List the names in one directory.
+    fn names(dir: &std::path::Path) -> Vec<std::ffi::OsString> {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .expect("list")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// What: A leftover temporary file never blocks a later atomic state save.
+    ///
+    /// Inputs:
+    /// - A stale `.tmp-baseline-v1.json` from an earlier crash, then a target that cannot be
+    ///   replaced because it is a non-empty directory.
+    ///
+    /// Output:
+    /// - The first save succeeds; the failing save leaves no temporary file behind.
+    ///
+    /// Details:
+    /// - Regression: a fixed temporary name with `create_new` made every later save fail with
+    ///   `AlreadyExists` once one write had been interrupted.
+    #[test]
+    fn stale_temporary_file_does_not_block_versioned_state_save() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let state_file = temp.path().join("baseline-v1.json");
+        std::fs::write(temp.path().join(".tmp-baseline-v1.json"), b"partial").expect("stale");
+
+        save_versioned_state_atomic(&state_file, &AcceptedBaselineState::default())
+            .expect("a stale temporary file must not block the save");
+
+        let blocked = temp.path().join("blocked-v1.json");
+        std::fs::create_dir_all(blocked.join("child")).expect("non-empty directory target");
+        let before = names(temp.path());
+        save_versioned_state_atomic(&blocked, &AcceptedBaselineState::default())
+            .expect_err("a directory target cannot be replaced");
+        assert_eq!(
+            names(temp.path()),
+            before,
+            "failed save left a temporary file"
+        );
+    }
 }

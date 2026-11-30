@@ -682,7 +682,13 @@ fn stored_results_are_private_atomic_and_carry_no_raw_fields() {
     let path = result_path(&results_root, "yay", "scan-1").expect("safe path");
     assert!(path.is_file());
     assert!(
-        !results_root.join("yay").join(".tmp-scan-1.json").exists(),
+        std::fs::read_dir(results_root.join("yay"))
+            .expect("package dir")
+            .all(|entry| !entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp")),
         "the temporary file must not survive the atomic rename"
     );
 
@@ -894,4 +900,41 @@ fn observation_head_timeout_is_clamped_to_the_compiled_maximum() {
         lowered.head_query_timeout(),
     );
     assert_eq!(invocation.timeout, Duration::from_secs(5));
+}
+
+/// What: Verify a leftover temporary file never blocks a later result commit.
+///
+/// Inputs:
+/// - A stale `.tmp-scan-1.json` beside the result destination.
+///
+/// Output:
+/// - The commit succeeds and the stored document is readable.
+///
+/// Details:
+/// - Regression: a fixed temporary name with `create_new` failed with `AlreadyExists`.
+#[test]
+fn stale_temporary_file_does_not_block_result_commit() {
+    let root = temp_root("stale-tmp");
+    let results_root = root.join("pi_scan").join("results-v1");
+    let (merged, provenance) = merged_fixture("yay", "scan-1");
+    let document = StoredScanResult::from_validated(
+        "scan-1",
+        &merged,
+        &provenance,
+        &[manifest_fixture()],
+        1_700_000_000,
+        false,
+    )
+    .expect("canonical document");
+    let package_dir = results_root.join("yay");
+    std::fs::create_dir_all(&package_dir).expect("package dir");
+    std::fs::write(package_dir.join(".tmp-scan-1.json"), b"partial").expect("stale tmp");
+
+    save_result_atomic(&results_root, &document)
+        .expect("a stale temporary file must not block the commit");
+    assert!(
+        result_path(&results_root, "yay", "scan-1")
+            .expect("safe path")
+            .is_file()
+    );
 }

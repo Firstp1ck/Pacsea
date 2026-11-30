@@ -836,8 +836,11 @@ pub fn save_result_atomic(
 
     let parent = path.parent().unwrap_or(results_root);
     create_private_dir_all(parent)?;
-    let tmp_path = parent.join(format!(".tmp-{}.json", document.scan_id));
-    write_private_file(&tmp_path, &bytes)?;
+    let tmp_path = crate::logic::pi_scan::baseline::unique_temporary_sibling(&path);
+    if let Err(error) = write_private_file(&tmp_path, &bytes) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(error);
+    }
     fs::rename(&tmp_path, &path).map_err(|error| {
         let _ = fs::remove_file(&tmp_path);
         ResultStoreError::Io {
