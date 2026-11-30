@@ -712,6 +712,7 @@ impl Default for AppState {
             remove_preflight_summary,
             remove_cascade_mode,
             deps_resolving,
+            deps_requests_in_flight: 0,
             deps_cache_path,
             deps_cache_dirty,
             install_list_files,

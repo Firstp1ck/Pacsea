@@ -31,11 +31,12 @@ pub fn handle_add_to_install_list(
     add_to_install_list(app, item);
     // Trigger background dependency resolution for updated install list (Install action)
     if !app.install_list.is_empty() {
-        app.deps_resolving = true;
-        let _ = deps_req_tx.send((
+        send_dependency_request(
+            app,
+            deps_req_tx,
             app.install_list.clone(),
             crate::state::modal::PreflightAction::Install,
-        ));
+        );
         // Trigger background file resolution for updated install list (Install action)
         app.files_resolving = true;
         let _ = files_req_tx.send((
@@ -52,6 +53,35 @@ pub fn handle_add_to_install_list(
         app.sandbox_resolving = true;
         let _ = sandbox_req_tx.send(app.install_list.clone());
     }
+}
+
+/// What: Send a dependency resolution request and count it as in flight.
+///
+/// Inputs:
+/// - `app`: Application state (`deps_resolving`, `deps_requests_in_flight`).
+/// - `deps_req_tx`: Channel to the dependency worker.
+/// - `items`: Packages to resolve.
+/// - `action`: Install (forward dependencies) or Remove (reverse dependencies).
+///
+/// Output:
+/// - `true` when the worker received the request.
+///
+/// Details:
+/// - Every dependency request goes through here, so `handle_dependency_result` can tell when
+///   the last outstanding request has been answered. A failed send (worker gone) is not
+///   counted, so it cannot keep the flag set.
+pub fn send_dependency_request(
+    app: &mut AppState,
+    deps_req_tx: &mpsc::UnboundedSender<(Vec<PackageItem>, crate::state::modal::PreflightAction)>,
+    items: Vec<PackageItem>,
+    action: crate::state::modal::PreflightAction,
+) -> bool {
+    let sent = deps_req_tx.send((items, action)).is_ok();
+    if sent {
+        app.deps_requests_in_flight += 1;
+        app.deps_resolving = true;
+    }
+    sent
 }
 
 /// What: Handler configuration for dependency results.
@@ -93,7 +123,15 @@ impl HandlerConfig for DependencyHandlerConfig {
     }
 
     fn clear_preflight_items(&self, app: &mut AppState) {
-        app.preflight_deps_items = None;
+        // Keep the queue. The trigger takes a request when it sends it, so anything still queued
+        // is an unsent request for the open modal; dropping it on an unrelated result left the
+        // Deps tab without an answer. Closing or cancelling the modal clears the queue.
+        let _ = app;
+    }
+
+    fn is_resolution_complete(&self, app: &AppState, _results: &[Self::Result]) -> bool {
+        // handle_dependency_result counts this answer before the generic handler runs.
+        app.deps_requests_in_flight == 0
     }
 
     fn sync_to_modal(&self, app: &mut AppState, results: &[Self::Result], was_preflight: bool) {
@@ -226,6 +264,7 @@ pub fn handle_dependency_result(
     let cancelled = app
         .preflight_cancelled
         .load(std::sync::atomic::Ordering::Relaxed);
+    app.deps_requests_in_flight = app.deps_requests_in_flight.saturating_sub(1);
     let (matches_modal, sync_rows_to_modal) = match &app.modal {
         crate::state::Modal::Preflight { items, action, .. } => {
             let matches = result.matches_request(*action, items);
@@ -250,10 +289,14 @@ pub fn handle_dependency_result(
         deps_error,
         summary,
         header_chips,
+        cached_reverse_deps_report,
         ..
     } = &mut app.modal
     {
         deps_error.clone_from(&result.error);
+        // This answer is newer than the summary's report; reopening an empty Deps tab must not
+        // bring the report's rows back.
+        *cached_reverse_deps_report = None;
         if *action == crate::state::PreflightAction::Remove
             && let Some(summary) = summary.as_mut()
         {
@@ -569,5 +612,62 @@ mod tests {
             !app.preflight_deps_resolving,
             "preflight_deps_resolving stayed set"
         );
+    }
+
+    #[test]
+    /// What: An earlier request's result does not end a later request that is still running.
+    ///
+    /// Inputs:
+    /// - `a` added, then `b` added: two install-list requests (`[a]`, `[a, b]`) in flight.
+    /// - The `[a]` result arrives first, then the `[a, b]` result.
+    ///
+    /// Output:
+    /// - `deps_resolving` stays set after the `[a]` result and clears after the `[a, b]` result.
+    ///
+    /// Details:
+    /// - Regression: any finished result cleared the flag, so the Deps tab showed complete
+    ///   with only `a`'s rows while `[a, b]` was still being resolved.
+    fn earlier_result_keeps_later_request_running() {
+        let mut app = new_app();
+        app.install_list.clear();
+        let (deps_tx, _deps_rx) = mpsc::unbounded_channel();
+        let (files_tx, _files_rx) = mpsc::unbounded_channel();
+        let (services_tx, _services_rx) = mpsc::unbounded_channel();
+        let (sandbox_tx, _sandbox_rx) = mpsc::unbounded_channel();
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let item = |name: &str| PackageItem {
+            name: name.to_string(),
+            version: "1.0-1".to_string(),
+            description: String::new(),
+            source: Source::Official {
+                repo: "extra".to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        };
+        for name in ["a", "b"] {
+            handle_add_to_install_list(
+                &mut app,
+                item(name),
+                &deps_tx,
+                &files_tx,
+                &services_tx,
+                &sandbox_tx,
+            );
+        }
+        let result = |targets: &[&str]| crate::state::modal::DependencyResolutionResult {
+            action: crate::state::modal::PreflightAction::Install,
+            targets: targets.iter().map(ToString::to_string).collect(),
+            dependencies: Vec::new(),
+            error: None,
+        };
+
+        handle_dependency_result(&mut app, &result(&["a"]), &tick_tx);
+        assert!(app.deps_resolving, "[a, b] is still running");
+
+        handle_dependency_result(&mut app, &result(&["a", "b"]), &tick_tx);
+        assert!(!app.deps_resolving);
     }
 }

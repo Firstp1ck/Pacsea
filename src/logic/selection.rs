@@ -166,14 +166,35 @@ pub fn cached_details_for(
     item: &PackageItem,
 ) -> Option<crate::state::PackageDetails> {
     let cached = app.details_cache.get(&item.name)?;
+    details_belong_to(cached, item).then(|| cached.clone())
+}
+
+/// What: Tell whether package details describe a given result row.
+///
+/// Inputs:
+/// - `details`: Package details (fetched or cached).
+/// - `item`: Result row.
+///
+/// Output:
+/// - `true` when the names match and the repositories match (official repository name, or
+///   `AUR`), compared case-insensitively.
+///
+/// Details:
+/// - The same name can exist in several repositories. An empty repository on either side is
+///   accepted, because older cache entries and some rows carry none.
+#[must_use]
+pub fn details_belong_to(
+    details: &crate::state::PackageDetails,
+    item: &crate::state::PackageItem,
+) -> bool {
     let row_repo = match &item.source {
         crate::state::Source::Official { repo, .. } => repo.as_str(),
         crate::state::Source::Aur => "AUR",
     };
-    let matches = cached.repository.is_empty()
-        || row_repo.is_empty()
-        || cached.repository.eq_ignore_ascii_case(row_repo);
-    matches.then(|| cached.clone())
+    details.name == item.name
+        && (details.repository.is_empty()
+            || row_repo.is_empty()
+            || details.repository.eq_ignore_ascii_case(row_repo))
 }
 
 #[cfg(test)]

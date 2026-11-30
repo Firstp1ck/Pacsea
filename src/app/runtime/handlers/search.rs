@@ -145,20 +145,29 @@ pub fn handle_search_results(
 ///
 /// Details:
 /// - Updates details cache and current details if focused
-/// - Updates result list entry with new information
+/// - Updates the result row of the same name and repository with new information; a row of
+///   the same name in another repository is left alone
 pub fn handle_details_update(
     app: &mut AppState,
     details: &PackageDetails,
     tick_tx: &mpsc::UnboundedSender<()>,
 ) {
     let details_clone = details.clone();
-    if app.details_focus.as_deref() == Some(details.name.as_str()) {
+    // A same-name row of another repository may be selected by the time this answer arrives.
+    let selected_is_other_repo = app.results.get(app.selected).is_some_and(|row| {
+        row.name == details.name && !crate::logic::selection::details_belong_to(details, row)
+    });
+    if app.details_focus.as_deref() == Some(details.name.as_str()) && !selected_is_other_repo {
         app.details = details_clone.clone();
     }
     app.details_cache
         .insert(details_clone.name.clone(), details_clone.clone());
     app.cache_dirty = true;
-    if let Some(pos) = app.results.iter().position(|p| p.name == details.name) {
+    if let Some(pos) = app
+        .results
+        .iter()
+        .position(|p| crate::logic::selection::details_belong_to(details, p))
+    {
         app.results[pos].description = details_clone.description;
         if !details_clone.version.is_empty() && app.results[pos].version != details_clone.version {
             app.results[pos].version = details_clone.version;
@@ -478,5 +487,67 @@ mod tests {
         assert_eq!(app.details.name, "test-package");
         // No request should be sent (channel should be empty)
         assert!(details_rx.try_recv().is_err());
+    }
+
+    #[test]
+    /// What: Fetched details update only the row of their own repository.
+    ///
+    /// Inputs:
+    /// - Results `core/nano 9.3-1` then `aalocal/nano 99.0-1`; the `core` row is selected and
+    ///   focused; details for `aalocal/nano` arrive.
+    ///
+    /// Output:
+    /// - The `core` row keeps its version and description, the `aalocal` row takes the new
+    ///   description, and the details pane keeps showing the `core` package.
+    ///
+    /// Details:
+    /// - Regression: the update matched rows by name only, so the first `nano` row (another
+    ///   repository) took the fetched version, and the focused pane showed the other package.
+    fn details_update_matches_row_by_repository() {
+        let mut app = new_app();
+        let row = |repo: &str, version: &str| PackageItem {
+            name: "nano".to_string(),
+            version: version.to_string(),
+            description: format!("{repo} nano"),
+            source: Source::Official {
+                repo: repo.to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        };
+        app.results = vec![row("core", "9.3-1"), row("aalocal", "99.0-1")];
+        app.selected = 0;
+        app.details_focus = Some("nano".to_string());
+        app.details = PackageDetails {
+            name: "nano".to_string(),
+            repository: "core".to_string(),
+            version: "9.3-1".to_string(),
+            ..PackageDetails::default()
+        };
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+
+        handle_details_update(
+            &mut app,
+            &PackageDetails {
+                name: "nano".to_string(),
+                repository: "aalocal".to_string(),
+                version: "99.0-1".to_string(),
+                description: "fetched local nano".to_string(),
+                ..PackageDetails::default()
+            },
+            &tick_tx,
+        );
+
+        assert_eq!(
+            (
+                app.results[0].version.as_str(),
+                app.results[0].description.as_str()
+            ),
+            ("9.3-1", "core nano")
+        );
+        assert_eq!(app.results[1].description, "fetched local nano");
+        assert_eq!(app.details.repository, "core");
     }
 }

@@ -264,8 +264,8 @@ pub fn handle_summary_result(
         }
     }
     app.preflight_summary_resolving = false;
-    // Clear preflight summary items
-    app.preflight_summary_items = None;
+    // Keep the queue: the trigger takes a request when it sends it, so anything queued now is a
+    // newer request (for example Shift+R pressed while this summary was computing).
     let _ = tick_tx.send(());
 }
 
@@ -331,32 +331,20 @@ fn check_and_trigger_deps_resolution(
         app.last_logged_preflight_deps_state = None;
     }
 
-    if let Some((items, action)) = app.preflight_deps_items.take()
-        && app.preflight_deps_resolving
-        && !app.deps_resolving
-    {
+    // The worker resolves requests concurrently and every answer is counted, so a queued
+    // request is sent at once even while another resolution runs; holding or dropping it left
+    // the open modal without an answer.
+    if let Some((items, action)) = app.preflight_deps_items.take() {
         tracing::info!(
-            "[Runtime] Tick: Triggering dependency resolution for {} preflight items (action={:?}, preflight_deps_resolving={}, deps_resolving={})",
+            "[Runtime] Tick: Triggering dependency resolution for {} preflight items (action={:?}, in_flight={})",
             items.len(),
             action,
-            app.preflight_deps_resolving,
-            app.deps_resolving
+            app.deps_requests_in_flight
         );
-        app.deps_resolving = true;
-        let send_result = deps_req_tx.send((items, action));
-        tracing::info!(
-            "[Runtime] Tick: deps_req_tx.send result: {:?}",
-            send_result.is_ok()
-        );
-    } else if app.preflight_deps_items.is_some() {
-        tracing::warn!(
-            "[Runtime] Tick: NOT triggering deps - items={}, preflight_deps_resolving={}, deps_resolving={}",
-            app.preflight_deps_items
-                .as_ref()
-                .map_or(0, |(items, _)| items.len()),
-            app.preflight_deps_resolving,
-            app.deps_resolving
-        );
+        app.preflight_deps_resolving = true;
+        let sent =
+            super::handlers::install::send_dependency_request(app, deps_req_tx, items, action);
+        tracing::info!("[Runtime] Tick: dependency request sent: {sent}");
     }
 }
 
@@ -2776,6 +2764,135 @@ mod tests {
         assert!(
             !screen.contains("Calculating reverse dependencies"),
             "{screen}"
+        );
+    }
+
+    /// What: Run the dependency trigger once and return the request it sent, if any.
+    ///
+    /// Inputs:
+    /// - `app`: Application state with the preflight queues.
+    ///
+    /// Output:
+    /// - The `(targets, action)` request sent to the dependency worker, or `None`.
+    ///
+    /// Details:
+    /// - Uses the same trigger the tick handler runs every tick.
+    fn trigger_deps_once(app: &mut AppState) -> Option<(Vec<String>, PreflightAction)> {
+        let (deps_tx, mut deps_rx) = mpsc::unbounded_channel();
+        check_and_trigger_deps_resolution(app, &deps_tx);
+        deps_rx
+            .try_recv()
+            .ok()
+            .map(|(items, action): (Vec<PackageItem>, _)| {
+                (items.into_iter().map(|item| item.name).collect(), action)
+            })
+    }
+
+    #[test]
+    /// What: A queued preflight dependency request is sent while another resolution runs.
+    ///
+    /// Inputs:
+    /// - Removal modal for `foo` with its dependency request queued; an install-list resolution
+    ///   still running; once with no result in between, once after an unrelated result arrived.
+    ///
+    /// Output:
+    /// - The trigger sends the `foo` removal request both times.
+    ///
+    /// Details:
+    /// - Regression: the trigger took the queued request and dropped it while another
+    ///   resolution ran, and an unrelated result cleared the queue, so the Deps tab never got
+    ///   an answer for the open modal.
+    fn queued_deps_request_survives_other_resolution() {
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        for unrelated_result_first in [false, true] {
+            let mut app = removal_preflight_app(PreflightTab::Summary);
+            app.deps_resolving = true;
+            app.preflight_deps_resolving = true;
+            app.preflight_deps_items = Some((modal_items(&app), PreflightAction::Remove));
+            if unrelated_result_first {
+                super::super::handlers::handle_dependency_result(
+                    &mut app,
+                    &crate::state::modal::DependencyResolutionResult {
+                        action: PreflightAction::Install,
+                        targets: vec!["other".to_string()],
+                        dependencies: Vec::new(),
+                        error: None,
+                    },
+                    &tick_tx,
+                );
+            }
+            assert_eq!(
+                trigger_deps_once(&mut app),
+                Some((vec!["foo".to_string()], PreflightAction::Remove)),
+                "unrelated_result_first={unrelated_result_first}"
+            );
+        }
+    }
+
+    #[test]
+    /// What: A fresh dependency answer replaces the summary's cached reverse-dependency report.
+    ///
+    /// Inputs:
+    /// - Removal modal for `foo`; a summary whose report lists dependent `bar`; Deps opened;
+    ///   a retry that finds no dependents; then Summary and Deps opened again.
+    ///
+    /// Output:
+    /// - The Deps tab still has no rows.
+    ///
+    /// Details:
+    /// - Regression: the summary report stayed cached because the Summary had already copied
+    ///   its rows, and reopening Deps with empty rows reloaded `bar` from it.
+    fn fresh_removal_result_supersedes_cached_report() {
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let mut app = removal_preflight_app(PreflightTab::Summary);
+        handle_summary_result(
+            &mut app,
+            removal_outcome_with(
+                vec![dependent_row("bar")],
+                None,
+                &[("Removing packages with 1 dependent package(s) (+1)", 1)],
+            ),
+            &tick_tx,
+        );
+        press(&mut app, crossterm::event::KeyCode::Right);
+        assert_eq!(removal_risk_state(&app).5, 1);
+
+        super::super::handlers::handle_dependency_result(
+            &mut app,
+            &removal_result(Vec::new(), None),
+            &tick_tx,
+        );
+        press(&mut app, crossterm::event::KeyCode::Left);
+        press(&mut app, crossterm::event::KeyCode::Right);
+
+        assert_eq!(preflight_tab_and_error(&app), (PreflightTab::Deps, None));
+        assert_eq!(removal_risk_state(&app).5, 0);
+    }
+
+    #[test]
+    /// What: A refresh queued for the same packages survives the running summary's result.
+    ///
+    /// Inputs:
+    /// - Removal modal for `foo`; a `foo` summary running; Shift+R queued another `foo` request;
+    ///   the running summary's result arrives.
+    ///
+    /// Output:
+    /// - The next trigger sends the queued `foo` request.
+    ///
+    /// Details:
+    /// - Regression: the matching result cleared the queue, so Shift+R pressed while the summary
+    ///   was computing did nothing.
+    fn same_target_refresh_survives_matching_result() {
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let mut app = removal_preflight_app(PreflightTab::Summary);
+        app.preflight_summary_resolving = true;
+        app.preflight_summary_items = Some((modal_items(&app), PreflightAction::Remove));
+
+        handle_summary_result(&mut app, removal_outcome(None), &tick_tx);
+
+        assert_eq!(
+            trigger_summary_once(&mut app),
+            Some((vec!["foo".to_string()], PreflightAction::Remove))
         );
     }
 }
