@@ -602,7 +602,7 @@ pub struct AcquisitionProvenance {
     pub commit_oid: String,
     /// Per-source outcomes in declaration order.
     pub sources: Vec<SourceOutcome>,
-    /// Aggregate accepted download bytes for this package and commit.
+    /// Aggregate accepted download bytes for this package and commit, including the recipe fetch.
     pub downloaded_bytes: u64,
     /// Whether the run persisted nothing and launched no Pi process.
     pub dry_run: bool,
@@ -1872,6 +1872,9 @@ fn acquire_package_inner(
         &mut seams,
         &workspace,
         &recipe.srcinfo,
+        DownloadBudget {
+            used: recipe.fetched_bytes,
+        },
         limits,
         &mut coverage,
     )?;
@@ -1935,6 +1938,8 @@ struct RecipeAcquisition {
     analyzed: Vec<(String, String)>,
     /// Coverage limitations observed while materializing the recipe.
     notes: Vec<String>,
+    /// Bytes the recipe fetch wrote to disk, charged to the package download budget.
+    fetched_bytes: u64,
 }
 
 /// Create the private repository, fetch exactly one commit, and materialize its tree.
@@ -1963,19 +1968,27 @@ fn acquire_recipe(
         "init",
         MAX_RECIPE_ARCHIVE_BYTES,
     )?;
+    let mut fetch = fetch_commit_invocation(
+        executable_os,
+        repository_os,
+        &repo_url,
+        commit,
+        limits.git_timeout,
+    );
+    // The fetch writes the recipe's whole history to disk, not stdout. It may use at most one
+    // source's allowance of the package budget, and what it wrote is charged to that budget.
+    fetch.storage_limit = Some(StorageLimit {
+        dir: repository_dir.clone(),
+        max_bytes: limits.source_bytes.min(limits.package_bytes),
+    });
     run_git(
         seams.git,
-        &fetch_commit_invocation(
-            executable_os,
-            repository_os,
-            &repo_url,
-            commit,
-            limits.git_timeout,
-        ),
+        &fetch,
         seams.https_proxy,
         "fetch",
         MAX_RECIPE_ARCHIVE_BYTES,
     )?;
+    let fetched_bytes = directory_bytes(&repository_dir);
     let tar_bytes = run_archive(
         seams.git,
         &repository_dir,
@@ -2030,6 +2043,7 @@ fn acquire_recipe(
         srcinfo,
         analyzed,
         notes,
+        fetched_bytes,
     })
 }
 
@@ -2089,13 +2103,13 @@ fn acquire_sources(
     seams: &mut Seams<'_>,
     workspace: &EphemeralWorkspace,
     srcinfo: &SrcInfo,
+    mut budget: DownloadBudget,
     limits: AcquisitionLimits,
     coverage: &mut Vec<String>,
 ) -> Result<SourceAcquisition, AcquisitionError> {
     let snapshot_root = workspace.root()?.join(SOURCE_SNAPSHOT_ID);
     create_private_dir(&snapshot_root)?;
 
-    let mut budget = DownloadBudget::default();
     let mut artifacts = acquire_signature_artifacts(seams, srcinfo, limits, &mut budget);
     let mut context = SourceContext {
         root: &snapshot_root,

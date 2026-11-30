@@ -69,6 +69,8 @@ struct FakeGit {
     scripted: BTreeMap<String, GitOutput>,
     /// Every invocation observed, in order.
     seen: Vec<GitInvocation>,
+    /// Bytes the recipe fetch writes into its repository, like real fetched history.
+    recipe_fetch_bytes: usize,
 }
 
 impl FakeGit {
@@ -81,6 +83,7 @@ impl FakeGit {
         Self {
             scripted,
             seen: Vec::new(),
+            recipe_fetch_bytes: 0,
         }
     }
 
@@ -101,6 +104,21 @@ impl GitCommandRunner for FakeGit {
             .into_iter()
             .find(|candidate| argv.iter().any(|arg| arg == candidate))
             .unwrap_or("unknown");
+        let pinned = argv
+            .iter()
+            .any(|arg| arg.starts_with("http.curloptResolve="));
+        if subcommand == "fetch" && !pinned && self.recipe_fetch_bytes > 0 {
+            let dir = argv
+                .iter()
+                .position(|arg| arg == "-C")
+                .and_then(|index| argv.get(index + 1))
+                .expect("fetch names its repository");
+            std::fs::write(
+                Path::new(dir).join("pack-fixture"),
+                vec![0u8; self.recipe_fetch_bytes],
+            )
+            .expect("write fetched history");
+        }
         self.scripted
             .get(subcommand)
             .cloned()
@@ -619,6 +637,67 @@ fn ws8_upstream_git_fetch_is_shallow_and_storage_bounded() {
         .as_ref()
         .expect("upstream fetch has a storage bound");
     assert!(storage.max_bytes > 0 && storage.max_bytes <= MAX_SOURCE_BYTES);
+}
+
+/// What: Verify the recipe fetch is storage-bounded and its bytes count against the package.
+///
+/// Inputs:
+/// - A recipe fetch that writes 6000 bytes of history and a 4096-byte declared source under
+///   an 8192-byte package budget.
+///
+/// Output:
+/// - The recipe fetch carries a storage limit within the package budget, and the source is
+///   refused because recipe history already consumed most of the budget.
+///
+/// Details:
+/// - Regression: only stdout was capped, so large historical blobs were written unbounded.
+#[test]
+fn ws8_recipe_fetch_is_storage_bounded_and_charged_to_the_package() {
+    let temp = tempfile::tempdir().expect("temp parent");
+    let payload = vec![b'x'; 4096];
+    let digest = hex(&Sha256::digest(&payload));
+    let srcinfo = format!(
+        "pkgbase = demo\npkgname = demo\nsource = https://example.com/demo.bin\nsha256sums = {digest}\n"
+    );
+    let mut git = FakeGit::with_recipe(tar_bytes(&[(".SRCINFO", srcinfo.as_bytes())]));
+    git.recipe_fetch_bytes = 6000;
+    let mut http = FakeHttp::single(payload);
+    let mut tight = request("scan-recipe-budget", false);
+    tight.limits = AcquisitionLimits {
+        package_bytes: 8192,
+        ..AcquisitionLimits::default()
+    };
+
+    let outcome = acquire_package(
+        &tight,
+        temp.path(),
+        Path::new("/usr/bin/git"),
+        &mut http,
+        &mut PublicResolver,
+        &mut git,
+        &mut UnavailableSignatureVerifier,
+    )
+    .expect("acquisition completes");
+
+    let recipe_fetch = git
+        .seen
+        .iter()
+        .find(|invocation| invocation.argv_strings().contains(&"fetch".to_string()))
+        .expect("a recipe fetch invocation");
+    let storage = recipe_fetch
+        .storage_limit
+        .as_ref()
+        .expect("recipe fetch has a storage bound");
+    assert!(storage.max_bytes > 0 && storage.max_bytes <= 8192);
+    assert_eq!(outcome.status, AcquisitionStatus::Incomplete);
+    assert!(
+        outcome.provenance.sources[0]
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("budget")),
+        "recipe history must count against the package budget: {:?}",
+        outcome.provenance.sources[0].reasons
+    );
 }
 
 #[test]
