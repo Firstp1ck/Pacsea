@@ -1557,12 +1557,50 @@ fn verify_public_destination(
         url: url.to_string(),
         reason: error.reason,
     })?;
-    let pinned_address = addresses[0];
+    let preference = crate::util::network::configured_ip_preference();
+    let pinned_address = select_pinned_address(&addresses, port, preference).ok_or_else(|| {
+        AcquisitionError::Network {
+            url: url.to_string(),
+            reason: format!(
+                "no address of the family allowed by network_ip_preference = {}; \
+                 change network_ip_preference in settings.conf",
+                preference.as_config_key()
+            ),
+        }
+    })?;
     Ok(AddressProvenance {
         host,
         resolved_addresses: addresses,
         pinned_address,
     })
+}
+
+/// What: Choose the validated address one Pi Scan hop connects to.
+///
+/// Inputs:
+/// - `addresses`: Sorted, deduplicated addresses that already passed the public-address policy.
+/// - `port`: Destination port, needed by the shared ordering helper.
+/// - `preference`: The configured `network_ip_preference`.
+///
+/// Output:
+/// - The first address in policy order, or `None` when an only-mode removes every address.
+///
+/// Details:
+/// - Reuses `order_addresses` so Pi Scan honors the same policy as Pacsea's other clients.
+/// - `System` keeps the earlier choice of the first sorted address. Sorting is what dedup
+///   needs, so the resolver's own order is no longer available here.
+fn select_pinned_address(
+    addresses: &[IpAddr],
+    port: u16,
+    preference: crate::util::network::IpPreference,
+) -> Option<IpAddr> {
+    let sockets = addresses
+        .iter()
+        .map(|address| std::net::SocketAddr::new(*address, port))
+        .collect();
+    crate::util::network::order_addresses(sockets, preference)
+        .first()
+        .map(std::net::SocketAddr::ip)
 }
 
 /// Accumulated per-package download accounting.
@@ -3021,5 +3059,52 @@ mod tests {
         .clamped();
         assert_eq!(raised.source_bytes, MAX_SOURCE_BYTES);
         assert_eq!(raised.package_bytes, MAX_PACKAGE_BYTES);
+    }
+
+    #[test]
+    /// What: Pin the hop address that `network_ip_preference` allows.
+    ///
+    /// Inputs:
+    /// - One sorted public IPv4 and IPv6 address pair under every policy, then IPv4 alone.
+    ///
+    /// Output:
+    /// - `system` and `ipv4_only` pick IPv4, `prefer_ipv6` and `ipv6_only` pick IPv6, and
+    ///   `ipv6_only` without an IPv6 address yields no address.
+    ///
+    /// Details:
+    /// - Before this, Pi Scan always pinned the first sorted address, which is IPv4.
+    fn select_pinned_address_follows_network_ip_preference() {
+        use super::select_pinned_address;
+        use crate::util::network::IpPreference;
+        use std::net::Ipv6Addr;
+
+        let ipv4 = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
+        let ipv6 = IpAddr::V6(Ipv6Addr::new(0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111));
+        let both = [ipv4, ipv6];
+
+        assert_eq!(
+            select_pinned_address(&both, 443, IpPreference::System),
+            Some(ipv4)
+        );
+        assert_eq!(
+            select_pinned_address(&both, 443, IpPreference::Ipv4Only),
+            Some(ipv4)
+        );
+        assert_eq!(
+            select_pinned_address(&both, 443, IpPreference::PreferIpv6),
+            Some(ipv6)
+        );
+        assert_eq!(
+            select_pinned_address(&both, 443, IpPreference::Ipv6Only),
+            Some(ipv6)
+        );
+        assert_eq!(
+            select_pinned_address(&[ipv4], 443, IpPreference::PreferIpv6),
+            Some(ipv4)
+        );
+        assert_eq!(
+            select_pinned_address(&[ipv4], 443, IpPreference::Ipv6Only),
+            None
+        );
     }
 }
