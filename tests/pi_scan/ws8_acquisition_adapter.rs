@@ -700,6 +700,48 @@ fn ws8_recipe_fetch_is_storage_bounded_and_charged_to_the_package() {
     );
 }
 
+/// What: Verify a recipe fetch that wrote more than its storage bound fails acquisition.
+///
+/// Inputs:
+/// - A recipe fetch that writes 16384 bytes under an 8192-byte package budget and declares
+///   no other sources.
+///
+/// Output:
+/// - Acquisition returns an error instead of a `Complete` outcome.
+///
+/// Details:
+/// - Regression: the measured recipe size was only charged as the starting budget, so with no
+///   further downloads nothing compared it with the limit and the package came back `Complete`.
+#[test]
+fn ws8_recipe_fetch_over_its_storage_bound_fails_acquisition() {
+    let temp = tempfile::tempdir().expect("temp parent");
+    let srcinfo = "pkgbase = demo\npkgname = demo\n";
+    let mut git = FakeGit::with_recipe(tar_bytes(&[(".SRCINFO", srcinfo.as_bytes())]));
+    git.recipe_fetch_bytes = 16384;
+    let mut http = FakeHttp::single(Vec::new());
+    let mut tight = request("scan-recipe-over-bound", false);
+    tight.limits = AcquisitionLimits {
+        package_bytes: 8192,
+        ..AcquisitionLimits::default()
+    };
+
+    let outcome = acquire_package(
+        &tight,
+        temp.path(),
+        Path::new("/usr/bin/git"),
+        &mut http,
+        &mut PublicResolver,
+        &mut git,
+        &mut UnavailableSignatureVerifier,
+    );
+
+    assert!(
+        outcome.is_err(),
+        "an oversized recipe fetch must not complete: {:?}",
+        outcome.map(|outcome| outcome.status)
+    );
+}
+
 /// What: Verify local recipe files in `source=()` count as covered by the recipe snapshot.
 ///
 /// Inputs:

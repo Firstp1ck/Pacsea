@@ -1982,9 +1982,10 @@ fn acquire_recipe(
     );
     // The fetch writes the recipe's whole history to disk, not stdout. It may use at most one
     // source's allowance of the package budget, and what it wrote is charged to that budget.
+    let storage_bound = limits.source_bytes.min(limits.package_bytes);
     fetch.storage_limit = Some(StorageLimit {
         dir: repository_dir.clone(),
-        max_bytes: limits.source_bytes.min(limits.package_bytes),
+        max_bytes: storage_bound,
     });
     run_git(
         seams.git,
@@ -1993,7 +1994,17 @@ fn acquire_recipe(
         "fetch",
         MAX_RECIPE_ARCHIVE_BYTES,
     )?;
+    // The runner enforces the bound itself; this repeats it so a runner that does not, or a
+    // package with nothing left to download, cannot carry an over-budget recipe to Complete.
     let fetched_bytes = directory_bytes(&repository_dir);
+    if fetched_bytes > storage_bound {
+        return Err(ObserverError::OutputTooLarge {
+            operation: "recipe fetch storage".to_string(),
+            observed: usize::try_from(fetched_bytes).unwrap_or(usize::MAX),
+            limit: usize::try_from(storage_bound).unwrap_or(usize::MAX),
+        }
+        .into());
+    }
     let tar_bytes = run_archive(
         seams.git,
         &repository_dir,

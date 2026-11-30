@@ -1205,6 +1205,17 @@ fn wait_bounded(
         }
         std::thread::sleep(Duration::from_millis(20));
     };
+    // Polling is periodic, so a child that finishes between polls is measured once more here.
+    if let Some(limit) = invocation.storage_limit.as_ref() {
+        let stored = directory_bytes(&limit.dir);
+        if stored > limit.max_bytes {
+            return Err(ObserverError::OutputTooLarge {
+                operation: "git fetch storage".to_string(),
+                observed: usize::try_from(stored).unwrap_or(usize::MAX),
+                limit: usize::try_from(limit.max_bytes).unwrap_or(usize::MAX),
+            });
+        }
+    }
     let (stdout, stdout_total) = join_bounded_reader(stdout_reader, "stdout")?;
     if stdout_total > stdout_limit {
         return Err(ObserverError::OutputTooLarge {
@@ -1404,6 +1415,43 @@ mod tests {
             outcome.map(|output| output.success)
         );
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    /// What: Verify a child that exits before the first storage poll is still held to its limit.
+    ///
+    /// Inputs:
+    /// - A child that writes 16 KiB into a temp directory against an 8 KiB limit and exits at once.
+    ///
+    /// Output:
+    /// - `OutputTooLarge` for the storage limit, not a successful fetch.
+    ///
+    /// Details:
+    /// - Regression: the loop polled storage only every `STORAGE_POLL_INTERVAL` and returned
+    ///   success as soon as the child finished, so a fast fetch could exceed its bound unseen.
+    #[test]
+    #[cfg(unix)]
+    fn storage_limit_applies_to_a_child_that_finishes_before_the_first_poll() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let target = dir.path().join("objects.pack");
+        let script = format!("head -c 16384 /dev/zero > '{}'", target.display());
+        let mut invocation = shell_invocation(&script, 1024);
+        invocation.storage_limit = Some(super::StorageLimit {
+            dir: dir.path().to_path_buf(),
+            max_bytes: 8192,
+        });
+        let outcome = SystemGitRunner::new().run(&invocation);
+        assert!(
+            matches!(
+                outcome,
+                Err(super::ObserverError::OutputTooLarge {
+                    observed: 16_384,
+                    limit: 8192,
+                    ..
+                })
+            ),
+            "{:?}",
+            outcome.map(|output| output.success)
+        );
     }
 
     /// What: Verify stdout above the invocation's cap is an explicit error, never a prefix.
