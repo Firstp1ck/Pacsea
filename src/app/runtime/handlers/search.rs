@@ -84,7 +84,7 @@ pub fn handle_search_results(
     if let Some(item) = app.results.get(app.selected).cloned() {
         app.details_focus = Some(item.name.clone());
         crate::logic::clear_stale_pkgbuild_checks_for_selection(app, item.name.as_str());
-        if let Some(cached) = app.details_cache.get(&item.name).cloned() {
+        if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
             app.details = cached;
         } else {
             let _ = details_req_tx.send(item);
@@ -193,7 +193,7 @@ pub fn handle_preview(
     item: PackageItem,
     details_req_tx: &mpsc::UnboundedSender<PackageItem>,
 ) {
-    if let Some(cached) = app.details_cache.get(&item.name).cloned() {
+    if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
         app.details = cached;
     } else {
         let _ = details_req_tx.send(item);

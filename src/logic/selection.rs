@@ -63,7 +63,7 @@ pub fn move_sel_cached(
             }
         }
 
-        if let Some(cached) = app.details_cache.get(&item.name).cloned() {
+        if let Some(cached) = cached_details_for(app, &item) {
             app.details = cached;
         } else {
             let _ = details_tx.send(item.clone());
@@ -145,6 +145,35 @@ pub fn move_sel_cached(
     // For small/slow scrolls, allow ring and prefetch immediately
     crate::logic::set_allowed_ring(app, 30);
     crate::logic::ring_prefetch_from_selected(app, details_tx);
+}
+
+/// What: Look up cached details for a result row.
+///
+/// Inputs:
+/// - `app`: Application state holding `details_cache`.
+/// - `item`: Selected result row.
+///
+/// Output:
+/// - The cached details when they describe this row's repository, otherwise `None`.
+///
+/// Details:
+/// - The cache is keyed by name, and the same name can exist in several repositories (for
+///   example a local repo and `core`). An entry from another repository must trigger a fetch
+///   instead of showing the wrong package. Entries without a repository are accepted.
+#[must_use]
+pub fn cached_details_for(
+    app: &AppState,
+    item: &PackageItem,
+) -> Option<crate::state::PackageDetails> {
+    let cached = app.details_cache.get(&item.name)?;
+    let row_repo = match &item.source {
+        crate::state::Source::Official { repo, .. } => repo.as_str(),
+        crate::state::Source::Aur => "AUR",
+    };
+    let matches = cached.repository.is_empty()
+        || row_repo.is_empty()
+        || cached.repository.eq_ignore_ascii_case(row_repo);
+    matches.then(|| cached.clone())
 }
 
 #[cfg(test)]
@@ -294,6 +323,50 @@ mod tests {
             .flatten();
         assert!(none.is_none());
         assert_eq!(app.details.name, "pkg");
+    }
+
+    #[tokio::test]
+    /// What: A cached entry for the same name in another repository is not shown.
+    ///
+    /// Inputs:
+    /// - Results `core/nano` and `aalocal/nano`; the details cache holds `core/nano`; the
+    ///   selection moves to `aalocal/nano`.
+    ///
+    /// Output:
+    /// - A details request is sent for the `aalocal` row and the pane shows repository
+    ///   `aalocal`, not the cached `core` details.
+    ///
+    /// Details:
+    /// - Regression: the cache is keyed by name, so the `aalocal` row showed `core/nano`.
+    async fn move_sel_cached_skips_cached_details_from_other_repo() {
+        let mut app = crate::state::AppState::default();
+        let core = item_official("nano", "core");
+        let local = item_official("nano", "aalocal");
+        app.results = vec![core.clone(), local];
+        app.details_cache.insert(
+            core.name.clone(),
+            crate::state::PackageDetails {
+                repository: "core".into(),
+                name: core.name.clone(),
+                version: "9.3-1".into(),
+                ..Default::default()
+            },
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (comments_tx, _comments_rx) = tokio::sync::mpsc::unbounded_channel();
+        move_sel_cached(&mut app, 1, &tx, &comments_tx);
+        let sent = tokio::time::timeout(std::time::Duration::from_millis(30), rx.recv())
+            .await
+            .ok()
+            .flatten();
+        assert!(
+            matches!(
+                sent.map(|item| item.source),
+                Some(crate::state::Source::Official { ref repo, .. }) if repo == "aalocal"
+            ),
+            "a details request for the aalocal row must be sent"
+        );
+        assert_eq!(app.details.repository, "aalocal");
     }
 
     #[test]

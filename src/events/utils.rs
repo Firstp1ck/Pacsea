@@ -164,7 +164,7 @@ pub fn refresh_selected_details(
     if let Some(item) = app.results.get(app.selected).cloned() {
         // Reset scroll when package changes
         app.details_scroll = 0;
-        if let Some(cached) = app.details_cache.get(&item.name).cloned() {
+        if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
             app.details = cached;
         } else {
             let _ = details_tx.send(item);
@@ -538,7 +538,7 @@ pub fn refresh_install_details(
             }
         }
 
-        if let Some(cached) = app.details_cache.get(&item.name).cloned() {
+        if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
             app.details = cached;
         } else {
             let _ = details_tx.send(item);
@@ -577,7 +577,7 @@ pub fn refresh_remove_details(app: &mut AppState, details_tx: &mpsc::UnboundedSe
                 app.details.architecture = "any".to_string();
             }
         }
-        if let Some(cached) = app.details_cache.get(&item.name).cloned() {
+        if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
             app.details = cached;
         } else {
             let _ = details_tx.send(item);
@@ -619,7 +619,7 @@ pub fn refresh_downgrade_details(
                 app.details.architecture = "any".to_string();
             }
         }
-        if let Some(cached) = app.details_cache.get(&item.name).cloned() {
+        if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
             app.details = cached;
         } else {
             let _ = details_tx.send(item);
