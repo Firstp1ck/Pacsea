@@ -1,6 +1,6 @@
 //! Announcement system supporting both version-embedded and remote announcements.
 
-use chrono::{NaiveDate, Utc};
+use jiff::{civil::Date, tz::TimeZone};
 use serde::Deserialize;
 use std::cmp::Ordering;
 
@@ -242,12 +242,14 @@ pub fn is_expired(expires: Option<&str>) -> bool {
         return false; // No expiration date means never expires
     };
 
-    let Ok(expires_date) = NaiveDate::parse_from_str(expires_str, "%Y-%m-%d") else {
+    let Ok(expires_date) = Date::strptime("%Y-%m-%d", expires_str) else {
         tracing::warn!(expires = expires_str, "failed to parse expiration date");
         return false; // Invalid date format - don't expire
     };
 
-    let today = Utc::now().date_naive();
+    let today = jiff::Timestamp::now()
+        .to_zoned_datetime(TimeZone::UTC)
+        .date();
     today > expires_date
 }
 
@@ -433,8 +435,6 @@ mod tests {
     /// Details:
     /// - Invalid dates should be treated as non-expiring to avoid hiding announcements
     ///   due to parsing errors.
-    /// - Note: Some formats like "2020-1-1" may be parsed successfully by chrono's
-    ///   lenient parser, so we test with truly invalid formats.
     fn test_is_expired_malformed_dates() {
         // Invalid formats should not expire
         assert!(!is_expired(Some("invalid-date")));
@@ -458,8 +458,10 @@ mod tests {
     /// Details:
     /// - The comparison uses `today > expires_date`, so today's date should not expire.
     fn test_is_expired_today() {
-        let today = Utc::now().date_naive();
-        let today_str = today.format("%Y-%m-%d").to_string();
+        let today = jiff::Timestamp::now()
+            .to_zoned_datetime(TimeZone::UTC)
+            .date();
+        let today_str = today.strftime("%Y-%m-%d").to_string();
         // Today's date should not be expired (uses > not >=)
         assert!(!is_expired(Some(&today_str)));
     }

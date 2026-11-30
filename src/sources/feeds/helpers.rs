@@ -4,7 +4,7 @@ use std::fs;
 use std::hash::BuildHasher;
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use serde_json::Value;
 
 use crate::state::types::{AurComment, NewsFeedItem, NewsFeedSource};
@@ -38,7 +38,12 @@ pub(super) fn build_official_update_item(
     remote_version: &str,
     pkg_date: Option<String>,
 ) -> NewsFeedItem {
-    let date = pkg_date.unwrap_or_else(|| Utc::now().date_naive().to_string());
+    let date = pkg_date.unwrap_or_else(|| {
+        jiff::Timestamp::now()
+            .to_zoned_datetime(TimeZone::UTC)
+            .date()
+            .to_string()
+    });
     let url = if let crate::state::Source::Official { repo, arch } = &pkg.source {
         let repo_lc = repo.to_lowercase();
         let arch_slug = if arch.is_empty() {
@@ -108,7 +113,12 @@ pub(super) fn build_aur_update_item(
     let date = pkg
         .last_modified
         .and_then(ts_to_date_string)
-        .unwrap_or_else(|| Utc::now().date_naive().to_string());
+        .unwrap_or_else(|| {
+            jiff::Timestamp::now()
+                .to_zoned_datetime(TimeZone::UTC)
+                .date()
+                .to_string()
+        });
     let summary = old_version
         .map(|prev| format!("{prev} → {remote_version}"))
         .or_else(|| last_seen.map(|prev| format!("{prev} → {remote_version}")))
@@ -136,7 +146,9 @@ pub(super) fn build_aur_update_item(
 /// Details:
 /// - Uses UTC date component only.
 pub(super) fn ts_to_date_string(ts: i64) -> Option<String> {
-    DateTime::<Utc>::from_timestamp(ts, 0).map(|dt| dt.date_naive().to_string())
+    Timestamp::from_second(ts)
+        .ok()
+        .map(|dt| dt.to_zoned_datetime(TimeZone::UTC).date().to_string())
 }
 
 /// What: Build list of architecture candidates to try for package JSON.
@@ -482,16 +494,8 @@ pub(super) fn extract_date_from_pkg_json(obj: &Value) -> Option<String> {
 pub(super) fn normalize_pkg_date(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     // Try RFC3339 parsing (handles formats with and without fractional seconds)
-    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
-        return Some(dt.date_naive().to_string());
-    }
-    // Try parsing with explicit format for fractional seconds
-    if let Ok(dt) = DateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M:%S%.fZ") {
-        return Some(dt.date_naive().to_string());
-    }
-    // Try standard UTC format
-    if let Ok(dt) = DateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M %Z") {
-        return Some(dt.date_naive().to_string());
+    if let Ok(dt) = trimmed.parse::<ZonedDateTime>() {
+        return Some(dt.date().to_string());
     }
     // Fallback: extract date prefix if it looks like YYYY-MM-DD
     let prefix = trimmed.chars().take(10).collect::<String>();
@@ -519,7 +523,12 @@ pub(super) fn normalize_pkg_date(raw: &str) -> Option<String> {
 /// - Splits on whitespace and takes the first token.
 pub(super) fn normalize_comment_date(date: &str) -> String {
     date.split_whitespace().next().map_or_else(
-        || Utc::now().date_naive().to_string(),
+        || {
+            jiff::Timestamp::now()
+                .to_zoned_datetime(TimeZone::UTC)
+                .date()
+                .to_string()
+        },
         std::string::ToString::to_string,
     )
 }

@@ -785,6 +785,7 @@ de-DE:
           removal_plan_preview: "Entfernungsplan-Vorschau"
           dry_run_prefix: "TROCKENLAUF: {}"
           no_dependents: "Keine installierten Pakete hängen von der Entfernungsliste ab."
+          dependents_unknown: "Es konnte nicht ermittelt werden, welche installierten Pakete von der Entfernungsliste abhängen. pacman verweigert unsichere Entfernungen trotzdem."
           cascade_will_include: "Kaskade wird {} abhängige(s) Paket(e) einschließen."
           dependents_block_removal: "{} abhängige(s) Paket(e) blockieren derzeit die Entfernung."
           calculating_reverse_deps: "Berechne umgekehrte Abhängigkeiten..."

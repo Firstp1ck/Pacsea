@@ -28,22 +28,22 @@ pub fn strip_time_and_tz(s: &str) -> String {
     let trimmed = s.trim();
 
     // Try RFC 2822 format first (RSS/Atom feeds: "Thu, 21 Aug 2025 12:34:56 +0000")
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc2822(trimmed) {
-        return dt.format("%Y-%m-%d").to_string();
+    if let Ok(dt) = jiff::fmt::rfc2822::parse(trimmed) {
+        return dt.strftime("%Y-%m-%d").to_string();
     }
 
     // Try RFC 3339 format
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
-        return dt.format("%Y-%m-%d").to_string();
+    if let Ok(dt) = trimmed.parse::<jiff::ZonedDateTime>() {
+        return dt.strftime("%Y-%m-%d").to_string();
     }
 
     // Try ISO 8601 without timezone
-    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M:%S") {
-        return dt.format("%Y-%m-%d").to_string();
+    if let Ok(dt) = jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", trimmed) {
+        return dt.strftime("%Y-%m-%d").to_string();
     }
 
     // Try parsing just date part if it's already in YYYY-MM-DD format
-    if chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").is_ok() {
+    if jiff::civil::Date::strptime("%Y-%m-%d", trimmed).is_ok() {
         return trimmed.to_string();
     }
 

@@ -145,7 +145,9 @@ fn create_preflight_modal_insert_mode(app: &mut AppState, items: Vec<PackageItem
     app.preflight_cancelled
         .store(false, std::sync::atomic::Ordering::Relaxed);
     app.preflight_summary_items = Some((items_clone, crate::state::PreflightAction::Install));
-    app.preflight_summary_resolving = true;
+    // The tick handler marks the summary as running when it sends the request.
+    // Insert mode skips the caches, so every stage resolves in the background.
+    trigger_background_resolution(app, &items, &[], &[]);
     app.pending_service_plan.clear();
     app.modal = crate::state::Modal::Preflight {
         items,
@@ -235,14 +237,9 @@ pub fn open_preflight_modal(app: &mut AppState, items: Vec<PackageItem>, use_cac
                     // Package is in upgradable set (pacman -Qu)
                     true
                 } else if !item.version.is_empty() {
-                    // Normalize target version by removing revision suffix (same as installed version normalization)
-                    let normalized_target_version =
-                        item.version.split('-').next().unwrap_or(&item.version);
-                    // Compare normalized target version with normalized installed version
-                    // This works for both official and AUR packages
-                    crate::logic::deps::get_installed_version(&item.name).is_ok_and(
-                        |installed_version| normalized_target_version != installed_version,
-                    )
+                    crate::logic::deps::get_installed_version(&item.name).is_ok_and(|installed| {
+                        crate::logic::deps::has_version_update(&item.version, &installed)
+                    })
                 } else {
                     // No version info available, no update
                     false
@@ -309,6 +306,8 @@ pub fn open_preflight_modal(app: &mut AppState, items: Vec<PackageItem>, use_cac
             summary,
             header,
             reverse_deps_report: _,
+            targets: _,
+            action: _,
         } = crate::logic::preflight::compute_preflight_summary(
             &items,
             crate::state::PreflightAction::Install,
@@ -474,6 +473,58 @@ mod tests {
             !app.preflight_cancelled
                 .load(std::sync::atomic::Ordering::Relaxed)
         );
+    }
+
+    #[test]
+    /// What: The insert-mode preflight queues its summary without marking it as running.
+    ///
+    /// Inputs:
+    /// - Idle app; preflight opened from the search field for one package.
+    ///
+    /// Output:
+    /// - The summary request is queued and `preflight_summary_resolving` stays false.
+    ///
+    /// Details:
+    /// - Regression: the tick trigger only sends a queued request while no request runs, so
+    ///   setting the flag here left the Summary tab on "Computing summary..." forever.
+    fn create_preflight_modal_insert_mode_leaves_summary_for_tick() {
+        let mut app = new_app();
+
+        create_preflight_modal_insert_mode(&mut app, vec![test_package("test-pkg")]);
+
+        assert!(app.preflight_summary_items.is_some());
+        assert!(!app.preflight_summary_resolving);
+    }
+
+    #[test]
+    /// What: The insert-mode preflight queues dependency, file and service resolution.
+    ///
+    /// Inputs:
+    /// - Idle app; preflight opened from the search field for one package.
+    ///
+    /// Output:
+    /// - Deps, files and services requests are queued for that package.
+    ///
+    /// Details:
+    /// - Regression: only the summary was queued, so the Summary tab kept "Data is still
+    ///   resolving" until the Deps tab was opened, although `open_preflight_modal` documents
+    ///   that `use_cache = false` always triggers background resolution.
+    fn create_preflight_modal_insert_mode_queues_background_resolution() {
+        let mut app = new_app();
+
+        create_preflight_modal_insert_mode(&mut app, vec![test_package("test-pkg")]);
+
+        let queued = |items: Option<&Vec<PackageItem>>| {
+            items.map(|items| items.iter().map(|p| p.name.clone()).collect::<Vec<_>>())
+        };
+        let expected = Some(vec!["test-pkg".to_string()]);
+        assert_eq!(
+            queued(app.preflight_deps_items.as_ref().map(|(i, _)| i)),
+            expected
+        );
+        assert!(app.preflight_deps_resolving);
+        assert_eq!(queued(app.preflight_files_items.as_ref()), expected);
+        assert_eq!(queued(app.preflight_services_items.as_ref()), expected);
     }
 
     #[test]

@@ -89,7 +89,7 @@ pub(super) fn batch_fetch_installed_sizes<R: CommandRunner>(
 
     for chunk in items.chunks(BATCH_SIZE) {
         let names: Vec<&str> = chunk.iter().map(|i| i.name.as_str()).collect();
-        let mut args = vec!["-Qi"];
+        let mut args = vec!["-Qi", "--"];
         args.extend(names.iter().copied());
         match runner.run("pacman", &args) {
             Ok(output) => {

@@ -48,42 +48,19 @@ const fn calculate_summary_status(
 ///
 /// Inputs:
 /// - `app`: Application state (for loading flags).
-/// - `item_names`: Set of all package names.
-/// - `dependency_info`: Dependency information array.
 ///
 /// Output: Returns `TabStatus` with completion and loading flags.
 ///
-/// Details: Dependencies are complete when not loading and all packages are represented
-/// (either all have deps or all have 0 deps).
-fn calculate_deps_status(
-    app: &AppState,
-    item_names: &std::collections::HashSet<String>,
-    dependency_info: &[crate::state::modal::DependencyInfo],
-) -> TabStatus {
+/// Details: Dependencies are complete once no resolution is requested or running. A
+/// finished resolution may legitimately leave some packages without rows (no dependencies),
+/// so the row count is not a completeness signal.
+const fn calculate_deps_status(app: &AppState) -> TabStatus {
     let loading =
         app.preflight_deps_resolving || app.deps_resolving || app.preflight_deps_items.is_some();
 
-    if loading {
-        return TabStatus {
-            complete: false,
-            loading: true,
-        };
-    }
-
-    let packages_with_deps: std::collections::HashSet<String> = dependency_info
-        .iter()
-        .flat_map(|d| d.required_by.iter())
-        .cloned()
-        .collect();
-
-    let all_packages_have_deps = packages_with_deps.len() == item_names.len();
-    let complete = item_names.is_empty()
-        || dependency_info.is_empty() // All have 0 deps
-        || all_packages_have_deps; // All have deps and all are represented
-
     TabStatus {
-        complete,
-        loading: false,
+        complete: !loading,
+        loading,
     }
 }
 
@@ -477,7 +454,6 @@ fn build_tab_labels(app: &AppState) -> [String; 5] {
 /// - `item_names`: All package names.
 /// - `aur_items`: AUR package names.
 /// - `summary`: Summary data.
-/// - `dependency_info`: Dependency info.
 /// - `file_info`: File info.
 /// - `services_loaded`: Services loaded flag.
 /// - `sandbox_info`: Sandbox info.
@@ -492,7 +468,6 @@ fn calculate_all_tab_statuses(
     item_names: &std::collections::HashSet<String>,
     aur_items: &std::collections::HashSet<String>,
     summary: Option<&crate::state::modal::PreflightSummaryData>,
-    dependency_info: &[crate::state::modal::DependencyInfo],
     file_info: &[crate::state::modal::PackageFileInfo],
     services_loaded: bool,
     sandbox_info: &[crate::logic::sandbox::SandboxInfo],
@@ -500,7 +475,7 @@ fn calculate_all_tab_statuses(
 ) -> [TabStatus; 5] {
     [
         calculate_summary_status(summary, app.preflight_summary_resolving),
-        calculate_deps_status(app, item_names, dependency_info),
+        calculate_deps_status(app),
         calculate_files_status(app, item_names, file_info),
         calculate_services_status(app, services_loaded),
         calculate_sandbox_status(app, aur_items, sandbox_info, sandbox_loaded),
@@ -600,8 +575,6 @@ pub struct TabHeaderContext<'a> {
     pub items: &'a [crate::state::PackageItem],
     /// Preflight summary data, if available.
     pub summary: Option<&'a crate::state::modal::PreflightSummaryData>,
-    /// Dependency information.
-    pub dependency_info: &'a [crate::state::modal::DependencyInfo],
     /// File information.
     pub file_info: &'a [crate::state::modal::PackageFileInfo],
     /// Whether service information has been loaded.
@@ -640,7 +613,6 @@ pub fn render_tab_header(ctx: &mut TabHeaderContext<'_>) -> (Line<'static>, Line
         &item_names,
         &aur_items,
         ctx.summary,
-        ctx.dependency_info,
         ctx.file_info,
         ctx.services_loaded,
         ctx.sandbox_info,
@@ -671,4 +643,44 @@ pub fn render_tab_header(ctx: &mut TabHeaderContext<'_>) -> (Line<'static>, Line
     let tab_header_line = Line::from(tab_spans);
 
     (header_chips_line, tab_header_line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: The Deps tab is complete once no resolution is requested or running.
+    ///
+    /// Inputs:
+    /// - Default app state; then each loading signal set on its own.
+    ///
+    /// Output:
+    /// - Complete and not loading with no signal; loading and not complete with any signal.
+    ///
+    /// Details:
+    /// - Regression: the tab was marked incomplete when some packages had no dependency rows,
+    ///   which is a valid finished answer for a package without dependencies.
+    #[test]
+    fn deps_status_follows_loading_signals_only() {
+        let app = AppState::default();
+        let status = calculate_deps_status(&app);
+        assert!(status.complete && !status.loading);
+
+        for signal in 0..3 {
+            let mut app = AppState::default();
+            match signal {
+                0 => app.preflight_deps_resolving = true,
+                1 => app.deps_resolving = true,
+                _ => {
+                    app.preflight_deps_items =
+                        Some((Vec::new(), crate::state::modal::PreflightAction::Install));
+                }
+            }
+            let status = calculate_deps_status(&app);
+            assert!(
+                status.loading && !status.complete,
+                "signal {signal} should mark the tab as loading"
+            );
+        }
+    }
 }

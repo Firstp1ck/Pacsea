@@ -196,6 +196,10 @@ pub struct Settings {
     /// `Auto` (default): prefer doas if available, fall back to sudo.
     /// `Sudo`: always use sudo. `Doas`: always use doas.
     pub privilege_mode: crate::logic::privilege::PrivilegeMode,
+    /// Address-family policy for outgoing connections (`network_ip_preference`).
+    /// `System` (default) keeps the resolver order; `PreferIpv6` tries IPv6 first;
+    /// the only-modes resolve host names to one family only. Applies after restart.
+    pub network_ip_preference: crate::util::network::IpPreference,
     /// Authentication mode for privilege escalation.
     /// Controls how Pacsea handles password/authentication before privileged operations.
     /// `Prompt` (default): Pacsea captures password only for stdin-capable tools (sudo).
@@ -297,6 +301,7 @@ impl Default for Settings {
             get_announcement: true, // Default to fetching remote announcements
             use_passwordless_sudo: false, // Default to always showing password prompt (safety barrier)
             privilege_mode: crate::logic::privilege::PrivilegeMode::Auto, // Default to auto-detect (prefer doas, fallback sudo)
+            network_ip_preference: crate::util::network::IpPreference::System, // Default to the system resolver order
             auth_mode: crate::logic::privilege::AuthMode::Prompt, // Default to Pacsea password modal
             use_terminal_theme: false, // Default to using theme.conf colors
             aur_vote_enabled: true,    // Enabled by default; requires SSH key configured on AUR

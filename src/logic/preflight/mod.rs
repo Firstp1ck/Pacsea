@@ -59,6 +59,12 @@ pub struct PreflightSummaryOutcome {
     pub header: PreflightHeaderChips,
     /// Cached reverse dependency report for Remove actions (None for Install actions).
     pub reverse_deps_report: Option<crate::logic::deps::ReverseDependencyReport>,
+    /// Names of the packages this summary was computed for, so the receiver can ignore a
+    /// report that belongs to a different modal (W11-I-R1-2).
+    pub targets: Vec<String>,
+    /// Action this summary was computed for; together with `targets` it identifies the
+    /// request, so a late summary for another action is ignored (W11-I-R2-1).
+    pub action: PreflightAction,
 }
 
 /// What: Compute preflight summary data using the system command runner.
@@ -402,6 +408,116 @@ fn check_core_package(
     }
 }
 
+/// What: Compute the removal risk reason for reverse dependents.
+///
+/// Inputs:
+/// - `dependent_count`: Number of installed packages that depend on the removal targets.
+/// - `reverse_deps_unknown`: Whether the reverse-dependency analysis failed.
+///
+/// Output:
+/// - `Some((reason, points))` when the removal adds risk, otherwise `None`.
+///
+/// Details:
+/// - An unknown answer scores +3, the highest dependents tier, so a failed analysis is never
+///   rated lower than "many dependents" (D3).
+fn remove_dependents_risk(
+    dependent_count: usize,
+    reverse_deps_unknown: bool,
+) -> Option<(String, u8)> {
+    if reverse_deps_unknown {
+        return Some((
+            "Reverse dependencies could not be determined (+3)".to_string(),
+            3,
+        ));
+    }
+    if dependent_count == 0 {
+        return None;
+    }
+    let risk_points = if dependent_count >= 5 {
+        3 // High risk for many dependencies
+    } else if dependent_count >= 2 {
+        2 // Medium risk for multiple dependencies
+    } else {
+        1 // Low risk for single dependency
+    };
+    Some((
+        format!(
+            "{REMOVE_DEPENDENTS_PREFIX}{dependent_count} dependent package(s) (+{risk_points})"
+        ),
+        risk_points,
+    ))
+}
+
+/// Leading words of the known-dependents removal risk reason.
+const REMOVE_DEPENDENTS_PREFIX: &str = "Removing packages with ";
+
+/// What: Recognise a removal dependents risk reason and return its points.
+///
+/// Inputs:
+/// - `reason`: One stored risk reason.
+///
+/// Output:
+/// - `Some(points)` when `remove_dependents_risk` produces exactly this reason, else `None`.
+///
+/// Details:
+/// - Regenerates the candidate reason and compares the full text, so reasons from other rules
+///   never match.
+fn remove_dependents_reason_points(reason: &str) -> Option<u8> {
+    let (expected, points) = if let Some(rest) = reason.strip_prefix(REMOVE_DEPENDENTS_PREFIX) {
+        let count = rest.split_once(' ')?.0.parse::<usize>().ok()?;
+        remove_dependents_risk(count, false)?
+    } else {
+        remove_dependents_risk(0, true)?
+    };
+    (expected == reason).then_some(points)
+}
+
+/// What: Replace the reverse-dependency part of a removal summary's risk after a new analysis.
+///
+/// Inputs:
+/// - `summary`: Summary data shown on the Summary tab.
+/// - `header`: Header chips shown above the tabs.
+/// - `dependent_count`: Number of dependents the new analysis reported.
+/// - `reverse_deps_unknown`: Whether the new analysis failed.
+///
+/// Output:
+/// - Updates `risk_reasons`, `summary_warnings`, `risk_score` and `risk_level` of `summary` and
+///   the risk fields of `header` in place.
+///
+/// Details:
+/// - Removes the previous dependents reason and its points, then applies
+///   `remove_dependents_risk` for the new result, so repeated retries never accumulate points.
+/// - Other risk reasons and their points are kept; the summary score is the source of truth.
+pub fn replace_remove_dependents_risk(
+    summary: &mut PreflightSummaryData,
+    header: &mut PreflightHeaderChips,
+    dependent_count: usize,
+    reverse_deps_unknown: bool,
+) {
+    let previous_points = summary
+        .risk_reasons
+        .iter()
+        .filter_map(|reason| remove_dependents_reason_points(reason))
+        .fold(0_u8, u8::saturating_add);
+    let mut risk_score = summary.risk_score.saturating_sub(previous_points);
+    summary
+        .risk_reasons
+        .retain(|reason| remove_dependents_reason_points(reason).is_none());
+    summary
+        .summary_warnings
+        .retain(|reason| remove_dependents_reason_points(reason).is_none());
+    if let Some((reason, points)) = remove_dependents_risk(dependent_count, reverse_deps_unknown) {
+        summary.summary_warnings.push(reason.clone());
+        summary.risk_reasons.push(reason);
+        risk_score = risk_score.saturating_add(points);
+    }
+    let risk_level = risk_level_for_score(risk_score);
+    summary.risk_score = risk_score;
+    summary.risk_level = risk_level;
+    header.risk_score = risk_score;
+    header.risk_level = risk_level;
+}
+
 /// What: Calculate risk reasons and score from processing state.
 ///
 /// Inputs:
@@ -410,6 +526,7 @@ fn check_core_package(
 /// - `service_restart_units`: List of services that need restart.
 /// - `action`: Preflight action (Install vs Remove).
 /// - `dependent_count`: Number of packages that depend on packages being removed (for Remove actions).
+/// - `reverse_deps_unknown`: Whether the reverse-dependency analysis failed (Remove actions).
 ///
 /// Output: Tuple of (`risk_reasons`, `risk_score`, `risk_level`).
 ///
@@ -420,6 +537,7 @@ fn calculate_risk_metrics(
     service_restart_units: &[String],
     action: PreflightAction,
     dependent_count: usize,
+    reverse_deps_unknown: bool,
 ) -> (Vec<String>, u8, RiskLevel) {
     let mut risk_reasons = Vec::new();
     let mut risk_score: u8 = 0;
@@ -444,19 +562,12 @@ fn calculate_risk_metrics(
         risk_reasons.push("Services likely require restart (+1)".to_string());
         risk_score = risk_score.saturating_add(1);
     }
-    // For Remove actions, add risk when removing packages with dependencies
-    if matches!(action, PreflightAction::Remove) && dependent_count > 0 {
-        let risk_points = if dependent_count >= 5 {
-            3 // High risk for many dependencies
-        } else if dependent_count >= 2 {
-            2 // Medium risk for multiple dependencies
-        } else {
-            1 // Low risk for single dependency
-        };
-        risk_reasons.push(format!(
-            "Removing packages with {dependent_count} dependent package(s) (+{risk_points})"
-        ));
-        risk_score = risk_score.saturating_add(risk_points);
+    if matches!(action, PreflightAction::Remove)
+        && let Some((reason, points)) =
+            remove_dependents_risk(dependent_count, reverse_deps_unknown)
+    {
+        risk_reasons.push(reason);
+        risk_score = risk_score.saturating_add(points);
     }
     // For Install actions, add risk when updating packages with installed dependents
     // Add +2 risk points for each installed package that depends on packages being updated
@@ -469,13 +580,28 @@ fn calculate_risk_metrics(
         risk_score = risk_score.saturating_add(risk_points_u8);
     }
 
-    let risk_level = match risk_score {
+    let risk_level = risk_level_for_score(risk_score);
+
+    (risk_reasons, risk_score, risk_level)
+}
+
+/// What: Map a preflight risk score to its risk level.
+///
+/// Inputs:
+/// - `risk_score`: Summed risk points.
+///
+/// Output:
+/// - `Low` for 0, `Medium` for 1 to 4, `High` for 5 and above.
+///
+/// Details:
+/// - Shared by the summary computation and the removal retry risk update.
+#[must_use]
+pub const fn risk_level_for_score(risk_score: u8) -> RiskLevel {
+    match risk_score {
         0 => RiskLevel::Low,
         1..=4 => RiskLevel::Medium,
         _ => RiskLevel::High,
-    };
-
-    (risk_reasons, risk_score, risk_level)
+    }
 }
 
 /// What: Build summary notes from processing state.
@@ -684,8 +810,17 @@ pub fn compute_preflight_summary_with_runner<R: CommandRunner>(
 
     let (dependent_count, reverse_deps_report) = resolve_reverse_deps(items, action);
 
-    let (risk_reasons, risk_score, risk_level) =
-        calculate_risk_metrics(&state, 0, &[], action, dependent_count);
+    let reverse_deps_unknown = reverse_deps_report
+        .as_ref()
+        .is_some_and(|report| report.error.is_some());
+    let (risk_reasons, risk_score, risk_level) = calculate_risk_metrics(
+        &state,
+        0,
+        &[],
+        action,
+        dependent_count,
+        reverse_deps_unknown,
+    );
 
     let header = build_header_chips(
         items.len(),
@@ -711,6 +846,8 @@ pub fn compute_preflight_summary_with_runner<R: CommandRunner>(
         summary,
         header,
         reverse_deps_report,
+        targets: items.iter().map(|item| item.name.clone()).collect(),
+        action,
     }
 }
 

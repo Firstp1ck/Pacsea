@@ -821,12 +821,13 @@ pub fn trigger_initial_resolutions(
     sandbox_req_tx: &tokio::sync::mpsc::UnboundedSender<Vec<PackageItem>>,
 ) {
     if flags.needs_deps_resolution && !app.install_list.is_empty() {
-        app.deps_resolving = true;
         // Initial resolution is always for Install action (install_list)
-        let _ = deps_req_tx.send((
+        crate::app::runtime::handlers::install::send_dependency_request(
+            app,
+            deps_req_tx,
             app.install_list.clone(),
             crate::state::modal::PreflightAction::Install,
-        ));
+        );
     }
 
     if flags.needs_files_resolution && !app.install_list.is_empty() {

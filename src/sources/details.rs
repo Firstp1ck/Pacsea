@@ -500,13 +500,11 @@ pub async fn fetch_official_details_with_context(
         return Ok(d);
     }
 
-    let selector = arch_toolkit::OfficialPackage {
-        name: item.name.clone(),
-        repo,
-        arch,
-        version: item.version.clone(),
-        description: item.description.clone(),
-    };
+    let selector = arch_toolkit::OfficialPackage::new(item.name.clone())
+        .with_repo(repo)
+        .with_arch(arch)
+        .with_version(item.version.clone())
+        .with_description(item.description.clone());
     if let Some(package) = arch_toolkit::fetch_arch_package_detail(
         context.http_client(),
         &selector,

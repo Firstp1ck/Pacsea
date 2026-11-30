@@ -39,11 +39,12 @@ impl OfficialIndex {
     /// Details:
     /// - Should be called after deserialization or when `pkgs` is modified.
     /// - Uses lowercase names for case-insensitive lookups.
+    /// - Keeps the first package for duplicate names, matching pacman's repository priority.
     pub fn rebuild_name_index(&mut self) {
         self.name_to_idx.clear();
         self.name_to_idx.reserve(self.pkgs.len());
         for (i, pkg) in self.pkgs.iter().enumerate() {
-            self.name_to_idx.insert(pkg.name.to_lowercase(), i);
+            self.name_to_idx.entry(pkg.name.to_lowercase()).or_insert(i);
         }
     }
 }
@@ -225,6 +226,34 @@ pub fn find_package_by_name(name: &str) -> Option<crate::state::PackageItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    /// What: Verify duplicate package names resolve to the first repository row.
+    ///
+    /// Inputs:
+    /// - `dracut` listed in `core` first and in `endeavouros` second.
+    ///
+    /// Output:
+    /// - `name_to_idx["dracut"]` points at the `core` row (index 0).
+    ///
+    /// Details:
+    /// - pacman installs from the first configured repository that has the name, and the
+    ///   index keeps `pacman.conf` order, so the name map must be first-wins (wave 11 OPEN-1).
+    fn rebuild_name_index_prefers_first_repository() {
+        let package = |repo: &str| OfficialPkg {
+            name: "dracut".to_string(),
+            repo: repo.to_string(),
+            arch: "x86_64".to_string(),
+            version: "1.0-1".to_string(),
+            description: String::new(),
+        };
+        let mut index = OfficialIndex {
+            pkgs: vec![package("core"), package("endeavouros")],
+            name_to_idx: HashMap::new(),
+        };
+        index.rebuild_name_index();
+        assert_eq!(index.name_to_idx.get("dracut"), Some(&0));
+    }
 
     #[test]
     /// What: Verify `rebuild_name_index` populates `HashMap` correctly.

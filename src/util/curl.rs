@@ -8,7 +8,6 @@
 //! - Redacts URL query parameters in debug logs to prevent potential secret leakage
 
 use super::curl_args;
-use chrono;
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -398,39 +397,33 @@ pub fn curl_text(url: &str) -> Result<String> {
 /// - Supports both numeric format (seconds) and HTTP-date format (RFC 7231).
 /// - For HTTP-date, calculates seconds until that date.
 fn parse_retry_after(retry_after: &str) -> Option<u64> {
+    parse_retry_after_at(retry_after, jiff::Timestamp::now())
+}
+
+/// What: Parse a retry delay relative to a specified instant.
+///
+/// Inputs:
+/// - `retry_after`: Numeric seconds, an HTTP date, or an RFC 3339 timestamp.
+/// - `now`: Current instant used for date-based delays.
+///
+/// Output:
+/// - Nonnegative whole seconds, or `None` for an invalid header.
+///
+/// Details:
+/// - Explicit time makes offset handling and past-date clamping testable without a clock.
+fn parse_retry_after_at(retry_after: &str, now: jiff::Timestamp) -> Option<u64> {
     let trimmed = retry_after.trim();
     // Try parsing as number (seconds)
     if let Ok(seconds) = trimmed.parse::<u64>() {
         return Some(seconds);
     }
-    // Try parsing as HTTP-date (RFC 7231)
-    // Common formats: "Wed, 21 Oct 2015 07:28:00 GMT", "Wed, 21 Oct 2015 07:28:00 +0000"
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc2822(trimmed) {
-        let now = chrono::Utc::now();
-        let retry_time = dt.with_timezone(&chrono::Utc);
-        if retry_time > now {
-            let duration = retry_time - now;
-            let seconds = duration.num_seconds().max(0);
-            // Safe: seconds is non-negative, and u64::MAX is much larger than any reasonable retry time
-            #[allow(clippy::cast_sign_loss)]
-            return Some(seconds as u64);
-        }
-        return Some(0);
-    }
-    // Try RFC 3339 format
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
-        let now = chrono::Utc::now();
-        let retry_time = dt.with_timezone(&chrono::Utc);
-        if retry_time > now {
-            let duration = retry_time - now;
-            let seconds = duration.num_seconds().max(0);
-            // Safe: seconds is non-negative, and u64::MAX is much larger than any reasonable retry time
-            #[allow(clippy::cast_sign_loss)]
-            return Some(seconds as u64);
-        }
-        return Some(0);
-    }
-    None
+    // HTTP dates and RFC 3339 offsets describe instants, not local wall times.
+    let retry_time = jiff::fmt::rfc2822::parse(trimmed)
+        .map(|dt| dt.timestamp())
+        .or_else(|_| trimmed.parse::<jiff::Timestamp>())
+        .ok()?;
+    let seconds = retry_time.duration_since(now).as_secs();
+    Some(u64::try_from(seconds.max(0)).unwrap_or(0))
 }
 
 /// What: Extract header value from HTTP response headers (case-insensitive).
@@ -738,6 +731,27 @@ pub fn curl_text_with_args(url: &str, extra_args: &[&str]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What: Preserve numeric, HTTP-date and RFC 3339 retry delays.
+    ///
+    /// Inputs: Fixed clock and equivalent dates with different UTC offsets.
+    /// Output: Whole seconds remaining, clamped at zero for past dates.
+    /// Details: Uses published HTTP-date syntax and a leap-day boundary without wall-clock timing.
+    #[test]
+    fn retry_after_preserves_formats_and_offsets() {
+        let now = "2024-02-29T23:59:00Z".parse().expect("fixed clock");
+        for value in [
+            "Fri, 01 Mar 2024 00:00:00 GMT",
+            "Fri, 01 Mar 2024 01:00:00 +0100",
+            "2024-02-29T19:00:00-05:00",
+        ] {
+            assert_eq!(parse_retry_after_at(value, now), Some(60), "{value}");
+        }
+        assert_eq!(parse_retry_after_at(" 120 ", now), Some(120));
+        assert_eq!(parse_retry_after_at("2024-02-29T23:58:00Z", now), Some(0));
+        assert_eq!(parse_retry_after_at("2024-02-29T23:59:00Z", now), Some(0));
+        assert_eq!(parse_retry_after_at("invalid", now), None);
+    }
 
     #[test]
     fn test_get_curl_path_returns_valid_path() {

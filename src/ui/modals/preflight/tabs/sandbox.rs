@@ -991,3 +991,44 @@ pub fn render_sandbox_tab(
 
     lines
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::logic::sandbox::DependencyDelta;
+
+    /// What: Pin the sandbox icons for foreign and provided dependencies (wave 11 C2).
+    ///
+    /// Inputs:
+    /// - A foreign installed `libfoo 1.0-1` against `>=2.0` (installed, version not satisfied).
+    /// - An unversioned dependency satisfied by a provider (installed, satisfied, no version).
+    ///
+    /// Output:
+    /// - `⚠` for the first, `✓` for the second.
+    ///
+    /// Details:
+    /// - arch-toolkit 0.4.0 evaluates foreign installed packages (D9) and resolves provided
+    ///   dependencies through `pacman -T` (wave 2); the tab must show both states correctly.
+    #[test]
+    fn sandbox_icon_for_foreign_and_provided_deps() {
+        let foreign = DependencyDelta {
+            name: "libfoo>=2.0".to_string(),
+            is_installed: true,
+            installed_version: Some("1.0-1".to_string()),
+            version_satisfied: false,
+        };
+        let provided = DependencyDelta {
+            name: "sh".to_string(),
+            is_installed: true,
+            installed_version: None,
+            version_satisfied: true,
+        };
+        assert_eq!(
+            super::get_dependency_status_icon(&foreign, "depends", false),
+            "⚠"
+        );
+        assert_eq!(
+            super::get_dependency_status_icon(&provided, "depends", false),
+            "✓"
+        );
+    }
+}

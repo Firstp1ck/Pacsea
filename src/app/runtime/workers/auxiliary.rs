@@ -64,7 +64,19 @@ fn spawn_announcement_worker(
     let url = "https://gist.githubusercontent.com/Firstp1ck/d2e6016b8d7a90f813a582078208e9bd/raw/announcement.json".to_string();
     tokio::spawn(async move {
         tracing::info!(url = %url, "fetching remote announcement");
-        match reqwest::get(&url).await {
+        let client = match crate::util::network::apply_ip_preference(
+            reqwest::Client::builder(),
+            crate::util::network::configured_ip_preference(),
+        )
+        .build()
+        {
+            Ok(client) => client,
+            Err(e) => {
+                tracing::warn!(error = %e, "failed to build announcement HTTP client");
+                return;
+            }
+        };
+        match client.get(&url).send().await {
             Ok(response) => {
                 tracing::debug!(
                     status = response.status().as_u16(),

@@ -31,11 +31,12 @@ pub fn handle_add_to_install_list(
     add_to_install_list(app, item);
     // Trigger background dependency resolution for updated install list (Install action)
     if !app.install_list.is_empty() {
-        app.deps_resolving = true;
-        let _ = deps_req_tx.send((
+        send_dependency_request(
+            app,
+            deps_req_tx,
             app.install_list.clone(),
             crate::state::modal::PreflightAction::Install,
-        ));
+        );
         // Trigger background file resolution for updated install list (Install action)
         app.files_resolving = true;
         let _ = files_req_tx.send((
@@ -54,8 +55,41 @@ pub fn handle_add_to_install_list(
     }
 }
 
+/// What: Send a dependency resolution request and count it as in flight.
+///
+/// Inputs:
+/// - `app`: Application state (`deps_resolving`, `deps_requests_in_flight`).
+/// - `deps_req_tx`: Channel to the dependency worker.
+/// - `items`: Packages to resolve.
+/// - `action`: Install (forward dependencies) or Remove (reverse dependencies).
+///
+/// Output:
+/// - `true` when the worker received the request.
+///
+/// Details:
+/// - Every dependency request goes through here, so `handle_dependency_result` can tell when
+///   the last outstanding request has been answered. A failed send (worker gone) is not
+///   counted, so it cannot keep the flag set.
+pub fn send_dependency_request(
+    app: &mut AppState,
+    deps_req_tx: &mpsc::UnboundedSender<(Vec<PackageItem>, crate::state::modal::PreflightAction)>,
+    items: Vec<PackageItem>,
+    action: crate::state::modal::PreflightAction,
+) -> bool {
+    let sent = deps_req_tx.send((items, action)).is_ok();
+    if sent {
+        app.deps_requests_in_flight += 1;
+        app.deps_resolving = true;
+    }
+    sent
+}
+
 /// What: Handler configuration for dependency results.
-struct DependencyHandlerConfig;
+struct DependencyHandlerConfig {
+    /// Whether the result may replace the open preflight modal's rows; `false` for a removal
+    /// modal receiving a result for another request (W11-I-R1-2).
+    sync_rows_to_modal: bool,
+}
 
 impl HandlerConfig for DependencyHandlerConfig {
     type Result = crate::state::modal::DependencyInfo;
@@ -89,10 +123,24 @@ impl HandlerConfig for DependencyHandlerConfig {
     }
 
     fn clear_preflight_items(&self, app: &mut AppState) {
-        app.preflight_deps_items = None;
+        // Keep the queue. The trigger takes a request when it sends it, so anything still queued
+        // is an unsent request for the open modal; dropping it on an unrelated result left the
+        // Deps tab without an answer. Closing or cancelling the modal clears the queue.
+        let _ = app;
+    }
+
+    fn is_resolution_complete(&self, app: &AppState, _results: &[Self::Result]) -> bool {
+        // handle_dependency_result counts this answer before the generic handler runs.
+        app.deps_requests_in_flight == 0
     }
 
     fn sync_to_modal(&self, app: &mut AppState, results: &[Self::Result], was_preflight: bool) {
+        if !self.sync_rows_to_modal {
+            tracing::debug!(
+                "[Runtime] sync_to_modal: result belongs to another request, keeping removal rows"
+            );
+            return;
+        }
         // Sync dependencies to preflight modal if it's open (whether preflight or install list resolution)
         if let crate::state::Modal::Preflight {
             items,
@@ -191,137 +239,75 @@ impl HandlerConfig for DependencyHandlerConfig {
             cancelled
         );
     }
-
-    fn is_resolution_complete(&self, app: &AppState, results: &[Self::Result]) -> bool {
-        // Check if preflight modal is open
-        if let crate::state::Modal::Preflight { items, action, .. } = &app.modal {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-
-            if item_names.is_empty() {
-                return true;
-            }
-
-            // For Remove action: reverse dependency resolution is always complete when we get
-            // a result back. Having 0 results means no packages depend on the removal targets,
-            // which is a valid complete state.
-            if matches!(action, crate::state::PreflightAction::Remove) {
-                tracing::debug!(
-                    "[Runtime] handle_dependency_result: Remove action - resolution complete with {} results",
-                    results.len()
-                );
-                return true;
-            }
-
-            // For Install action: check if all items have been processed
-            // Collect all packages that appear in required_by fields
-            let result_packages: std::collections::HashSet<String> = results
-                .iter()
-                .flat_map(|d| d.required_by.iter().cloned())
-                .collect();
-            let cache_packages: std::collections::HashSet<String> = app
-                .install_list_deps
-                .iter()
-                .flat_map(|d| d.required_by.iter().cloned())
-                .collect();
-
-            // Check if all items appear in required_by (meaning they've been processed)
-            // OR if they're in the cache from a previous resolution
-            let all_processed = item_names
-                .iter()
-                .all(|name| result_packages.contains(name) || cache_packages.contains(name));
-
-            if !all_processed {
-                let missing: Vec<String> = item_names
-                    .iter()
-                    .filter(|name| {
-                        !result_packages.contains(*name) && !cache_packages.contains(*name)
-                    })
-                    .cloned()
-                    .collect();
-                tracing::debug!(
-                    "[Runtime] handle_dependency_result: Resolution incomplete - missing deps for: {:?}",
-                    missing
-                );
-            }
-
-            return all_processed;
-        }
-
-        // If no preflight modal, check preflight_deps_items
-        if let Some((ref install_items, ref action)) = app.preflight_deps_items {
-            let item_names: std::collections::HashSet<String> =
-                install_items.iter().map(|i| i.name.clone()).collect();
-
-            if item_names.is_empty() {
-                return true;
-            }
-
-            // For Remove action: always complete when we get a result
-            if matches!(action, crate::state::PreflightAction::Remove) {
-                tracing::debug!(
-                    "[Runtime] handle_dependency_result: Remove action (no modal) - resolution complete with {} results",
-                    results.len()
-                );
-                return true;
-            }
-
-            // For Install action: check if all items have been processed
-            // Collect all packages that appear in required_by fields
-            let result_packages: std::collections::HashSet<String> = results
-                .iter()
-                .flat_map(|d| d.required_by.iter().cloned())
-                .collect();
-            let cache_packages: std::collections::HashSet<String> = app
-                .install_list_deps
-                .iter()
-                .flat_map(|d| d.required_by.iter().cloned())
-                .collect();
-
-            // Check if all items appear in required_by (meaning they've been processed)
-            let all_processed = item_names
-                .iter()
-                .all(|name| result_packages.contains(name) || cache_packages.contains(name));
-
-            if !all_processed {
-                let missing: Vec<String> = item_names
-                    .iter()
-                    .filter(|name| {
-                        !result_packages.contains(*name) && !cache_packages.contains(*name)
-                    })
-                    .cloned()
-                    .collect();
-                tracing::debug!(
-                    "[Runtime] handle_dependency_result: Resolution incomplete - missing deps for: {:?}",
-                    missing
-                );
-            }
-
-            return all_processed;
-        }
-
-        // No items to check, resolution is complete
-        true
-    }
 }
 
 /// What: Handle dependency resolution result event.
 ///
 /// Inputs:
 /// - `app`: Application state
-/// - `deps`: Dependency resolution results
+/// - `result`: Dependency rows plus an optional reverse-analysis error
 /// - `tick_tx`: Channel sender for tick events
 ///
 /// Details:
 /// - Updates cached dependencies
-/// - Syncs dependencies to preflight modal if open
+/// - Syncs dependencies to preflight modal if open; a removal modal only takes rows from a result
+///   whose action and targets match it
+/// - For a matching result, stores `result.error` in the modal's `deps_error`, so a failed
+///   reverse analysis is shown as an error instead of "no dependents" and a successful one
+///   clears it, and replaces the reverse-dependency part of a removal summary's risk
 /// - Respects cancellation flag
 pub fn handle_dependency_result(
     app: &mut AppState,
-    deps: &[crate::state::modal::DependencyInfo],
+    result: &crate::state::modal::DependencyResolutionResult,
     tick_tx: &mpsc::UnboundedSender<()>,
 ) {
-    handle_result(app, deps, tick_tx, &DependencyHandlerConfig);
+    let cancelled = app
+        .preflight_cancelled
+        .load(std::sync::atomic::Ordering::Relaxed);
+    app.deps_requests_in_flight = app.deps_requests_in_flight.saturating_sub(1);
+    let (matches_modal, sync_rows_to_modal) = match &app.modal {
+        crate::state::Modal::Preflight { items, action, .. } => {
+            let matches = result.matches_request(*action, items);
+            (
+                matches,
+                matches || *action != crate::state::PreflightAction::Remove,
+            )
+        }
+        _ => (false, true),
+    };
+    handle_result(
+        app,
+        &result.dependencies,
+        tick_tx,
+        &DependencyHandlerConfig { sync_rows_to_modal },
+    );
+    if cancelled || !matches_modal {
+        return;
+    }
+    if let crate::state::Modal::Preflight {
+        action,
+        deps_error,
+        summary,
+        header_chips,
+        cached_reverse_deps_report,
+        ..
+    } = &mut app.modal
+    {
+        deps_error.clone_from(&result.error);
+        // This answer is newer than the summary's report; reopening an empty Deps tab must not
+        // bring the report's rows back.
+        *cached_reverse_deps_report = None;
+        if *action == crate::state::PreflightAction::Remove
+            && let Some(summary) = summary.as_mut()
+        {
+            crate::logic::preflight::replace_remove_dependents_risk(
+                summary,
+                header_chips,
+                result.dependencies.len(),
+                result.error.is_some(),
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -437,7 +423,16 @@ mod tests {
             is_system: false,
         }];
 
-        handle_dependency_result(&mut app, &deps, &tick_tx);
+        handle_dependency_result(
+            &mut app,
+            &crate::state::modal::DependencyResolutionResult {
+                action: crate::state::modal::PreflightAction::Install,
+                targets: vec!["test-package".to_string()],
+                dependencies: deps,
+                error: None,
+            },
+            &tick_tx,
+        );
 
         // Dependencies should be cached
         assert_eq!(app.install_list_deps.len(), 1);
@@ -483,12 +478,196 @@ mod tests {
             is_system: false,
         }];
 
-        handle_dependency_result(&mut app, &deps, &tick_tx);
+        handle_dependency_result(
+            &mut app,
+            &crate::state::modal::DependencyResolutionResult {
+                action: crate::state::modal::PreflightAction::Install,
+                targets: vec!["test-package".to_string()],
+                dependencies: deps,
+                error: None,
+            },
+            &tick_tx,
+        );
 
         // Dependencies should not be updated when cancelled
         assert_eq!(app.install_list_deps.len(), 0);
         // Flags should still be reset
         assert!(!app.deps_resolving);
         assert!(!app.preflight_deps_resolving);
+    }
+
+    #[test]
+    /// What: A failed reverse analysis result reaches the open preflight modal.
+    ///
+    /// Inputs:
+    /// - Open removal preflight modal; result `{ dependencies: [], error: Some("x") }`.
+    /// - Then a successful empty result.
+    ///
+    /// Output:
+    /// - `deps_error == Some("x")` after the failure, `None` after the success.
+    ///
+    /// Details:
+    /// - The deps tab renders `deps_error`; before wave 11 it was never set.
+    fn handle_dependency_result_stores_error() {
+        let mut app = new_app();
+        app.modal = crate::state::modal::preflight_modal_for_tests(
+            vec![PackageItem {
+                name: "foo".to_string(),
+                version: "1.0-1".to_string(),
+                description: String::new(),
+                source: Source::Official {
+                    repo: "extra".to_string(),
+                    arch: "x86_64".to_string(),
+                },
+                popularity: None,
+                out_of_date: None,
+                orphaned: false,
+            }],
+            crate::state::modal::PreflightAction::Remove,
+            crate::state::modal::PreflightTab::Deps,
+        );
+        app.preflight_deps_resolving = true;
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+
+        handle_dependency_result(
+            &mut app,
+            &crate::state::modal::DependencyResolutionResult {
+                action: crate::state::modal::PreflightAction::Remove,
+                targets: vec!["foo".to_string()],
+                dependencies: Vec::new(),
+                error: Some("x".to_string()),
+            },
+            &tick_tx,
+        );
+        let crate::state::Modal::Preflight { deps_error, .. } = &app.modal else {
+            panic!("preflight modal should stay open");
+        };
+        assert_eq!(deps_error.as_deref(), Some("x"));
+
+        handle_dependency_result(
+            &mut app,
+            &crate::state::modal::DependencyResolutionResult {
+                action: crate::state::modal::PreflightAction::Remove,
+                targets: vec!["foo".to_string()],
+                dependencies: Vec::new(),
+                error: None,
+            },
+            &tick_tx,
+        );
+        let crate::state::Modal::Preflight { deps_error, .. } = &app.modal else {
+            panic!("preflight modal should stay open");
+        };
+        assert_eq!(*deps_error, None);
+    }
+
+    #[test]
+    /// What: A finished install resolution with no dependency rows clears the resolving flags.
+    ///
+    /// Inputs:
+    /// - Install preflight for one package; `deps_resolving` and `preflight_deps_resolving` set.
+    /// - A matching result with no rows and no error.
+    ///
+    /// Output:
+    /// - Both flags are false afterwards.
+    ///
+    /// Details:
+    /// - Regression: the completeness check treated "no rows for this package" as unfinished,
+    ///   so `deps_resolving` stayed true. That blocked every later dependency resolution and
+    ///   kept "Resolving dependencies" on screen for packages without dependencies.
+    fn handle_dependency_result_clears_flags_for_package_without_dependencies() {
+        let mut app = new_app();
+        app.modal = crate::state::modal::preflight_modal_for_tests(
+            vec![PackageItem {
+                name: "solo".to_string(),
+                version: "1.0-1".to_string(),
+                description: String::new(),
+                source: Source::Official {
+                    repo: "extra".to_string(),
+                    arch: "x86_64".to_string(),
+                },
+                popularity: None,
+                out_of_date: None,
+                orphaned: false,
+            }],
+            crate::state::modal::PreflightAction::Install,
+            crate::state::modal::PreflightTab::Summary,
+        );
+        app.deps_resolving = true;
+        app.preflight_deps_resolving = true;
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+
+        handle_dependency_result(
+            &mut app,
+            &crate::state::modal::DependencyResolutionResult {
+                action: crate::state::modal::PreflightAction::Install,
+                targets: vec!["solo".to_string()],
+                dependencies: Vec::new(),
+                error: None,
+            },
+            &tick_tx,
+        );
+
+        assert!(!app.deps_resolving, "deps_resolving stayed set");
+        assert!(
+            !app.preflight_deps_resolving,
+            "preflight_deps_resolving stayed set"
+        );
+    }
+
+    #[test]
+    /// What: An earlier request's result does not end a later request that is still running.
+    ///
+    /// Inputs:
+    /// - `a` added, then `b` added: two install-list requests (`[a]`, `[a, b]`) in flight.
+    /// - The `[a]` result arrives first, then the `[a, b]` result.
+    ///
+    /// Output:
+    /// - `deps_resolving` stays set after the `[a]` result and clears after the `[a, b]` result.
+    ///
+    /// Details:
+    /// - Regression: any finished result cleared the flag, so the Deps tab showed complete
+    ///   with only `a`'s rows while `[a, b]` was still being resolved.
+    fn earlier_result_keeps_later_request_running() {
+        let mut app = new_app();
+        app.install_list.clear();
+        let (deps_tx, _deps_rx) = mpsc::unbounded_channel();
+        let (files_tx, _files_rx) = mpsc::unbounded_channel();
+        let (services_tx, _services_rx) = mpsc::unbounded_channel();
+        let (sandbox_tx, _sandbox_rx) = mpsc::unbounded_channel();
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let item = |name: &str| PackageItem {
+            name: name.to_string(),
+            version: "1.0-1".to_string(),
+            description: String::new(),
+            source: Source::Official {
+                repo: "extra".to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        };
+        for name in ["a", "b"] {
+            handle_add_to_install_list(
+                &mut app,
+                item(name),
+                &deps_tx,
+                &files_tx,
+                &services_tx,
+                &sandbox_tx,
+            );
+        }
+        let result = |targets: &[&str]| crate::state::modal::DependencyResolutionResult {
+            action: crate::state::modal::PreflightAction::Install,
+            targets: targets.iter().map(ToString::to_string).collect(),
+            dependencies: Vec::new(),
+            error: None,
+        };
+
+        handle_dependency_result(&mut app, &result(&["a"]), &tick_tx);
+        assert!(app.deps_resolving, "[a, b] is still running");
+
+        handle_dependency_result(&mut app, &result(&["a", "b"]), &tick_tx);
+        assert!(!app.deps_resolving);
     }
 }

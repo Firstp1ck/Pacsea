@@ -391,6 +391,17 @@ pub const EDITABLE_SETTINGS: &[EditableSetting] = &[
         reload: ReloadBehavior::AppliesOnSave,
         sensitivity: Sensitivity::Normal,
     },
+    // ── Network ──────────────────────────────────────────────────────
+    EditableSetting {
+        key: "network_ip_preference",
+        aliases: &["ip_preference"],
+        file: ConfigFile::Settings,
+        kind: ValueKind::Enum {
+            choices: &["system", "prefer_ipv6", "ipv6_only", "ipv4_only"],
+        },
+        reload: ReloadBehavior::RequiresRestart,
+        sensitivity: Sensitivity::Normal,
+    },
     // ── Mirrors ──────────────────────────────────────────────────────
     EditableSetting {
         key: "selected_countries",

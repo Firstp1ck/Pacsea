@@ -110,9 +110,9 @@ pub struct Channels {
     pub deps_req_tx:
         mpsc::UnboundedSender<(Vec<PackageItem>, crate::state::modal::PreflightAction)>,
     /// Sender for dependency resolution responses.
-    pub deps_res_tx: mpsc::UnboundedSender<Vec<crate::state::modal::DependencyInfo>>,
+    pub deps_res_tx: mpsc::UnboundedSender<crate::state::modal::DependencyResolutionResult>,
     /// Receiver for dependency resolution responses in the main event loop.
-    pub deps_res_rx: mpsc::UnboundedReceiver<Vec<crate::state::modal::DependencyInfo>>,
+    pub deps_res_rx: mpsc::UnboundedReceiver<crate::state::modal::DependencyResolutionResult>,
     /// Sender for file analysis requests (packages, action).
     pub files_req_tx:
         mpsc::UnboundedSender<(Vec<PackageItem>, crate::state::modal::PreflightAction)>,
@@ -201,9 +201,9 @@ struct PreflightChannels {
     /// Receiver for dependency resolution requests.
     deps_req_rx: mpsc::UnboundedReceiver<(Vec<PackageItem>, crate::state::modal::PreflightAction)>,
     /// Sender for dependency resolution responses.
-    deps_res_tx: mpsc::UnboundedSender<Vec<crate::state::modal::DependencyInfo>>,
+    deps_res_tx: mpsc::UnboundedSender<crate::state::modal::DependencyResolutionResult>,
     /// Receiver for dependency resolution responses.
-    deps_res_rx: mpsc::UnboundedReceiver<Vec<crate::state::modal::DependencyInfo>>,
+    deps_res_rx: mpsc::UnboundedReceiver<crate::state::modal::DependencyResolutionResult>,
     /// Sender for file analysis requests.
     files_req_tx: mpsc::UnboundedSender<(Vec<PackageItem>, crate::state::modal::PreflightAction)>,
     /// Receiver for file analysis requests.
@@ -403,7 +403,7 @@ fn create_preflight_channels() -> PreflightChannels {
     let (deps_req_tx, deps_req_rx) =
         mpsc::unbounded_channel::<(Vec<PackageItem>, crate::state::modal::PreflightAction)>();
     let (deps_res_tx, deps_res_rx) =
-        mpsc::unbounded_channel::<Vec<crate::state::modal::DependencyInfo>>();
+        mpsc::unbounded_channel::<crate::state::modal::DependencyResolutionResult>();
     let (files_req_tx, files_req_rx) =
         mpsc::unbounded_channel::<(Vec<PackageItem>, crate::state::modal::PreflightAction)>();
     let (files_res_tx, files_res_rx) =

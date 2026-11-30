@@ -382,6 +382,92 @@ pub struct DependencyInfo {
     pub is_system: bool,
 }
 
+/// What: Result of one background dependency resolution, sent from the dependency worker.
+///
+/// Inputs:
+/// - Built by the dependency worker for install (forward) or removal (reverse) requests.
+///
+/// Output:
+/// - Dependency rows plus an optional analysis error.
+///
+/// Details:
+/// - `error` is set only when reverse analysis for a removal failed; `dependencies` is then
+///   empty and must not be read as "no dependents". Forward resolution keeps degrading to an
+///   empty list with `error: None`.
+/// - `action` and `targets` identify the request, so the receiver can tell a removal result for
+///   the open modal apart from an install-list or stale response (W11-I-R1-2).
+#[derive(Clone, Debug)]
+pub struct DependencyResolutionResult {
+    /// Operation the request was made for.
+    pub action: PreflightAction,
+    /// Names of the packages the request resolved, in request order.
+    pub targets: Vec<String>,
+    /// Resolved dependency rows (forward dependencies or reverse dependents).
+    pub dependencies: Vec<DependencyInfo>,
+    /// Why the analysis could not run, when it failed.
+    pub error: Option<String>,
+}
+
+impl DependencyResolutionResult {
+    /// What: Build a result with no rows and no error for one request.
+    ///
+    /// Inputs:
+    /// - `action`: Operation the request was made for.
+    /// - `items`: Packages the request covered.
+    ///
+    /// Output:
+    /// - Result carrying the request identity, empty `dependencies` and `error: None`.
+    ///
+    /// Details:
+    /// - Used for skipped actions (downgrade) and the worker's panic fallback, which must still
+    ///   reset the resolving flags.
+    #[must_use]
+    pub fn empty(action: PreflightAction, items: &[PackageItem]) -> Self {
+        Self {
+            action,
+            targets: items.iter().map(|item| item.name.clone()).collect(),
+            dependencies: Vec::new(),
+            error: None,
+        }
+    }
+
+    /// What: Check whether this result answers a request for `action` on `items`.
+    ///
+    /// Inputs:
+    /// - `action`: Operation of the open preflight modal.
+    /// - `items`: Packages of the open preflight modal.
+    ///
+    /// Output:
+    /// - `true` when the actions are equal and the target names are the same set.
+    ///
+    /// Details:
+    /// - A response for the same targets from an earlier modal is accepted; it describes the
+    ///   same packages.
+    #[must_use]
+    pub fn matches_request(&self, action: PreflightAction, items: &[PackageItem]) -> bool {
+        self.action == action && same_target_names(&self.targets, items)
+    }
+}
+
+/// What: Compare request target names with a modal's package items.
+///
+/// Inputs:
+/// - `targets`: Package names carried by a worker response.
+/// - `items`: Packages of the open preflight modal.
+///
+/// Output:
+/// - `true` when both contain the same names, ignoring order and duplicates.
+///
+/// Details:
+/// - Order differs between the install list and modal selection, so the names are compared as
+///   sets.
+#[must_use]
+pub fn same_target_names(targets: &[String], items: &[PackageItem]) -> bool {
+    let target_set: HashSet<&str> = targets.iter().map(String::as_str).collect();
+    let item_set: HashSet<&str> = items.iter().map(|item| item.name.as_str()).collect();
+    target_set == item_set
+}
+
 /// Summary statistics for reverse dependency analysis of removal targets.
 #[derive(Clone, Debug, Default)]
 pub struct ReverseRootSummary {
@@ -1041,6 +1127,55 @@ pub enum Modal {
         /// Error message if password was incorrect.
         error: Option<String>,
     },
+}
+
+/// What: Build a Preflight modal with empty per-tab state for tests.
+///
+/// Inputs:
+/// - `items`: Packages under review.
+/// - `action`: Install, remove or downgrade.
+/// - `tab`: Initially active tab.
+///
+/// Output:
+/// - `Modal::Preflight` with no resolved data, no errors and `CascadeMode::Basic`.
+///
+/// Details:
+/// - Test-only; keeps removal-preflight tests from repeating every modal field.
+#[cfg(test)]
+#[must_use]
+pub fn preflight_modal_for_tests(
+    items: Vec<crate::state::PackageItem>,
+    action: PreflightAction,
+    tab: PreflightTab,
+) -> Modal {
+    Modal::Preflight {
+        items,
+        action,
+        tab,
+        summary: None,
+        summary_scroll: 0,
+        header_chips: PreflightHeaderChips::default(),
+        dependency_info: Vec::new(),
+        dep_selected: 0,
+        dep_tree_expanded: std::collections::HashSet::new(),
+        deps_error: None,
+        file_info: Vec::new(),
+        file_selected: 0,
+        file_tree_expanded: std::collections::HashSet::new(),
+        files_error: None,
+        service_info: Vec::new(),
+        service_selected: 0,
+        services_loaded: false,
+        services_error: None,
+        sandbox_info: Vec::new(),
+        sandbox_selected: 0,
+        sandbox_tree_expanded: std::collections::HashSet::new(),
+        sandbox_loaded: false,
+        sandbox_error: None,
+        selected_optdepends: std::collections::HashMap::new(),
+        cascade_mode: CascadeMode::Basic,
+        cached_reverse_deps_report: None,
+    }
 }
 
 #[cfg(test)]

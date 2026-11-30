@@ -506,13 +506,10 @@ fn handle_enter_key(app: &mut AppState) {
                         // Package is in upgradable set (pacman -Qu)
                         true
                     } else if !item.version.is_empty() {
-                        // Normalize target version by removing revision suffix (same as installed version normalization)
-                        let normalized_target_version =
-                            item.version.split('-').next().unwrap_or(&item.version);
-                        // Compare normalized target version with normalized installed version
-                        // This works for both official and AUR packages
                         crate::logic::deps::get_installed_version(&item.name).is_ok_and(
-                            |installed_version| normalized_target_version != installed_version,
+                            |installed| {
+                                crate::logic::deps::has_version_update(&item.version, &installed)
+                            },
                         )
                     } else {
                         // No version info available, no update

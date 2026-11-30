@@ -266,13 +266,9 @@ pub(super) fn handle_proceed_install(
                 // Package is in upgradable set (pacman -Qu)
                 true
             } else if !item.version.is_empty() {
-                // Normalize target version by removing revision suffix (same as installed version normalization)
-                let normalized_target_version =
-                    item.version.split('-').next().unwrap_or(&item.version);
-                // Compare normalized target version with normalized installed version
-                // This works for both official and AUR packages
-                crate::logic::deps::get_installed_version(&item.name)
-                    .is_ok_and(|installed_version| normalized_target_version != installed_version)
+                crate::logic::deps::get_installed_version(&item.name).is_ok_and(|installed| {
+                    crate::logic::deps::has_version_update(&item.version, &installed)
+                })
             } else {
                 // No version info available, no update
                 false
@@ -442,6 +438,25 @@ pub(super) fn handle_proceed_remove(
     false
 }
 
+/// What: Pick the toast shown when a removal proceeds without known reverse dependencies.
+///
+/// Inputs:
+/// - `deps_error`: The modal's reverse dependency error, if analysis failed.
+///
+/// Output:
+/// - Warning text for the removal toast.
+///
+/// Details:
+/// - A failed analysis is not "not resolved yet": retrying later will not help by itself, and
+///   Basic-mode `pacman -R` still refuses to break dependencies (wave 11 D3).
+const fn unresolved_removal_warning(deps_error: Option<&String>) -> &'static str {
+    if deps_error.is_some() {
+        "Warning: reverse dependencies could not be determined; pacman will refuse the removal if other packages depend on it."
+    } else {
+        "Warning: Dependencies not resolved yet. Package may have dependents. Switch to Dependencies tab to check."
+    }
+}
+
 /// What: Handle p key - proceed with install/remove.
 ///
 /// Inputs:
@@ -468,6 +483,7 @@ pub(super) fn handle_p_key(app: &mut AppState) -> bool {
             action,
             items,
             dependency_info,
+            deps_error,
             cascade_mode,
             selected_optdepends,
             service_info,
@@ -485,10 +501,8 @@ pub(super) fn handle_p_key(app: &mut AppState) -> bool {
                     if dependency_info.is_empty() {
                         // Show warning if cascade mode is Basic (might have dependents we don't know about)
                         if !cascade_mode.allows_dependents() {
-                            deps_not_resolved_message = Some(
-                                "Warning: Dependencies not resolved yet. Package may have dependents. Switch to Dependencies tab to check."
-                                    .to_string(),
-                            );
+                            deps_not_resolved_message =
+                                Some(unresolved_removal_warning(deps_error.as_ref()).to_string());
                         }
                         // Always allow removal to proceed, even if dependencies aren't resolved
                         removal_names = Some(items.iter().map(|p| p.name.clone()).collect());

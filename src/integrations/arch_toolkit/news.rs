@@ -157,15 +157,15 @@ mod tests {
     /// - Protects persisted read-state identifiers.
     #[test]
     fn advisory_conversion_preserves_identity() {
-        let item = super::advisory(arch_toolkit::SecurityAdvisory {
-            id: "ASA-1".to_string(),
-            date: "2026-01-01".to_string(),
-            title: "openssl issue".to_string(),
-            summary: None,
-            url: Some("https://security.archlinux.org/ASA-1".to_string()),
-            severity: arch_toolkit::AdvisorySeverity::High,
-            packages: vec!["openssl".to_string()],
-        });
+        let item = super::advisory(
+            arch_toolkit::SecurityAdvisory::new("ASA-1")
+                .with_date("2026-01-01")
+                .with_title("openssl issue")
+                .with_summary(None)
+                .with_url(Some("https://security.archlinux.org/ASA-1".to_string()))
+                .with_severity(arch_toolkit::AdvisorySeverity::High)
+                .with_packages(["openssl"]),
+        );
         assert_eq!(item.id, "ASA-1");
         assert_eq!(item.packages, vec!["openssl"]);
         assert_eq!(
