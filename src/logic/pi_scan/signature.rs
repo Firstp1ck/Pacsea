@@ -10,6 +10,7 @@ use crate::logic::pi_scan::acquisition::{
 };
 use crate::logic::pi_scan::network::SystemNetworkAdapter;
 use crate::logic::pi_scan::source::SignatureStatus;
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::io::{Read, Write as _};
@@ -231,6 +232,11 @@ pub struct IsolatedSignatureVerifier {
     runner: Box<dyn GpgCommandRunner>,
     /// Per-child wall-clock deadline.
     timeout: Duration,
+    /// Key bodies already fetched by this verifier, or `None` after a failed fetch.
+    ///
+    /// Production builds one verifier per acquisition, so each fingerprint is fetched at
+    /// most once per package rather than once per signed source.
+    key_cache: HashMap<String, Option<Vec<u8>>>,
 }
 
 impl fmt::Debug for IsolatedSignatureVerifier {
@@ -278,6 +284,7 @@ impl IsolatedSignatureVerifier {
             key_fetcher: Box::new(network),
             runner: Box::new(SystemGpgRunner),
             timeout: DEFAULT_GPG_TIMEOUT,
+            key_cache: HashMap::new(),
         }
     }
 
@@ -307,6 +314,7 @@ impl IsolatedSignatureVerifier {
             key_fetcher,
             runner,
             timeout: timeout.min(DEFAULT_GPG_TIMEOUT),
+            key_cache: HashMap::new(),
         }
     }
 
@@ -363,7 +371,12 @@ impl IsolatedSignatureVerifier {
         let Ok(url) = key_retrieval_url(fingerprint) else {
             return ImportResult::WrongFingerprint;
         };
-        let Ok(body) = self.key_fetcher.fetch_key(&url) else {
+        let key_fetcher = &mut self.key_fetcher;
+        let cached = self
+            .key_cache
+            .entry(fingerprint.to_string())
+            .or_insert_with(|| key_fetcher.fetch_key(&url).ok());
+        let Some(body) = cached.clone() else {
             return ImportResult::Unavailable;
         };
         let key_path = home.join(format!("retrieved-key-{index}"));

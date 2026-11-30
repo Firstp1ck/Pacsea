@@ -511,3 +511,122 @@ fn ws10_srcinfo_signature_declaration_makes_covered_source_verification_mandator
         AcquisitionStatus::Complete
     );
 }
+
+/// What: A recipe declaring more `validpgpkeys` than the cap is never verified.
+///
+/// Inputs:
+/// - A signed source whose recipe declares 17 distinct full fingerprints.
+///
+/// Output:
+/// - The verifier is never called; the covered source is `Incomplete` with signature
+///   `Unavailable` and a reason naming the key limit.
+///
+/// Details:
+/// - Regression: every declared fingerprint was fetched for every signed source.
+#[test]
+fn ws10_too_many_validpgpkeys_skip_verification_with_a_clear_reason() {
+    let temp = tempfile::tempdir().expect("workspace");
+    let payload = b"covered payload".to_vec();
+    let keys = (0..17).fold(String::new(), |mut keys, index| {
+        use std::fmt::Write as _;
+        let _ = writeln!(keys, "validpgpkeys = {index:040X}");
+        keys
+    });
+    let srcinfo = format!(
+        "pkgbase = demo\npkgname = demo\nsource = https://example.com/demo.bin\nsource = https://example.com/demo.bin.sig\nsha256sums = {}\nsha256sums = SKIP\n{keys}",
+        hex(&Sha256::digest(&payload))
+    );
+    let mut git = FakeGit {
+        recipe: tar_bytes(&[(".SRCINFO", srcinfo.as_bytes())]),
+    };
+    let mut http = FakeHttp {
+        responses: VecDeque::from(vec![
+            HttpResponse {
+                status: 200,
+                location: None,
+                body: b"detached signature".to_vec(),
+            },
+            HttpResponse {
+                status: 200,
+                location: None,
+                body: payload,
+            },
+        ]),
+        requests: Vec::new(),
+    };
+    let public = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34));
+    let mut resolver = FakeResolver {
+        answers: VecDeque::from(vec![vec![public], vec![public]]),
+    };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut verifier = RecordingVerifier {
+        seen: Arc::clone(&seen),
+    };
+    let outcome = acquire_package(
+        &AcquisitionRequest {
+            scan_id: "ws10-key-cap".to_string(),
+            package_name: PackageName::new("demo").expect("package"),
+            commit_oid: CommitOid::new("a".repeat(40)).expect("commit"),
+            rpc: AurRpcData::from_pairs(&[("demo", "demo")]),
+            limits: AcquisitionLimits::default(),
+            dry_run: false,
+        },
+        temp.path(),
+        Path::new("/usr/bin/git"),
+        &mut http,
+        &mut resolver,
+        &mut git,
+        &mut verifier,
+    )
+    .expect("acquisition");
+
+    assert!(seen.lock().expect("record lock").is_empty());
+    let covered = &outcome.provenance.sources[0];
+    assert_eq!(covered.signature, SignatureStatus::Unavailable);
+    assert_eq!(covered.status, AcquisitionStatus::Incomplete);
+    assert!(
+        covered
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("validpgpkeys")),
+        "{:?}",
+        covered.reasons
+    );
+}
+
+/// What: One verifier fetches each signing key once across several signed sources.
+///
+/// Inputs:
+/// - Two verification requests declaring the same fingerprint.
+///
+/// Output:
+/// - Both verify, and the key URL was requested exactly once.
+#[test]
+fn ws10_isolated_verifier_fetches_each_key_once() {
+    let temp = tempfile::tempdir().expect("workspace parent");
+    let fingerprint = "0123456789ABCDEF0123456789ABCDEF01234567".to_string();
+    let urls = Arc::new(Mutex::new(Vec::new()));
+    let mut verifier = IsolatedSignatureVerifier::with_seams(
+        temp.path().to_path_buf(),
+        Some(PathBuf::from("/fake/gpg")),
+        Some(PathBuf::from("/fake/gpgv")),
+        Box::new(FakeKeyFetcher {
+            body: b"fake public key".to_vec(),
+            seen: Arc::clone(&urls),
+        }),
+        Box::new(FakeGpgRunner {
+            fingerprint: fingerprint.clone(),
+            seen: Arc::new(Mutex::new(Vec::new())),
+        }),
+        Duration::from_secs(1),
+    );
+    for data in [b"first source".as_slice(), b"second source".as_slice()] {
+        let status = verifier.verify(&SignatureRequest {
+            data,
+            signature: b"detached signature",
+            fingerprints: std::slice::from_ref(&fingerprint),
+        });
+        assert_eq!(status, SignatureStatus::Verified);
+    }
+    assert_eq!(urls.lock().expect("URL lock").len(), 1);
+}

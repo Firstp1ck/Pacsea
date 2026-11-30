@@ -41,7 +41,9 @@ use crate::logic::pi_scan::observer::{
     GitCommandRunner, GitInvocation, GitOutput, ObserverError, StorageLimit, directory_bytes,
     git_argv,
 };
-use crate::logic::pi_scan::recipe::{RecipeSource, SrcInfo, SrcInfoError, parse_srcinfo};
+use crate::logic::pi_scan::recipe::{
+    MAX_VALID_PGP_KEYS, RecipeSource, SrcInfo, SrcInfoError, parse_srcinfo,
+};
 use crate::logic::pi_scan::source::{
     AcquisitionStatus, ArchiveFormat, ArchiveLimits, InspectionReport, SignatureStatus,
     evaluate_integrity, inspect_source,
@@ -2641,6 +2643,15 @@ fn acquire_static_source(
         signature: signature_status,
         reasons: integrity.reasons.clone(),
     };
+    if signature_status == SignatureStatus::Unavailable
+        && context.fingerprints.len() > MAX_VALID_PGP_KEYS
+    {
+        outcome.reasons.push(format!(
+            "the recipe declares {} validpgpkeys, more than the {MAX_VALID_PGP_KEYS} Pi Scan \
+             verifies, so signatures were not checked",
+            context.fingerprints.len()
+        ));
+    }
     if integrity.status == AcquisitionStatus::Failed {
         return (outcome, Vec::new());
     }
@@ -2832,6 +2843,9 @@ fn evaluate_signature(
         || !context.required_signatures.contains(&source.effective_name)
     {
         return SignatureStatus::NotRequired;
+    }
+    if context.fingerprints.len() > MAX_VALID_PGP_KEYS {
+        return SignatureStatus::Unavailable;
     }
     let Some(signature) = context.signatures.get(&source.effective_name) else {
         return SignatureStatus::Unavailable;

@@ -10,6 +10,12 @@ pub const MAX_SRCINFO_BYTES: usize = 1024 * 1024;
 /// Maximum accepted `.SRCINFO` line count.
 pub const MAX_SRCINFO_LINES: usize = 20_000;
 
+/// Most distinct `validpgpkeys` fingerprints Pi Scan fetches and verifies for one recipe.
+///
+/// Recipes above it are still parsed, but their signatures are reported unavailable so an
+/// untrusted recipe cannot make every signed source fetch an unbounded number of keys.
+pub const MAX_VALID_PGP_KEYS: usize = 16;
+
 /// What: A checksum declaration bound to one source entry.
 ///
 /// Inputs:
