@@ -593,8 +593,8 @@ async fn process_channel_messages(app: &mut AppState, channels: &mut Channels) -
             handle_add_batch(app, channels, first);
             false
         }
-        Some(deps) = channels.deps_res_rx.recv() => {
-            handle_dependency_result(app, &deps, &channels.tick_tx);
+        Some(result) = channels.deps_res_rx.recv() => {
+            handle_dependency_result(app, &result, &channels.tick_tx);
             false
         }
         Some(files) = channels.files_res_rx.recv() => {

@@ -84,4 +84,9 @@ pub struct PreflightKeyContext<'a> {
     pub(crate) sandbox_tree_expanded: &'a mut HashSet<String>,
     /// Map of selected optional dependencies by package.
     pub(crate) selected_optdepends: &'a mut HashMap<String, HashSet<String>>,
+    /// Queue for the background dependency worker (`app.preflight_deps_items`).
+    pub(crate) preflight_deps_items:
+        &'a mut Option<(Vec<PackageItem>, crate::state::modal::PreflightAction)>,
+    /// Whether a dependency worker request is pending (`app.preflight_deps_resolving`).
+    pub(crate) preflight_deps_resolving: &'a mut bool,
 }

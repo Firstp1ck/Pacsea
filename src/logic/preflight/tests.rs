@@ -158,3 +158,30 @@ fn summary_handles_aur_without_metadata() {
     );
     assert_eq!(outcome.header.aur_count, 1);
 }
+
+/// What: An unknown reverse-dependency answer adds the highest dependents risk.
+///
+/// Inputs:
+/// - Empty processing state, `Remove`, zero dependents, `reverse_deps_unknown = true`.
+///
+/// Output:
+/// - The reason "Reverse dependencies could not be determined (+3)" and a score of 3.
+///
+/// Details:
+/// - A failed analysis must never look safer than "many dependents" (D3).
+#[test]
+fn unknown_reverse_deps_add_risk() {
+    let state = ProcessingState::new(0);
+    let (reasons, score, _level) =
+        calculate_risk_metrics(&state, 0, &[], PreflightAction::Remove, 0, true);
+    assert_eq!(
+        reasons,
+        vec!["Reverse dependencies could not be determined (+3)".to_string()]
+    );
+    assert_eq!(score, 3);
+
+    let (known_reasons, known_score, _) =
+        calculate_risk_metrics(&state, 0, &[], PreflightAction::Remove, 0, false);
+    assert_eq!(known_reasons, Vec::<String>::new());
+    assert_eq!(known_score, 0);
+}

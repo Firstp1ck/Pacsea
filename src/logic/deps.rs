@@ -22,6 +22,9 @@ pub struct ReverseDependencyReport {
     pub dependencies: Vec<DependencyInfo>,
     /// Per-root direct and transitive dependency counts.
     pub summaries: Vec<ReverseRootSummary>,
+    /// Set when the analysis could not run; the dependency rows are then empty and must not be
+    /// read as "no dependents".
+    pub error: Option<String>,
 }
 
 /// What: Resolve direct dependencies for selected packages through arch-toolkit.

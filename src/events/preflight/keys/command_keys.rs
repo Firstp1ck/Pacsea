@@ -438,6 +438,25 @@ pub(super) fn handle_proceed_remove(
     false
 }
 
+/// What: Pick the toast shown when a removal proceeds without known reverse dependencies.
+///
+/// Inputs:
+/// - `deps_error`: The modal's reverse dependency error, if analysis failed.
+///
+/// Output:
+/// - Warning text for the removal toast.
+///
+/// Details:
+/// - A failed analysis is not "not resolved yet": retrying later will not help by itself, and
+///   Basic-mode `pacman -R` still refuses to break dependencies (wave 11 D3).
+const fn unresolved_removal_warning(deps_error: Option<&String>) -> &'static str {
+    if deps_error.is_some() {
+        "Warning: reverse dependencies could not be determined; pacman will refuse the removal if other packages depend on it."
+    } else {
+        "Warning: Dependencies not resolved yet. Package may have dependents. Switch to Dependencies tab to check."
+    }
+}
+
 /// What: Handle p key - proceed with install/remove.
 ///
 /// Inputs:
@@ -464,6 +483,7 @@ pub(super) fn handle_p_key(app: &mut AppState) -> bool {
             action,
             items,
             dependency_info,
+            deps_error,
             cascade_mode,
             selected_optdepends,
             service_info,
@@ -481,10 +501,8 @@ pub(super) fn handle_p_key(app: &mut AppState) -> bool {
                     if dependency_info.is_empty() {
                         // Show warning if cascade mode is Basic (might have dependents we don't know about)
                         if !cascade_mode.allows_dependents() {
-                            deps_not_resolved_message = Some(
-                                "Warning: Dependencies not resolved yet. Package may have dependents. Switch to Dependencies tab to check."
-                                    .to_string(),
-                            );
+                            deps_not_resolved_message =
+                                Some(unresolved_removal_warning(deps_error.as_ref()).to_string());
                         }
                         // Always allow removal to proceed, even if dependencies aren't resolved
                         removal_names = Some(items.iter().map(|p| p.name.clone()).collect());

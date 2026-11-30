@@ -377,6 +377,10 @@ pub(super) fn handle_shift_r_key(app: &mut AppState) -> bool {
 ///
 /// Output:
 /// - Always returns `false`.
+///
+/// Details:
+/// - On the Deps tab, Install re-resolves inline; Remove queues reverse analysis on the
+///   background worker and keeps `deps_error` until its result arrives.
 pub(super) fn handle_r_key(ctx: &mut PreflightKeyContext<'_>) -> bool {
     if *ctx.tab == crate::state::PreflightTab::Services && !ctx.service_info.is_empty() {
         // Toggle restart decision for selected service (only if no error)
@@ -392,6 +396,16 @@ pub(super) fn handle_r_key(ctx: &mut PreflightKeyContext<'_>) -> bool {
         // Retry dependency resolution
         *ctx.deps_error = None;
         *ctx.dependency_info = crate::logic::deps::resolve_dependencies(ctx.items);
+        *ctx.dep_selected = 0;
+    } else if *ctx.tab == crate::state::PreflightTab::Deps
+        && matches!(*ctx.action, crate::state::PreflightAction::Remove)
+    {
+        // Retry reverse analysis on the background worker. `deps_error` stays until the result
+        // replaces it, so the tab never shows a false "no dependents" while the retry runs.
+        *ctx.preflight_deps_items =
+            Some((ctx.items.to_vec(), crate::state::PreflightAction::Remove));
+        *ctx.preflight_deps_resolving = true;
+        ctx.dependency_info.clear();
         *ctx.dep_selected = 0;
     } else if *ctx.tab == crate::state::PreflightTab::Files {
         // Retry file resolution

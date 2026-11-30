@@ -946,19 +946,28 @@ fn render_removal_plan(
 /// - `app`: Application state for i18n.
 /// - `dependent_count`: Number of dependent packages.
 /// - `allows_dependents`: Whether cascade mode allows dependents.
+/// - `deps_error`: Reverse-dependency analysis error, if the analysis failed.
 ///
 /// Output:
 /// - Returns a tuple of (text, style).
 ///
 /// Details:
 /// - Determines summary message based on dependent count and cascade mode.
+/// - With no rows and an analysis error, shows the yellow "could not determine" text instead of
+///   the green "no dependents" (D3).
 fn get_dependent_summary(
     app: &AppState,
     dependent_count: usize,
     allows_dependents: bool,
+    deps_error: Option<&String>,
 ) -> (String, Style) {
     let th = theme();
-    if dependent_count == 0 {
+    if dependent_count == 0 && deps_error.is_some() {
+        (
+            i18n::t(app, "app.modals.preflight.summary.dependents_unknown"),
+            Style::default().fg(th.yellow),
+        )
+    } else if dependent_count == 0 {
         (
             i18n::t(app, "app.modals.preflight.summary.no_dependents"),
             Style::default().fg(th.green),
@@ -990,6 +999,7 @@ fn get_dependent_summary(
 /// - `app`: Application state for i18n.
 /// - `dependent_count`: Number of dependent packages.
 /// - `allows_dependents`: Whether cascade mode allows dependents.
+/// - `deps_error`: Reverse-dependency analysis error, if the analysis failed.
 ///
 /// Output:
 /// - Returns a vector of lines to render.
@@ -1000,9 +1010,10 @@ fn render_dependent_summary(
     app: &AppState,
     dependent_count: usize,
     allows_dependents: bool,
+    deps_error: Option<&String>,
 ) -> Vec<Line<'static>> {
     let (summary_text, summary_style) =
-        get_dependent_summary(app, dependent_count, allows_dependents);
+        get_dependent_summary(app, dependent_count, allows_dependents, deps_error);
     vec![
         Line::from(Span::styled(summary_text, summary_style)),
         Line::from(""),
@@ -1194,6 +1205,7 @@ fn render_cascade_footer(app: &AppState, allows_dependents: bool) -> Vec<Line<'s
 /// - `app`: Application state for i18n and data access.
 /// - `items`: Packages to remove.
 /// - `dependency_info`: Dependency information.
+/// - `deps_error`: Reverse-dependency analysis error, if the analysis failed.
 /// - `cascade_mode`: Removal cascade mode.
 ///
 /// Output:
@@ -1206,6 +1218,7 @@ fn render_remove_action(
     app: &AppState,
     items: &[PackageItem],
     dependency_info: &[DependencyInfo],
+    deps_error: Option<&String>,
     cascade_mode: CascadeMode,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
@@ -1235,6 +1248,7 @@ fn render_remove_action(
         app,
         dependent_count,
         ctx.allows_dependents,
+        deps_error,
     ));
 
     // Render dependent impact section if there are dependents
@@ -1266,6 +1280,7 @@ fn render_remove_action(
 /// - `conflicts_selected`: Selected index in the conflicts list (for navigation).
 /// - `header_chips`: Header chip data for risk level.
 /// - `dependency_info`: Dependency information.
+/// - `deps_error`: Reverse-dependency analysis error, if the analysis failed.
 /// - `cascade_mode`: Removal cascade mode.
 /// - `content_rect`: Content area rectangle.
 ///
@@ -1285,6 +1300,7 @@ pub fn render_summary_tab(
     summary: Option<&PreflightSummaryData>,
     header_chips: &PreflightHeaderChips,
     dependency_info: &[DependencyInfo],
+    deps_error: Option<&String>,
     cascade_mode: CascadeMode,
     _content_rect: Rect,
 ) -> Vec<Line<'static>> {
@@ -1321,6 +1337,7 @@ pub fn render_summary_tab(
                 app,
                 items,
                 dependency_info,
+                deps_error,
                 cascade_mode,
             ));
         }
@@ -1344,4 +1361,56 @@ pub fn render_summary_tab(
     }
 
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    /// Shipped en-US text for `app.modals.preflight.summary.dependents_unknown`.
+    const DEPENDENTS_UNKNOWN_EN: &str = "Could not determine which installed packages depend on the removal list. pacman will still refuse unsafe removals.";
+    /// Shipped en-US text for `app.modals.preflight.summary.no_dependents`.
+    const NO_DEPENDENTS_EN: &str = "No installed packages depend on the removal list.";
+
+    /// What: Build an `AppState` with the shipped en-US translations loaded.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - Default `AppState` whose translation maps come from `config/locales/en-US.yml`.
+    ///
+    /// Details:
+    /// - Lets tests compare rendered text with literal strings instead of i18n keys.
+    fn app_with_en_us() -> crate::state::AppState {
+        let mut app = crate::state::AppState::default();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let translations =
+            crate::i18n::load_locale_file("en-US", &dir).expect("shipped en-US locale loads");
+        app.translations.clone_from(&translations);
+        app.translations_fallback = translations;
+        app
+    }
+
+    /// What: A failed reverse analysis is summarized as unknown, never as "no dependents".
+    ///
+    /// Inputs:
+    /// - Zero dependents with an analysis error; then zero dependents without one.
+    ///
+    /// Output:
+    /// - The `dependents_unknown` text in yellow; the control gives `no_dependents` in green.
+    ///
+    /// Details:
+    /// - Expected texts are the shipped en-US strings, not values computed by the renderer.
+    #[test]
+    fn dependent_summary_shows_unknown_state() {
+        let app = app_with_en_us();
+        let th = crate::theme::theme();
+        let error = "could not determine reverse dependencies: x".to_string();
+
+        let (text, style) = super::get_dependent_summary(&app, 0, false, Some(&error));
+        assert_eq!(text, DEPENDENTS_UNKNOWN_EN);
+        assert_eq!(style.fg, Some(th.yellow));
+
+        let (control, control_style) = super::get_dependent_summary(&app, 0, false, None);
+        assert_eq!(control, NO_DEPENDENTS_EN);
+        assert_eq!(control_style.fg, Some(th.green));
+    }
 }

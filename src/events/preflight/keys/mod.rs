@@ -143,6 +143,8 @@ pub fn handle_preflight_key(ke: KeyEvent, app: &mut AppState) -> bool {
                 sandbox_selected,
                 sandbox_tree_expanded,
                 selected_optdepends,
+                preflight_deps_items: &mut app.preflight_deps_items,
+                preflight_deps_resolving: &mut app.preflight_deps_resolving,
             };
 
             match ke.code {

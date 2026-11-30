@@ -309,19 +309,30 @@ impl HandlerConfig for DependencyHandlerConfig {
 ///
 /// Inputs:
 /// - `app`: Application state
-/// - `deps`: Dependency resolution results
+/// - `result`: Dependency rows plus an optional reverse-analysis error
 /// - `tick_tx`: Channel sender for tick events
 ///
 /// Details:
 /// - Updates cached dependencies
 /// - Syncs dependencies to preflight modal if open
+/// - Stores `result.error` in the open preflight modal's `deps_error`, so a failed reverse
+///   analysis is shown as an error instead of "no dependents"; a successful result clears it
 /// - Respects cancellation flag
 pub fn handle_dependency_result(
     app: &mut AppState,
-    deps: &[crate::state::modal::DependencyInfo],
+    result: &crate::state::modal::DependencyResolutionResult,
     tick_tx: &mpsc::UnboundedSender<()>,
 ) {
-    handle_result(app, deps, tick_tx, &DependencyHandlerConfig);
+    let cancelled = app
+        .preflight_cancelled
+        .load(std::sync::atomic::Ordering::Relaxed);
+    handle_result(app, &result.dependencies, tick_tx, &DependencyHandlerConfig);
+    if cancelled {
+        return;
+    }
+    if let crate::state::Modal::Preflight { deps_error, .. } = &mut app.modal {
+        deps_error.clone_from(&result.error);
+    }
 }
 
 #[cfg(test)]
@@ -437,7 +448,14 @@ mod tests {
             is_system: false,
         }];
 
-        handle_dependency_result(&mut app, &deps, &tick_tx);
+        handle_dependency_result(
+            &mut app,
+            &crate::state::modal::DependencyResolutionResult {
+                dependencies: deps,
+                error: None,
+            },
+            &tick_tx,
+        );
 
         // Dependencies should be cached
         assert_eq!(app.install_list_deps.len(), 1);
@@ -483,12 +501,76 @@ mod tests {
             is_system: false,
         }];
 
-        handle_dependency_result(&mut app, &deps, &tick_tx);
+        handle_dependency_result(
+            &mut app,
+            &crate::state::modal::DependencyResolutionResult {
+                dependencies: deps,
+                error: None,
+            },
+            &tick_tx,
+        );
 
         // Dependencies should not be updated when cancelled
         assert_eq!(app.install_list_deps.len(), 0);
         // Flags should still be reset
         assert!(!app.deps_resolving);
         assert!(!app.preflight_deps_resolving);
+    }
+
+    #[test]
+    /// What: A failed reverse analysis result reaches the open preflight modal.
+    ///
+    /// Inputs:
+    /// - Open removal preflight modal; result `{ dependencies: [], error: Some("x") }`.
+    /// - Then a successful empty result.
+    ///
+    /// Output:
+    /// - `deps_error == Some("x")` after the failure, `None` after the success.
+    ///
+    /// Details:
+    /// - The deps tab renders `deps_error`; before wave 11 it was never set.
+    fn handle_dependency_result_stores_error() {
+        let mut app = new_app();
+        app.modal = crate::state::modal::preflight_modal_for_tests(
+            vec![PackageItem {
+                name: "foo".to_string(),
+                version: "1.0-1".to_string(),
+                description: String::new(),
+                source: Source::Official {
+                    repo: "extra".to_string(),
+                    arch: "x86_64".to_string(),
+                },
+                popularity: None,
+                out_of_date: None,
+                orphaned: false,
+            }],
+            crate::state::modal::PreflightAction::Remove,
+            crate::state::modal::PreflightTab::Deps,
+        );
+        app.preflight_deps_resolving = true;
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+
+        handle_dependency_result(
+            &mut app,
+            &crate::state::modal::DependencyResolutionResult {
+                dependencies: Vec::new(),
+                error: Some("x".to_string()),
+            },
+            &tick_tx,
+        );
+        let crate::state::Modal::Preflight { deps_error, .. } = &app.modal else {
+            panic!("preflight modal should stay open");
+        };
+        assert_eq!(deps_error.as_deref(), Some("x"));
+
+        handle_dependency_result(
+            &mut app,
+            &crate::state::modal::DependencyResolutionResult::default(),
+            &tick_tx,
+        );
+        let crate::state::Modal::Preflight { deps_error, .. } = &app.modal else {
+            panic!("preflight modal should stay open");
+        };
+        assert_eq!(*deps_error, None);
     }
 }

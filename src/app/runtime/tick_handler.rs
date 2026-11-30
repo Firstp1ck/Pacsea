@@ -220,14 +220,23 @@ pub fn handle_summary_result(
             "[Runtime] Preflight summary computation worker completed"
         );
         if let crate::state::Modal::Preflight {
+            action,
             summary,
             header_chips,
             cached_reverse_deps_report,
+            deps_error,
             ..
         } = &mut app.modal
         {
             *summary = Some(Box::new(summary_outcome.summary));
             *header_chips = summary_outcome.header;
+            if *action == crate::state::PreflightAction::Remove
+                && let Some(report) = summary_outcome.reverse_deps_report.as_ref()
+            {
+                // The summary worker already ran reverse analysis; its failure must reach the
+                // Deps tab, which consumes the cached report without re-running the worker.
+                deps_error.clone_from(&report.error);
+            }
             *cached_reverse_deps_report = summary_outcome.reverse_deps_report;
         }
     }
@@ -1912,5 +1921,255 @@ mod tests {
         // Flags should be reset
         assert!(!app.preflight_summary_resolving);
         assert!(app.preflight_summary_items.is_none());
+    }
+
+    /// What: Build an `AppState` with a removal preflight modal for `foo` and en-US texts.
+    ///
+    /// Inputs:
+    /// - `tab`: Initially active preflight tab.
+    ///
+    /// Output:
+    /// - `AppState` with the shipped en-US translations and an idle removal modal.
+    ///
+    /// Details:
+    /// - Shared by the wave 11 reverse-dependency failure tests.
+    fn removal_preflight_app(tab: PreflightTab) -> AppState {
+        let mut app = new_app();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let translations =
+            crate::i18n::load_locale_file("en-US", &dir).expect("shipped en-US locale loads");
+        app.translations.clone_from(&translations);
+        app.translations_fallback = translations;
+        app.modal = crate::state::modal::preflight_modal_for_tests(
+            vec![PackageItem {
+                name: "foo".to_string(),
+                version: "1.0-1".to_string(),
+                description: String::new(),
+                source: crate::state::Source::Official {
+                    repo: "extra".to_string(),
+                    arch: "x86_64".to_string(),
+                },
+                popularity: None,
+                out_of_date: None,
+                orphaned: false,
+            }],
+            PreflightAction::Remove,
+            tab,
+        );
+        app.preflight_cancelled
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        app
+    }
+
+    /// What: Build a removal summary outcome carrying a reverse-dependency report.
+    ///
+    /// Inputs:
+    /// - `error`: Reverse analysis error, or `None` for a successful empty analysis.
+    ///
+    /// Output:
+    /// - Summary outcome with zero dependents.
+    ///
+    /// Details:
+    /// - Mirrors what `compute_preflight_summary` returns for a removal.
+    fn removal_outcome(error: Option<&str>) -> crate::logic::preflight::PreflightSummaryOutcome {
+        crate::logic::preflight::PreflightSummaryOutcome {
+            summary: crate::state::modal::PreflightSummaryData {
+                packages: vec![],
+                package_count: 1,
+                aur_count: 0,
+                download_bytes: 0,
+                install_delta_bytes: 0,
+                risk_score: 0,
+                risk_level: crate::state::modal::RiskLevel::Low,
+                risk_reasons: vec![],
+                major_bump_packages: vec![],
+                core_system_updates: vec![],
+                pacnew_candidates: 0,
+                pacsave_candidates: 0,
+                config_warning_packages: vec![],
+                service_restart_units: vec![],
+                summary_warnings: vec![],
+                summary_notes: vec![],
+            },
+            header: crate::state::modal::PreflightHeaderChips::default(),
+            reverse_deps_report: Some(crate::logic::deps::ReverseDependencyReport {
+                dependencies: vec![],
+                summaries: vec![],
+                error: error.map(ToString::to_string),
+            }),
+        }
+    }
+
+    /// What: Send one key press through the real event dispatcher.
+    ///
+    /// Inputs:
+    /// - `app`: Application state.
+    /// - `code`: Key code, pressed without modifiers.
+    ///
+    /// Output: None.
+    ///
+    /// Details:
+    /// - Uses throwaway channels; preflight keys do not use them.
+    fn press(app: &mut AppState, code: crossterm::event::KeyCode) {
+        let (query_tx, _query_rx) = mpsc::unbounded_channel::<QueryInput>();
+        let (details_tx, _details_rx) = mpsc::unbounded_channel::<PackageItem>();
+        let (preview_tx, _preview_rx) = mpsc::unbounded_channel::<PackageItem>();
+        let (add_tx, _add_rx) = mpsc::unbounded_channel::<PackageItem>();
+        let (pkgb_tx, _pkgb_rx) = mpsc::unbounded_channel::<PackageItem>();
+        let (comments_tx, _comments_rx) = mpsc::unbounded_channel::<String>();
+        let (check_tx, _check_rx) = mpsc::unbounded_channel::<crate::state::PkgbuildCheckRequest>();
+        let event = crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
+            code,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        crate::events::handle_event(
+            &event,
+            app,
+            &query_tx,
+            &details_tx,
+            &preview_tx,
+            &add_tx,
+            &pkgb_tx,
+            &comments_tx,
+            &check_tx,
+        );
+    }
+
+    /// What: Render the full UI into a test backend and return the screen text.
+    ///
+    /// Inputs:
+    /// - `app`: Application state with the preflight modal open.
+    ///
+    /// Output:
+    /// - Screen rows joined with newlines.
+    ///
+    /// Details:
+    /// - Wide enough that the dependents line is not truncated before its first words.
+    fn render_screen(app: &mut AppState) -> String {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut term = Terminal::new(TestBackend::new(200, 60)).expect("test terminal");
+        term.draw(|f| crate::ui::ui(f, app))
+            .expect("draw test frame");
+        let buffer = term.backend().buffer();
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// What: Read the open preflight modal's tab and `deps_error`.
+    ///
+    /// Inputs:
+    /// - `app`: Application state.
+    ///
+    /// Output:
+    /// - `(tab, deps_error)`.
+    ///
+    /// Details:
+    /// - Panics when the preflight modal is not open.
+    fn preflight_tab_and_error(app: &AppState) -> (PreflightTab, Option<String>) {
+        let Modal::Preflight {
+            tab, deps_error, ..
+        } = &app.modal
+        else {
+            panic!("preflight modal should be open");
+        };
+        (*tab, deps_error.clone())
+    }
+
+    #[test]
+    /// What: A summary-computed reverse-dependency failure reaches the modal and the Deps tab.
+    ///
+    /// Inputs:
+    /// - Removal modal on Summary; summary result with `error: Some("x")`; then a Right key
+    ///   press to the Deps tab and one tick dispatch. Control: a successful empty report.
+    ///
+    /// Output:
+    /// - `deps_error == Some("x")`, the summary shows the "could not determine" text, the Deps
+    ///   switch keeps the error and queues no worker request. The control shows "no dependents".
+    ///
+    /// Details:
+    /// - On the normal path only the summary worker runs reverse analysis (W11-R1-1).
+    fn summary_failure_reaches_modal_and_deps_tab() {
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let (deps_req_tx, mut deps_req_rx) = mpsc::unbounded_channel();
+
+        let mut app = removal_preflight_app(PreflightTab::Summary);
+        handle_summary_result(&mut app, removal_outcome(Some("x")), &tick_tx);
+        assert_eq!(
+            preflight_tab_and_error(&app),
+            (PreflightTab::Summary, Some("x".to_string()))
+        );
+        let screen = render_screen(&mut app);
+        assert!(screen.contains("Could not determine which"), "{screen}");
+        assert!(!screen.contains("No installed packages depend"), "{screen}");
+
+        press(&mut app, crossterm::event::KeyCode::Right);
+        assert_eq!(
+            preflight_tab_and_error(&app),
+            (PreflightTab::Deps, Some("x".to_string()))
+        );
+        assert!(app.preflight_deps_items.is_none());
+        check_and_trigger_deps_resolution(&mut app, &deps_req_tx);
+        assert!(deps_req_rx.try_recv().is_err());
+
+        let mut control = removal_preflight_app(PreflightTab::Summary);
+        handle_summary_result(&mut control, removal_outcome(None), &tick_tx);
+        assert_eq!(
+            preflight_tab_and_error(&control),
+            (PreflightTab::Summary, None)
+        );
+        let control_screen = render_screen(&mut control);
+        assert!(
+            control_screen.contains("No installed packages depend"),
+            "{control_screen}"
+        );
+    }
+
+    #[test]
+    /// What: `r` on the Deps tab retries reverse analysis for a removal.
+    ///
+    /// Inputs:
+    /// - Idle removal modal on Deps with `deps_error: Some("x")`; `r` pressed; real tick dispatch;
+    ///   then a successful worker response.
+    ///
+    /// Output:
+    /// - Exactly one `(items, Remove)` request; `deps_error` stays `Some("x")` until the response
+    ///   arrives and then clears.
+    ///
+    /// Details:
+    /// - The Deps error view tells the user to press `r` (W11-R1-6, W11-R2-1).
+    fn r_key_retries_removal_analysis() {
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let (deps_req_tx, mut deps_req_rx) = mpsc::unbounded_channel();
+        let mut app = removal_preflight_app(PreflightTab::Deps);
+        if let Modal::Preflight { deps_error, .. } = &mut app.modal {
+            *deps_error = Some("x".to_string());
+        }
+
+        press(&mut app, crossterm::event::KeyCode::Char('r'));
+        check_and_trigger_deps_resolution(&mut app, &deps_req_tx);
+
+        let (items, action) = deps_req_rx
+            .try_recv()
+            .expect("r must queue one reverse analysis request");
+        assert_eq!(
+            items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
+            ["foo"]
+        );
+        assert_eq!(action, PreflightAction::Remove);
+        assert!(deps_req_rx.try_recv().is_err());
+        assert_eq!(preflight_tab_and_error(&app).1, Some("x".to_string()));
+
+        super::super::handlers::handle_dependency_result(
+            &mut app,
+            &crate::state::modal::DependencyResolutionResult::default(),
+            &tick_tx,
+        );
+        assert_eq!(preflight_tab_and_error(&app).1, None);
     }
 }

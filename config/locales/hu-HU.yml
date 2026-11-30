@@ -789,6 +789,7 @@ hu-HU:
           removal_plan_preview: "Eltávolítási terv előnézete"
           dry_run_prefix: "PRÓBAFUTTATÁS: {}"
           no_dependents: "Nincsenek telepített csomagok, amelyek függnének az eltávolítási listától."
+          dependents_unknown: "Could not determine which installed packages depend on the removal list. pacman will still refuse unsafe removals."
           cascade_will_include: "A lépcsőzetes eltávolítás {} függőségi csomagot is tartalmazni fog."
           dependents_block_removal: "{} függőségi csomag jelenleg blokkolja az eltávolítást."
           calculating_reverse_deps: "Fordított függőségek kiszámítása…"

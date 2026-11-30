@@ -18,7 +18,7 @@ pub fn spawn_dependency_worker(
         Vec<PackageItem>,
         crate::state::modal::PreflightAction,
     )>,
-    deps_res_tx: mpsc::UnboundedSender<Vec<crate::state::modal::DependencyInfo>>,
+    deps_res_tx: mpsc::UnboundedSender<crate::state::modal::DependencyResolutionResult>,
 ) {
     let deps_res_tx_bg = deps_res_tx;
     tokio::spawn(async move {
@@ -34,13 +34,16 @@ pub fn spawn_dependency_worker(
             let res_tx = deps_res_tx_bg.clone();
             let res_tx_error = deps_res_tx_bg.clone(); // Clone for error handling
             let handle = tokio::task::spawn_blocking(move || {
-                let deps = match action {
+                let result = match action {
                     crate::state::modal::PreflightAction::Install => {
                         tracing::info!(
                             "[Runtime] Resolving forward dependencies for {} packages",
                             items_clone.len()
                         );
-                        crate::logic::deps::resolve_dependencies(&items_clone)
+                        crate::state::modal::DependencyResolutionResult {
+                            dependencies: crate::logic::deps::resolve_dependencies(&items_clone),
+                            error: None,
+                        }
                     }
                     crate::state::modal::PreflightAction::Remove => {
                         tracing::info!(
@@ -49,10 +52,14 @@ pub fn spawn_dependency_worker(
                         );
                         let report = crate::logic::deps::resolve_reverse_dependencies(&items_clone);
                         tracing::info!(
-                            "[Runtime] Reverse dependency resolution completed: {} deps found",
-                            report.dependencies.len()
+                            "[Runtime] Reverse dependency resolution completed: {} deps found, failed={}",
+                            report.dependencies.len(),
+                            report.error.is_some()
                         );
-                        report.dependencies
+                        crate::state::modal::DependencyResolutionResult {
+                            dependencies: report.dependencies,
+                            error: report.error,
+                        }
                     }
                     crate::state::modal::PreflightAction::Downgrade => {
                         // For downgrade, we don't need to resolve dependencies
@@ -61,14 +68,14 @@ pub fn spawn_dependency_worker(
                         tracing::info!(
                             "[Runtime] Downgrade action: skipping dependency resolution"
                         );
-                        Vec::new()
+                        crate::state::modal::DependencyResolutionResult::default()
                     }
                 };
                 tracing::info!(
                     "[Runtime] Dependency resolution done, sending {} deps to result channel",
-                    deps.len()
+                    result.dependencies.len()
                 );
-                let send_result = res_tx.send(deps);
+                let send_result = res_tx.send(result);
                 tracing::info!(
                     "[Runtime] deps_res_tx.send result: {:?}",
                     send_result.is_ok()
@@ -85,7 +92,8 @@ pub fn spawn_dependency_worker(
                     Err(e) => {
                         // Task panicked - send empty result to reset flag
                         tracing::error!("[Runtime] Dependency resolution task panicked: {:?}", e);
-                        let _ = res_tx_error.send(Vec::new());
+                        let _ = res_tx_error
+                            .send(crate::state::modal::DependencyResolutionResult::default());
                     }
                 }
             });

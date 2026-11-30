@@ -87,6 +87,7 @@ pub fn render_tab_content(
             summary,
             header_chips,
             dependency_info,
+            deps_error,
             cascade_mode,
             content_rect,
         ),

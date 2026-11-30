@@ -402,6 +402,44 @@ fn check_core_package(
     }
 }
 
+/// What: Compute the removal risk reason for reverse dependents.
+///
+/// Inputs:
+/// - `dependent_count`: Number of installed packages that depend on the removal targets.
+/// - `reverse_deps_unknown`: Whether the reverse-dependency analysis failed.
+///
+/// Output:
+/// - `Some((reason, points))` when the removal adds risk, otherwise `None`.
+///
+/// Details:
+/// - An unknown answer scores +3, the highest dependents tier, so a failed analysis is never
+///   rated lower than "many dependents" (D3).
+fn remove_dependents_risk(
+    dependent_count: usize,
+    reverse_deps_unknown: bool,
+) -> Option<(String, u8)> {
+    if reverse_deps_unknown {
+        return Some((
+            "Reverse dependencies could not be determined (+3)".to_string(),
+            3,
+        ));
+    }
+    if dependent_count == 0 {
+        return None;
+    }
+    let risk_points = if dependent_count >= 5 {
+        3 // High risk for many dependencies
+    } else if dependent_count >= 2 {
+        2 // Medium risk for multiple dependencies
+    } else {
+        1 // Low risk for single dependency
+    };
+    Some((
+        format!("Removing packages with {dependent_count} dependent package(s) (+{risk_points})"),
+        risk_points,
+    ))
+}
+
 /// What: Calculate risk reasons and score from processing state.
 ///
 /// Inputs:
@@ -410,6 +448,7 @@ fn check_core_package(
 /// - `service_restart_units`: List of services that need restart.
 /// - `action`: Preflight action (Install vs Remove).
 /// - `dependent_count`: Number of packages that depend on packages being removed (for Remove actions).
+/// - `reverse_deps_unknown`: Whether the reverse-dependency analysis failed (Remove actions).
 ///
 /// Output: Tuple of (`risk_reasons`, `risk_score`, `risk_level`).
 ///
@@ -420,6 +459,7 @@ fn calculate_risk_metrics(
     service_restart_units: &[String],
     action: PreflightAction,
     dependent_count: usize,
+    reverse_deps_unknown: bool,
 ) -> (Vec<String>, u8, RiskLevel) {
     let mut risk_reasons = Vec::new();
     let mut risk_score: u8 = 0;
@@ -444,19 +484,12 @@ fn calculate_risk_metrics(
         risk_reasons.push("Services likely require restart (+1)".to_string());
         risk_score = risk_score.saturating_add(1);
     }
-    // For Remove actions, add risk when removing packages with dependencies
-    if matches!(action, PreflightAction::Remove) && dependent_count > 0 {
-        let risk_points = if dependent_count >= 5 {
-            3 // High risk for many dependencies
-        } else if dependent_count >= 2 {
-            2 // Medium risk for multiple dependencies
-        } else {
-            1 // Low risk for single dependency
-        };
-        risk_reasons.push(format!(
-            "Removing packages with {dependent_count} dependent package(s) (+{risk_points})"
-        ));
-        risk_score = risk_score.saturating_add(risk_points);
+    if matches!(action, PreflightAction::Remove)
+        && let Some((reason, points)) =
+            remove_dependents_risk(dependent_count, reverse_deps_unknown)
+    {
+        risk_reasons.push(reason);
+        risk_score = risk_score.saturating_add(points);
     }
     // For Install actions, add risk when updating packages with installed dependents
     // Add +2 risk points for each installed package that depends on packages being updated
@@ -684,8 +717,17 @@ pub fn compute_preflight_summary_with_runner<R: CommandRunner>(
 
     let (dependent_count, reverse_deps_report) = resolve_reverse_deps(items, action);
 
-    let (risk_reasons, risk_score, risk_level) =
-        calculate_risk_metrics(&state, 0, &[], action, dependent_count);
+    let reverse_deps_unknown = reverse_deps_report
+        .as_ref()
+        .is_some_and(|report| report.error.is_some());
+    let (risk_reasons, risk_score, risk_level) = calculate_risk_metrics(
+        &state,
+        0,
+        &[],
+        action,
+        dependent_count,
+        reverse_deps_unknown,
+    );
 
     let header = build_header_chips(
         items.len(),
