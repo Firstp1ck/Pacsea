@@ -2039,6 +2039,105 @@ fn completed_identity_without_ledger_is_not_requeued() {
     assert!(scanner.state().runtime.queue.is_empty());
 }
 
+/// Grant runtime and setup consent through the orchestrator, persisting both documents.
+fn grant_and_persist_consent(root: &Path) {
+    let mut first = PiScanOrchestrator::new(
+        config(root, false),
+        FakeAdapter {
+            setup: Some(setup()),
+            ..FakeAdapter::default()
+        },
+    )
+    .expect("construct");
+    first
+        .update_runtime_policy(
+            Some(pacsea::state::pi_scan::PiScanConsentState {
+                background_observation: true,
+                paid_execution: true,
+            }),
+            None,
+            false,
+            None,
+        )
+        .expect("runtime consent");
+    first
+        .update_setup_consent(pacsea::pi_scan_orchestrator::PiScanSetupConsentState {
+            configuration_binding: String::new(),
+            disclosure_confirmed: true,
+            fallback_confirmed: true,
+            background_paid_execution: true,
+            readiness_warning_confirmed: true,
+            confirmed_pi_version: "0.84.0".to_string(),
+            confirmed_pricing_binding: "test-pricing-v1".to_string(),
+        })
+        .expect("setup consent");
+    assert!(root.join("consent-v1.json").is_file());
+    assert!(root.join("orchestration-v1.json").is_file());
+}
+
+/// Assert a restarted orchestrator holds no runtime or setup consent.
+fn assert_consent_revoked(root: &Path) {
+    let recovered = PiScanOrchestrator::new(
+        config(root, false),
+        FakeAdapter {
+            setup: Some(setup()),
+            ..FakeAdapter::default()
+        },
+    )
+    .expect("restart");
+    let (runtime, setup) = recovered.consent_snapshot();
+    assert!(!runtime.background_observation);
+    assert!(!runtime.paid_execution);
+    assert!(!setup.disclosure_confirmed);
+    assert!(!setup.background_paid_execution);
+    assert_eq!(setup.configuration_binding, "test-binding-v1");
+    assert!(
+        root.join("consent-v1.json").is_file(),
+        "the revoked consent is persisted again"
+    );
+}
+
+/// What: Deleting the consent document revokes consent instead of reviving the state copy.
+///
+/// Inputs:
+/// - Persisted orchestration state with granted consent and a removed consent document.
+///
+/// Output:
+/// - The restarted orchestrator has no runtime or setup consent.
+#[test]
+fn missing_consent_document_revokes_consent_kept_in_state() {
+    let temp = tempfile::tempdir().expect("temp");
+    grant_and_persist_consent(temp.path());
+    std::fs::remove_file(temp.path().join("consent-v1.json")).expect("revoke by deletion");
+    assert_consent_revoked(temp.path());
+}
+
+/// What: A quarantined corrupt consent document cannot come back as consent on restart.
+///
+/// Inputs:
+/// - Granted consent, then a corrupt consent document.
+///
+/// Output:
+/// - The first start fails closed; the next start has no consent.
+#[test]
+fn quarantined_consent_document_does_not_restore_consent_on_restart() {
+    let temp = tempfile::tempdir().expect("temp");
+    grant_and_persist_consent(temp.path());
+    std::fs::write(temp.path().join("consent-v1.json"), b"{ corrupt").expect("corrupt");
+    assert!(
+        PiScanOrchestrator::new(
+            config(temp.path(), false),
+            FakeAdapter {
+                setup: Some(setup()),
+                ..FakeAdapter::default()
+            },
+        )
+        .is_err(),
+        "a corrupt consent document fails the first start"
+    );
+    assert_consent_revoked(temp.path());
+}
+
 #[test]
 fn persisted_explicit_consent_is_not_flattened_on_restart() {
     let temp = tempfile::tempdir().expect("temp");

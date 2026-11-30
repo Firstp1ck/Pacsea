@@ -828,6 +828,8 @@ impl<A: OrchestrationAdapter> PiScanOrchestrator<A> {
     /// Details:
     /// - Both persisted binding fields must equal the same listed value. Partial or unrelated
     ///   mismatches follow the normal fail-closed reset path.
+    /// - When orchestration state exists but the consent document is missing, consent is reset
+    ///   and persisted, so deleting or quarantining the document always revokes consent.
     pub(crate) fn new_with_legacy_consent_bindings(
         config: OrchestrationConfig,
         adapter: A,
@@ -906,24 +908,28 @@ impl<A: OrchestrationAdapter> PiScanOrchestrator<A> {
                 reset_consent_for_binding(&mut state, &config.consent_binding);
                 consent_needs_save = true;
             }
-        } else {
-            let binding_changed =
-                state_exists && state.setup_consent.configuration_binding != config.consent_binding;
-            if !state_exists {
-                state.runtime.set_consent(config.initial_consent);
-                state.setup_consent = PiScanSetupConsentState {
-                    configuration_binding: config.consent_binding.clone(),
-                    disclosure_confirmed: config.setup_confirmed,
-                    fallback_confirmed: false,
-                    background_paid_execution: false,
-                    readiness_warning_confirmed: false,
-                    confirmed_pi_version: String::new(),
-                    confirmed_pricing_binding: String::new(),
-                };
-            } else if binding_changed {
-                reset_consent_for_binding(&mut state, &config.consent_binding);
-                consent_needs_save = true;
+        } else if !state_exists {
+            state.runtime.set_consent(config.initial_consent);
+            state.setup_consent = PiScanSetupConsentState {
+                configuration_binding: config.consent_binding.clone(),
+                disclosure_confirmed: config.setup_confirmed,
+                fallback_confirmed: false,
+                background_paid_execution: false,
+                readiness_warning_confirmed: false,
+                confirmed_pi_version: String::new(),
+                confirmed_pricing_binding: String::new(),
+            };
+            // Written now so a later start can tell a never-written document from one that
+            // was deleted or quarantined, which must revoke consent.
+            if !config.dry_run {
+                save_consent_document(&config, &state)?;
             }
+        } else if !config.dry_run {
+            // The consent document is the authority once state exists. Its absence means it
+            // was deleted to revoke consent or quarantined as corrupt, so the copy kept in
+            // state must not silently restore consent.
+            reset_consent_for_binding(&mut state, &config.consent_binding);
+            consent_needs_save = true;
         }
         if consent_needs_save && !config.dry_run {
             save_state(&config.state_path, &state)?;
