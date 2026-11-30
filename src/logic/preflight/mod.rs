@@ -62,6 +62,9 @@ pub struct PreflightSummaryOutcome {
     /// Names of the packages this summary was computed for, so the receiver can ignore a
     /// report that belongs to a different modal (W11-I-R1-2).
     pub targets: Vec<String>,
+    /// Action this summary was computed for; together with `targets` it identifies the
+    /// request, so a late summary for another action is ignored (W11-I-R2-1).
+    pub action: PreflightAction,
 }
 
 /// What: Compute preflight summary data using the system command runner.
@@ -844,6 +847,7 @@ pub fn compute_preflight_summary_with_runner<R: CommandRunner>(
         header,
         reverse_deps_report,
         targets: items.iter().map(|item| item.name.clone()).collect(),
+        action,
     }
 }
 

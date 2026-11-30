@@ -334,6 +334,7 @@ pub fn spawn_summary_worker(
                             },
                             reverse_deps_report: None,
                             targets: fallback_targets,
+                            action,
                         };
                         let _ = res_tx_error.send(minimal_summary);
                     }

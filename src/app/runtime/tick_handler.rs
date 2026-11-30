@@ -200,7 +200,9 @@ pub fn handle_comments_result(
 ///
 /// Details:
 /// - Updates preflight modal with computed summary
-/// - Sets the removal modal's `deps_error` only from a report for the modal's own targets
+/// - Applies the outcome only when its action and target names match the open modal; a late
+///   summary for another request leaves summary, header, cached report and `deps_error`
+///   untouched (W11-I-R2-1)
 /// - Respects cancellation flag
 pub fn handle_summary_result(
     app: &mut AppState,
@@ -230,10 +232,20 @@ pub fn handle_summary_result(
             ..
         } = &mut app.modal
         {
+            if *action != summary_outcome.action
+                || !crate::state::modal::same_target_names(&summary_outcome.targets, items)
+            {
+                // The open modal's own request is still pending and resets the flags when its
+                // result arrives; a stale result must not clear them.
+                tracing::debug!(
+                    "[Runtime] Ignoring summary result for a different preflight request"
+                );
+                let _ = tick_tx.send(());
+                return;
+            }
             *summary = Some(Box::new(summary_outcome.summary));
             *header_chips = summary_outcome.header;
             if *action == crate::state::PreflightAction::Remove
-                && crate::state::modal::same_target_names(&summary_outcome.targets, items)
                 && let Some(report) = summary_outcome.reverse_deps_report.as_ref()
             {
                 // The summary worker already ran reverse analysis; its failure must reach the
@@ -1905,6 +1917,7 @@ mod tests {
             },
             reverse_deps_report: None,
             targets: vec![],
+            action: crate::state::modal::PreflightAction::Install,
         };
 
         handle_summary_result(&mut app, summary_outcome, &tick_tx);
@@ -2002,6 +2015,7 @@ mod tests {
                 error: error.map(ToString::to_string),
             }),
             targets: vec!["foo".to_string()],
+            action: crate::state::modal::PreflightAction::Remove,
         }
     }
 
@@ -2524,5 +2538,87 @@ mod tests {
                 2,
             )
         );
+    }
+
+    /// What: Read the open modal's cached reverse-dependency report rows and error.
+    ///
+    /// Inputs:
+    /// - `app`: Application state with the preflight modal open.
+    ///
+    /// Output:
+    /// - `Some((row names, error))` for a cached report, `None` when nothing is cached.
+    ///
+    /// Details:
+    /// - Panics when the preflight modal is not open.
+    fn cached_report_state(app: &AppState) -> Option<(Vec<String>, Option<String>)> {
+        let Modal::Preflight {
+            cached_reverse_deps_report,
+            ..
+        } = &app.modal
+        else {
+            panic!("preflight modal should be open");
+        };
+        cached_reverse_deps_report.as_ref().map(|report| {
+            (
+                report
+                    .dependencies
+                    .iter()
+                    .map(|dep| dep.name.clone())
+                    .collect(),
+                report.error.clone(),
+            )
+        })
+    }
+
+    #[test]
+    /// What: A summary for other targets changes nothing in the open removal modal.
+    ///
+    /// Inputs:
+    /// - Removal modal for `foo` with a matching summary (one dependent `bar`, +1 risk), cache
+    ///   not yet consumed; then a successful and a failed summary for target `other`, and a
+    ///   failed Install summary for `foo`; then Deps.
+    ///
+    /// Output:
+    /// - Summary and header risk, the cached report and `deps_error` keep the `foo` values, and
+    ///   the Deps tab shows the `bar` row from the `foo` report.
+    ///
+    /// Details:
+    /// - Regression for W11-I-R2-1 (unresolved part of W11-I-R1-2): the summary handler used to
+    ///   replace summary, header and cache before checking the targets.
+    fn stale_summary_leaves_risk_and_cache_untouched() {
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let mut app = removal_preflight_app(PreflightTab::Summary);
+        handle_summary_result(
+            &mut app,
+            removal_outcome_with(
+                vec![dependent_row("bar")],
+                None,
+                &[("Removing packages with 1 dependent package(s) (+1)", 1)],
+            ),
+            &tick_tx,
+        );
+        let risk_before = removal_risk_state(&app);
+        let cache_before = cached_report_state(&app);
+        assert_eq!(cache_before, Some((vec!["bar".to_string()], None)));
+
+        for error in [None, Some("y")] {
+            let mut stale = removal_outcome(error);
+            stale.targets = vec!["other".to_string()];
+            handle_summary_result(&mut app, stale, &tick_tx);
+            assert_eq!(removal_risk_state(&app), risk_before);
+            assert_eq!(cached_report_state(&app), cache_before);
+            assert_eq!(preflight_tab_and_error(&app).1, None);
+        }
+
+        let mut other_action = removal_outcome(Some("z"));
+        other_action.action = crate::state::modal::PreflightAction::Install;
+        handle_summary_result(&mut app, other_action, &tick_tx);
+        assert_eq!(removal_risk_state(&app), risk_before);
+        assert_eq!(cached_report_state(&app), cache_before);
+        assert_eq!(preflight_tab_and_error(&app).1, None);
+
+        press(&mut app, crossterm::event::KeyCode::Right);
+        assert_eq!(preflight_tab_and_error(&app), (PreflightTab::Deps, None));
+        assert_eq!(removal_risk_state(&app).5, 1);
     }
 }
