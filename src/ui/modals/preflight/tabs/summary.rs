@@ -947,6 +947,7 @@ fn render_removal_plan(
 /// - `dependent_count`: Number of dependent packages.
 /// - `allows_dependents`: Whether cascade mode allows dependents.
 /// - `deps_error`: Reverse-dependency analysis error, if the analysis failed.
+/// - `analysis_pending`: Whether the reverse-dependency analysis has not reported yet.
 ///
 /// Output:
 /// - Returns a tuple of (text, style).
@@ -955,17 +956,24 @@ fn render_removal_plan(
 /// - Determines summary message based on dependent count and cascade mode.
 /// - With no rows and an analysis error, shows the yellow "could not determine" text instead of
 ///   the green "no dependents" (D3).
+/// - With no rows while the analysis is pending, shows the neutral "calculating" text.
 fn get_dependent_summary(
     app: &AppState,
     dependent_count: usize,
     allows_dependents: bool,
     deps_error: Option<&String>,
+    analysis_pending: bool,
 ) -> (String, Style) {
     let th = theme();
     if dependent_count == 0 && deps_error.is_some() {
         (
             i18n::t(app, "app.modals.preflight.summary.dependents_unknown"),
             Style::default().fg(th.yellow),
+        )
+    } else if dependent_count == 0 && analysis_pending {
+        (
+            i18n::t(app, "app.modals.preflight.summary.calculating_reverse_deps"),
+            Style::default().fg(th.subtext1),
         )
     } else if dependent_count == 0 {
         (
@@ -1000,6 +1008,7 @@ fn get_dependent_summary(
 /// - `dependent_count`: Number of dependent packages.
 /// - `allows_dependents`: Whether cascade mode allows dependents.
 /// - `deps_error`: Reverse-dependency analysis error, if the analysis failed.
+/// - `analysis_pending`: Whether the reverse-dependency analysis has not reported yet.
 ///
 /// Output:
 /// - Returns a vector of lines to render.
@@ -1011,9 +1020,15 @@ fn render_dependent_summary(
     dependent_count: usize,
     allows_dependents: bool,
     deps_error: Option<&String>,
+    analysis_pending: bool,
 ) -> Vec<Line<'static>> {
-    let (summary_text, summary_style) =
-        get_dependent_summary(app, dependent_count, allows_dependents, deps_error);
+    let (summary_text, summary_style) = get_dependent_summary(
+        app,
+        dependent_count,
+        allows_dependents,
+        deps_error,
+        analysis_pending,
+    );
     vec![
         Line::from(Span::styled(summary_text, summary_style)),
         Line::from(""),
@@ -1029,16 +1044,12 @@ fn render_dependent_summary(
 /// - Returns a vector of lines to render.
 ///
 /// Details:
-/// - Renders the impact overview or calculating message.
+/// - Renders nothing when no per-package counts are known: the dependency rows are already
+///   resolved at this point, so a "calculating" line would never go away.
 fn render_impact_overview(app: &AppState) -> Vec<Line<'static>> {
     let th = theme();
     let mut lines = Vec::new();
-    if app.remove_preflight_summary.is_empty() {
-        lines.push(Line::from(Span::styled(
-            i18n::t(app, "app.modals.preflight.summary.calculating_reverse_deps"),
-            Style::default().fg(th.subtext1),
-        )));
-    } else {
+    if !app.remove_preflight_summary.is_empty() {
         lines.push(Line::from(Span::styled(
             i18n::t(app, "app.modals.preflight.summary.removal_impact_overview"),
             Style::default()
@@ -1206,6 +1217,7 @@ fn render_cascade_footer(app: &AppState, allows_dependents: bool) -> Vec<Line<'s
 /// - `items`: Packages to remove.
 /// - `dependency_info`: Dependency information.
 /// - `deps_error`: Reverse-dependency analysis error, if the analysis failed.
+/// - `analysis_pending`: Whether the reverse-dependency analysis has not reported yet.
 /// - `cascade_mode`: Removal cascade mode.
 ///
 /// Output:
@@ -1219,6 +1231,7 @@ fn render_remove_action(
     items: &[PackageItem],
     dependency_info: &[DependencyInfo],
     deps_error: Option<&String>,
+    analysis_pending: bool,
     cascade_mode: CascadeMode,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
@@ -1249,6 +1262,7 @@ fn render_remove_action(
         dependent_count,
         ctx.allows_dependents,
         deps_error,
+        analysis_pending,
     ));
 
     // Render dependent impact section if there are dependents
@@ -1333,11 +1347,15 @@ pub fn render_summary_tab(
             ));
         }
         PreflightAction::Remove => {
+            // The summary worker delivers the reverse analysis; until then, or while a retry
+            // runs, zero rows mean "unknown", not "no dependents".
+            let analysis_pending = summary.is_none() || app.preflight_deps_resolving;
             lines.extend(render_remove_action(
                 app,
                 items,
                 dependency_info,
                 deps_error,
+                analysis_pending,
                 cascade_mode,
             ));
         }
@@ -1405,12 +1423,33 @@ mod tests {
         let th = crate::theme::theme();
         let error = "could not determine reverse dependencies: x".to_string();
 
-        let (text, style) = super::get_dependent_summary(&app, 0, false, Some(&error));
+        let (text, style) = super::get_dependent_summary(&app, 0, false, Some(&error), false);
         assert_eq!(text, DEPENDENTS_UNKNOWN_EN);
         assert_eq!(style.fg, Some(th.yellow));
 
-        let (control, control_style) = super::get_dependent_summary(&app, 0, false, None);
+        let (control, control_style) = super::get_dependent_summary(&app, 0, false, None, false);
         assert_eq!(control, NO_DEPENDENTS_EN);
         assert_eq!(control_style.fg, Some(th.green));
+    }
+
+    /// What: Zero dependents while the analysis still runs is shown as pending, not as safe.
+    ///
+    /// Inputs:
+    /// - Zero dependents, no error, analysis pending.
+    ///
+    /// Output:
+    /// - The shipped "Calculating reverse dependencies..." text in the neutral color.
+    ///
+    /// Details:
+    /// - Regression: the removal Summary said "No installed packages depend on the removal
+    ///   list." in green before the reverse analysis had produced any result.
+    #[test]
+    fn dependent_summary_shows_pending_state() {
+        let app = app_with_en_us();
+        let th = crate::theme::theme();
+
+        let (text, style) = super::get_dependent_summary(&app, 0, false, None, true);
+        assert_eq!(text, "Calculating reverse dependencies...");
+        assert_eq!(style.fg, Some(th.subtext1));
     }
 }

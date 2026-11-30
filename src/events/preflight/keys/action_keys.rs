@@ -335,7 +335,7 @@ pub(super) fn handle_shift_r_key(app: &mut AppState) -> bool {
 
     // Queue all stages for background resolution (same as opening modal)
     app.preflight_summary_items = Some((items.clone(), action));
-    app.preflight_summary_resolving = true;
+    // The tick handler marks the summary as running when it sends the request.
 
     if matches!(action, crate::state::PreflightAction::Install) {
         app.preflight_deps_items = Some((items.clone(), crate::state::PreflightAction::Install));

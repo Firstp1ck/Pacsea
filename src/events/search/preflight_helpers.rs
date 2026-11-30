@@ -145,7 +145,7 @@ fn create_preflight_modal_insert_mode(app: &mut AppState, items: Vec<PackageItem
     app.preflight_cancelled
         .store(false, std::sync::atomic::Ordering::Relaxed);
     app.preflight_summary_items = Some((items_clone, crate::state::PreflightAction::Install));
-    app.preflight_summary_resolving = true;
+    // The tick handler marks the summary as running when it sends the request.
     app.pending_service_plan.clear();
     app.modal = crate::state::Modal::Preflight {
         items,
@@ -471,6 +471,27 @@ mod tests {
             !app.preflight_cancelled
                 .load(std::sync::atomic::Ordering::Relaxed)
         );
+    }
+
+    #[test]
+    /// What: The insert-mode preflight queues its summary without marking it as running.
+    ///
+    /// Inputs:
+    /// - Idle app; preflight opened from the search field for one package.
+    ///
+    /// Output:
+    /// - The summary request is queued and `preflight_summary_resolving` stays false.
+    ///
+    /// Details:
+    /// - Regression: the tick trigger only sends a queued request while no request runs, so
+    ///   setting the flag here left the Summary tab on "Computing summary..." forever.
+    fn create_preflight_modal_insert_mode_leaves_summary_for_tick() {
+        let mut app = new_app();
+
+        create_preflight_modal_insert_mode(&mut app, vec![test_package("test-pkg")]);
+
+        assert!(app.preflight_summary_items.is_some());
+        assert!(!app.preflight_summary_resolving);
     }
 
     #[test]

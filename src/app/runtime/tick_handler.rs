@@ -227,6 +227,7 @@ pub fn handle_summary_result(
             action,
             summary,
             header_chips,
+            dependency_info,
             cached_reverse_deps_report,
             deps_error,
             ..
@@ -235,11 +236,12 @@ pub fn handle_summary_result(
             if *action != summary_outcome.action
                 || !crate::state::modal::same_target_names(&summary_outcome.targets, items)
             {
-                // The open modal's own request is still pending and resets the flags when its
-                // result arrives; a stale result must not clear them.
+                // Only one summary runs at a time, so this result ends the running request.
+                // Keep the queue: the open modal's request is sent on the next tick.
                 tracing::debug!(
                     "[Runtime] Ignoring summary result for a different preflight request"
                 );
+                app.preflight_summary_resolving = false;
                 let _ = tick_tx.send(());
                 return;
             }
@@ -251,6 +253,12 @@ pub fn handle_summary_result(
                 // The summary worker already ran reverse analysis; its failure must reach the
                 // Deps tab, which consumes the cached report without re-running the worker.
                 deps_error.clone_from(&report.error);
+                // The Summary tab reads these rows too; leaving them for the Deps tab made it
+                // report "no dependents" until Deps was opened. Rows already loaded stay.
+                if dependency_info.is_empty() {
+                    dependency_info.clone_from(&report.dependencies);
+                }
+                app.remove_preflight_summary.clone_from(&report.summaries);
             }
             *cached_reverse_deps_report = summary_outcome.reverse_deps_report;
         }
@@ -269,9 +277,12 @@ fn check_and_trigger_summary_resolution(
         crate::state::modal::PreflightAction,
     )>,
 ) {
-    if let Some((items, action)) = app.preflight_summary_items.take()
-        && !app.preflight_summary_resolving
-    {
+    if app.preflight_summary_resolving {
+        // Keep a queued request until the running one reports back; dropping it here left the
+        // newly opened modal without a summary.
+        return;
+    }
+    if let Some((items, action)) = app.preflight_summary_items.take() {
         tracing::debug!(
             "[Runtime] Tick: Triggering summary computation for {} items, action={:?}",
             items.len(),
@@ -279,14 +290,6 @@ fn check_and_trigger_summary_resolution(
         );
         app.preflight_summary_resolving = true;
         let _ = summary_req_tx.send((items, action));
-    } else if app.preflight_summary_items.is_some() {
-        tracing::debug!(
-            "[Runtime] Tick: NOT triggering summary - items={}, preflight_summary_resolving={}",
-            app.preflight_summary_items
-                .as_ref()
-                .map_or(0, |(items, _)| items.len()),
-            app.preflight_summary_resolving
-        );
     }
 }
 
@@ -2030,6 +2033,25 @@ mod tests {
     /// Details:
     /// - Uses throwaway channels; preflight keys do not use them.
     fn press(app: &mut AppState, code: crossterm::event::KeyCode) {
+        press_with(app, code, crossterm::event::KeyModifiers::NONE);
+    }
+
+    /// What: Send one key press with modifiers through the real event dispatcher.
+    ///
+    /// Inputs:
+    /// - `app`: Application state.
+    /// - `code`: Key code.
+    /// - `modifiers`: Modifier keys held during the press.
+    ///
+    /// Output: None.
+    ///
+    /// Details:
+    /// - Uses throwaway channels; preflight keys do not use them.
+    fn press_with(
+        app: &mut AppState,
+        code: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+    ) {
         let (query_tx, _query_rx) = mpsc::unbounded_channel::<QueryInput>();
         let (details_tx, _details_rx) = mpsc::unbounded_channel::<PackageItem>();
         let (preview_tx, _preview_rx) = mpsc::unbounded_channel::<PackageItem>();
@@ -2037,10 +2059,7 @@ mod tests {
         let (pkgb_tx, _pkgb_rx) = mpsc::unbounded_channel::<PackageItem>();
         let (comments_tx, _comments_rx) = mpsc::unbounded_channel::<String>();
         let (check_tx, _check_rx) = mpsc::unbounded_channel::<crate::state::PkgbuildCheckRequest>();
-        let event = crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
-            code,
-            crossterm::event::KeyModifiers::NONE,
-        ));
+        let event = crossterm::event::Event::Key(crossterm::event::KeyEvent::new(code, modifiers));
         crate::events::handle_event(
             &event,
             app,
@@ -2620,5 +2639,143 @@ mod tests {
         press(&mut app, crossterm::event::KeyCode::Right);
         assert_eq!(preflight_tab_and_error(&app), (PreflightTab::Deps, None));
         assert_eq!(removal_risk_state(&app).5, 1);
+    }
+
+    /// What: Run the summary trigger once and return the request it sent, if any.
+    ///
+    /// Inputs:
+    /// - `app`: Application state with the preflight queues.
+    ///
+    /// Output:
+    /// - The `(targets, action)` request sent to the summary worker, or `None`.
+    ///
+    /// Details:
+    /// - Uses the same trigger the tick handler runs every tick.
+    fn trigger_summary_once(app: &mut AppState) -> Option<(Vec<String>, PreflightAction)> {
+        let (summary_tx, mut summary_rx) = mpsc::unbounded_channel();
+        check_and_trigger_summary_resolution(app, &summary_tx);
+        summary_rx
+            .try_recv()
+            .ok()
+            .map(|(items, action): (Vec<PackageItem>, _)| {
+                (items.into_iter().map(|item| item.name).collect(), action)
+            })
+    }
+
+    /// What: Return the packages of the open preflight modal.
+    ///
+    /// Inputs:
+    /// - `app`: Application state with a preflight modal.
+    ///
+    /// Output:
+    /// - The modal's items, or an empty list without a preflight modal.
+    ///
+    /// Details:
+    /// - Test helper for queueing requests for the open modal.
+    fn modal_items(app: &AppState) -> Vec<PackageItem> {
+        match &app.modal {
+            Modal::Preflight { items, .. } => items.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    /// What: A summary request queued while another one runs is sent once that one finishes.
+    ///
+    /// Inputs:
+    /// - Removal modal for `foo`; a summary for `old` still running; a queued request for `foo`.
+    ///
+    /// Output:
+    /// - The trigger keeps the queued request while `old` runs; after the `old` result arrives
+    ///   (ignored as stale) the next trigger sends the `foo` request.
+    ///
+    /// Details:
+    /// - Regression: the trigger used to `take()` and drop the queued request while the flag was
+    ///   set, and the stale result left the flag set, so the summary never computed.
+    fn queued_summary_survives_running_request() {
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let mut app = removal_preflight_app(PreflightTab::Summary);
+        app.preflight_summary_resolving = true;
+        app.preflight_summary_items = Some((modal_items(&app), PreflightAction::Remove));
+
+        assert_eq!(trigger_summary_once(&mut app), None);
+        assert!(app.preflight_summary_items.is_some());
+
+        let mut stale = removal_outcome(None);
+        stale.targets = vec!["old".to_string()];
+        handle_summary_result(&mut app, stale, &tick_tx);
+
+        assert_eq!(
+            trigger_summary_once(&mut app),
+            Some((vec!["foo".to_string()], PreflightAction::Remove))
+        );
+        assert!(app.preflight_summary_resolving);
+    }
+
+    #[test]
+    /// What: Shift+R in the preflight modal sends a new summary request.
+    ///
+    /// Inputs:
+    /// - Idle removal modal for `foo`; Shift+R pressed.
+    ///
+    /// Output:
+    /// - The next trigger sends a `foo` removal summary request.
+    ///
+    /// Details:
+    /// - Regression: Shift+R marked the summary as running while only queueing it, so the
+    ///   trigger never sent it and the Summary tab stayed on "Computing summary...".
+    fn shift_r_sends_summary_request() {
+        let mut app = removal_preflight_app(PreflightTab::Summary);
+        press_with(
+            &mut app,
+            crossterm::event::KeyCode::Char('R'),
+            crossterm::event::KeyModifiers::SHIFT,
+        );
+        assert_eq!(
+            trigger_summary_once(&mut app),
+            Some((vec!["foo".to_string()], PreflightAction::Remove))
+        );
+    }
+
+    #[test]
+    /// What: The removal Summary shows the dependents from the summary report before Deps opens.
+    ///
+    /// Inputs:
+    /// - Removal modal for `foo`; a matching summary whose report lists dependent `bar` and a
+    ///   root summary for `foo`; the Deps tab is never opened.
+    ///
+    /// Output:
+    /// - The Summary shows the "block removal" line and the impact overview, and neither the
+    ///   green "No installed packages depend" text nor "Calculating reverse dependencies".
+    ///
+    /// Details:
+    /// - Regression: the Summary read only `dependency_info`, which stayed empty until the Deps
+    ///   tab consumed the cached report, so it claimed there were no dependents.
+    fn removal_summary_shows_report_dependents_before_deps_tab() {
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let mut app = removal_preflight_app(PreflightTab::Summary);
+        let mut outcome = removal_outcome_with(
+            vec![dependent_row("bar")],
+            None,
+            &[("Removing packages with 1 dependent package(s) (+1)", 1)],
+        );
+        if let Some(report) = outcome.reverse_deps_report.as_mut() {
+            report.summaries = vec![crate::state::modal::ReverseRootSummary {
+                package: "foo".to_string(),
+                direct_dependents: 1,
+                transitive_dependents: 0,
+                total_dependents: 1,
+            }];
+        }
+        handle_summary_result(&mut app, outcome, &tick_tx);
+
+        let screen = render_screen(&mut app);
+        assert!(screen.contains("currently block removal"), "{screen}");
+        assert!(screen.contains("Removal impact overview"), "{screen}");
+        assert!(!screen.contains("No installed packages depend"), "{screen}");
+        assert!(
+            !screen.contains("Calculating reverse dependencies"),
+            "{screen}"
+        );
     }
 }
