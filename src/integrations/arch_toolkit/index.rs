@@ -225,19 +225,17 @@ pub fn save(index: &OfficialIndex, path: &Path) -> Result<bool, String> {
 /// - `index`: Pacsea index.
 ///
 /// Output:
-/// - Toolkit index with rebuilt name lookup.
+/// - Toolkit index with its name lookup built.
 ///
 /// Details:
-/// - Package order and duplicate repository/name rows are preserved.
+/// - Package order and duplicate repository/name rows are preserved; `from_packages` builds
+///   the lookup, which keeps the first package for duplicate names.
 fn toolkit_index(index: &OfficialIndex) -> arch_toolkit::OfficialIndex {
     #[cfg(test)]
     SEARCH_INDEX_CONVERSIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut converted = arch_toolkit::OfficialIndex {
-        pkgs: index.pkgs.iter().cloned().map(toolkit_package).collect(),
-        name_to_idx: std::collections::HashMap::new(),
-    };
-    converted.rebuild_name_index();
-    converted
+    arch_toolkit::OfficialIndex::from_packages(
+        index.pkgs.iter().cloned().map(toolkit_package).collect(),
+    )
 }
 
 /// What: Convert toolkit index state into Pacsea state.
@@ -270,13 +268,11 @@ fn pacsea_index(index: arch_toolkit::OfficialIndex) -> OfficialIndex {
 /// Details:
 /// - All persisted fields map one-to-one.
 fn toolkit_package(package: OfficialPkg) -> arch_toolkit::OfficialPackage {
-    arch_toolkit::OfficialPackage {
-        name: package.name,
-        repo: package.repo,
-        arch: package.arch,
-        version: package.version,
-        description: package.description,
-    }
+    arch_toolkit::OfficialPackage::new(package.name)
+        .with_repo(package.repo)
+        .with_arch(package.arch)
+        .with_version(package.version)
+        .with_description(package.description)
 }
 
 /// What: Convert one toolkit official package into Pacsea state.

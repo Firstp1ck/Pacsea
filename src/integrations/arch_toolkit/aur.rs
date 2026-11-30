@@ -322,15 +322,12 @@ mod tests {
     /// - Protects the UI sorting and status badge contract during conversion.
     #[test]
     fn converts_aur_search_row() {
-        let package = arch_toolkit::AurPackage {
-            name: "paru".to_string(),
-            version: "2.0".to_string(),
-            description: "helper".to_string(),
-            popularity: Some(3.5),
-            out_of_date: Some(42),
-            orphaned: true,
-            maintainer: None,
-        };
+        let package = arch_toolkit::AurPackage::new("paru")
+            .with_version("2.0")
+            .with_description("helper")
+            .with_popularity(Some(3.5))
+            .with_out_of_date(Some(42))
+            .with_orphaned(true);
         let item = super::package_item(package).expect("named row should convert");
         assert_eq!(item.name, "paru");
         assert!(matches!(item.source, Source::Aur));

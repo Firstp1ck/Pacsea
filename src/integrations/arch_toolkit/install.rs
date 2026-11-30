@@ -148,11 +148,10 @@ pub fn validate_names(names: &[String], context: &str) -> Result<(), String> {
 /// Details:
 /// - `needed` is disabled only for explicit reinstall paths.
 const fn install_options(reinstall: bool) -> arch_toolkit::InstallOptions {
-    arch_toolkit::InstallOptions {
-        needed: !reinstall,
-        noconfirm: true,
-        aur_only: true,
-    }
+    arch_toolkit::InstallOptions::new()
+        .with_needed(!reinstall)
+        .with_noconfirm(true)
+        .with_aur_only(true)
 }
 
 /// What: Convert Pacsea removal cascade policy into toolkit planning policy.
