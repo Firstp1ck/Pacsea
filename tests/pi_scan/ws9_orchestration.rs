@@ -49,6 +49,9 @@ struct FakeAdapter {
     mutable_stale: Option<bool>,
     /// Whether cancellation arrives just before the scripted receipt is returned.
     cancel_before_returning: bool,
+    /// When present, service revalidation raises this marker, waits for its cancellation
+    /// flag, then fails the way a refused network seam does.
+    revalidation_waits_for_cancel: Option<Arc<AtomicBool>>,
 }
 
 impl OrchestrationAdapter for FakeAdapter {
@@ -142,11 +145,39 @@ impl OrchestrationAdapter for FakeAdapter {
         })
     }
 
+    fn revalidate_service(
+        &mut self,
+        target: &FrozenScanIdentity,
+        cancelled: &AtomicBool,
+    ) -> Result<(), String> {
+        let Some(started) = &self.revalidation_waits_for_cancel else {
+            return self.probe_setup().map(|_| ());
+        };
+        started.store(true, Ordering::SeqCst);
+        self.log.push(format!(
+            "revalidate:{}:cancelled={}",
+            target.commit_oid,
+            cancelled.load(Ordering::SeqCst)
+        ));
+        for _ in 0..400 {
+            if cancelled.load(Ordering::SeqCst) {
+                return Err("immutable acquisition failed: the scan was cancelled".to_string());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Err("fake revalidation was never cancelled".to_string())
+    }
+
     fn dry_run_acquisition(
         &mut self,
         target: &FrozenScanIdentity,
+        cancelled: &AtomicBool,
     ) -> Result<DryRunAcquisitionReceipt, String> {
-        self.log.push(format!("acquire-only:{}", target.commit_oid));
+        self.log.push(format!(
+            "acquire-only:{}:cancelled={}",
+            target.commit_oid,
+            cancelled.load(Ordering::SeqCst)
+        ));
         Ok(DryRunAcquisitionReceipt {
             key: PiScanQueueKey {
                 package_base: target.package_base.clone(),
@@ -633,6 +664,134 @@ fn foreground_start_recovers_a_revalidated_service_pause() {
             .is_some()
     );
     assert!(orchestrator.state().runtime.pause_reasons.is_empty());
+}
+
+/// What: Build an orchestrator holding one foreground target behind a persisted service pause.
+///
+/// Inputs:
+/// - `root`: Private state root.
+/// - `adapter`: Fake adapter whose service revalidation the caller scripts.
+///
+/// Output:
+/// - The orchestrator and the queued target's key.
+fn service_paused_foreground(
+    root: &Path,
+    adapter: FakeAdapter,
+) -> (PiScanOrchestrator<FakeAdapter>, PiScanQueueKey) {
+    let mut orchestrator =
+        PiScanOrchestrator::new(config(root, false), adapter).expect("construct");
+    let target = FrozenScanIdentity {
+        scan_id: "resume-1".to_string(),
+        package_name: "demo".to_string(),
+        package_base: PackageBase::new("demo").expect("base"),
+        installed_names: vec!["demo".to_string()],
+        installed_version: "1.0-1".to_string(),
+        candidate_version: None,
+        commit_oid: oid(10),
+        observed_head_oid: oid(10),
+        cycle_id: "manual".to_string(),
+        provider: "provider".to_string(),
+        model: "model".to_string(),
+        reservation: PiScanReservation {
+            tokens: 10_000,
+            cost_microusd: 50,
+            per_scan_unlimited: false,
+        },
+        priority: PiScanPriority::Foreground,
+    };
+    let key = PiScanQueueKey {
+        package_base: target.package_base.clone(),
+        commit_oid: target.commit_oid.clone(),
+    };
+    orchestrator.enqueue_frozen(target, 1).expect("queue");
+    orchestrator
+        .update_runtime_policy(None, None, true, None)
+        .expect("persist service pause");
+    (orchestrator, key)
+}
+
+/// Assert the service pause and the queued foreground target both survived untouched.
+fn assert_service_pause_kept(state: &pacsea::pi_scan_orchestrator::OrchestrationState) {
+    assert!(
+        state
+            .runtime
+            .pause_reasons
+            .contains(&pacsea::state::pi_scan::PiScanPauseReason::Service)
+    );
+    assert_eq!(state.runtime.queue.len(), 1);
+    assert_eq!(
+        state.runtime.terminal.len(),
+        0,
+        "no terminal record expected"
+    );
+}
+
+/// What: Shutdown during foreground service revalidation stops it and reports cancellation.
+///
+/// Inputs:
+/// - A foreground target behind a service pause and an adapter whose revalidation runs
+///   until its cancellation flag is set, then fails as a refused network seam does.
+///
+/// Output:
+/// - Shutdown completes, the start reports `Cancelled`, and the pause and queue are kept.
+///
+/// Details:
+/// - Regression: revalidation ran with no cancellation flag, so shutdown waited for every
+///   download, Git call, and key fetch, and the refused work read as a failed acquisition.
+#[tokio::test]
+async fn shutdown_during_foreground_service_revalidation_reports_cancelled() {
+    let temp = tempfile::tempdir().expect("temp");
+    let started = Arc::new(AtomicBool::new(false));
+    let adapter = FakeAdapter {
+        setup: Some(setup()),
+        revalidation_waits_for_cancel: Some(Arc::clone(&started)),
+        ..FakeAdapter::default()
+    };
+    let (orchestrator, _key) = service_paused_foreground(temp.path(), adapter);
+    let runner = PiScanSequentialRunner::new(orchestrator);
+    let execution_runner = runner.clone();
+    let execution = tokio::spawn(async move { execution_runner.run_next(2).await });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !started.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("revalidation started");
+
+    runner.shutdown(3).await.expect("bounded shutdown");
+
+    assert!(matches!(
+        execution.await.expect("join"),
+        Err(OrchestrationError::Cancelled)
+    ));
+    assert_service_pause_kept(&runner.state_snapshot().await.expect("state"));
+}
+
+/// What: Service revalidation requested after shutdown is cancelled before it starts work.
+///
+/// Inputs:
+/// - A shut-down runner and a foreground promotion that must revalidate a service pause.
+///
+/// Output:
+/// - `Cancelled`, with the pause and queue kept.
+#[tokio::test]
+async fn service_revalidation_after_shutdown_reports_cancelled() {
+    let temp = tempfile::tempdir().expect("temp");
+    let adapter = FakeAdapter {
+        setup: Some(setup()),
+        revalidation_waits_for_cancel: Some(Arc::new(AtomicBool::new(false))),
+        ..FakeAdapter::default()
+    };
+    let (orchestrator, key) = service_paused_foreground(temp.path(), adapter);
+    let runner = PiScanSequentialRunner::new(orchestrator);
+    runner.shutdown(2).await.expect("shutdown");
+
+    assert!(matches!(
+        runner.promote_queued(key).await,
+        Err(OrchestrationError::Cancelled)
+    ));
+    assert_service_pause_kept(&runner.state_snapshot().await.expect("state"));
 }
 
 #[tokio::test]
@@ -1702,7 +1861,7 @@ fn acquisition_only_dry_run_skips_pi_execution_and_persistence() {
             "dry-setup".to_string(),
             "enumerate".to_string(),
             "observe:demo".to_string(),
-            format!("acquire-only:{}", oid(1)),
+            format!("acquire-only:{}:cancelled=false", oid(1)),
         ]
     );
     assert!(!temp.path().join("orchestration-v1.json").exists());

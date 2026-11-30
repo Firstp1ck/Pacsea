@@ -765,9 +765,17 @@ impl OrchestrationAdapter for ProductionOrchestrationAdapter {
         self.execute_frozen(target, cancelled, progress)
     }
 
-    fn revalidate_service(&mut self, target: &FrozenScanIdentity) -> Result<(), String> {
+    fn revalidate_service(
+        &mut self,
+        target: &FrozenScanIdentity,
+        cancelled: &AtomicBool,
+    ) -> Result<(), String> {
         self.probe_setup()?;
-        let receipt = self.dry_run_acquisition(target)?;
+        // The caller reports a set flag as cancellation, so this error never pauses anything.
+        if cancelled.load(Ordering::SeqCst) {
+            return Err(CANCELLED_SEAM_REASON.to_string());
+        }
+        let receipt = self.dry_run_acquisition(target, cancelled)?;
         if receipt.status == "failed" {
             Err(
                 "service revalidation repeated a failed immutable acquisition; the scanner remains paused"
@@ -781,23 +789,21 @@ impl OrchestrationAdapter for ProductionOrchestrationAdapter {
     fn dry_run_acquisition(
         &mut self,
         target: &FrozenScanIdentity,
+        cancelled: &AtomicBool,
     ) -> Result<DryRunAcquisitionReceipt, String> {
         let package_name =
             PackageName::new(target.package_name.clone()).map_err(|error| error.to_string())?;
         let rpc = if let Some(rpc) = self.rpc_by_base.get(target.package_base.as_str()) {
             rpc.clone()
         } else {
+            // The RPC helper needs the concrete adapter, so the flag is checked around this one
+            // bounded request instead of wrapping it.
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(CANCELLED_SEAM_REASON.to_string());
+            }
             let mut network = self.network()?;
             fetch_aur_rpc_package_base(&mut network, package_name.as_str())
                 .map_err(|error| error.to_string())?
-        };
-        let request = AcquisitionRequest {
-            scan_id: target.scan_id.clone(),
-            package_name,
-            commit_oid: target.commit_oid.clone(),
-            rpc,
-            limits: AcquisitionLimits::default(),
-            dry_run: true,
         };
         let mut http = self.network()?;
         let mut resolver = http.clone();
@@ -805,43 +811,19 @@ impl OrchestrationAdapter for ProductionOrchestrationAdapter {
             self.config.workspace_parent.clone(),
             http.clone(),
         );
-        let outcome = if let Some(proxy) = self.config.https_proxy.as_deref() {
-            acquire_package_with_https_proxy(
-                &request,
-                &self.config.workspace_parent,
-                &self.config.git_executable,
-                &mut http,
-                &mut resolver,
-                &mut self.git,
-                &mut verifier,
-                proxy,
-            )
-        } else {
-            acquire_package(
-                &request,
-                &self.config.workspace_parent,
-                &self.config.git_executable,
-                &mut http,
-                &mut resolver,
-                &mut self.git,
-                &mut verifier,
-            )
-        }
-        .map_err(|error| error.to_string())?;
-        let status = match outcome.status {
-            AcquisitionStatus::Complete => "complete",
-            AcquisitionStatus::Incomplete => "incomplete",
-            AcquisitionStatus::Failed => "failed",
-        };
-        Ok(DryRunAcquisitionReceipt {
-            key: crate::state::pi_scan::PiScanQueueKey {
-                package_base: target.package_base.clone(),
-                commit_oid: target.commit_oid.clone(),
+        dry_run_acquire(
+            target,
+            package_name,
+            rpc,
+            &self.config,
+            AcquisitionSeams {
+                http: &mut http,
+                resolver: &mut resolver,
+                git: &mut self.git,
+                verifier: &mut verifier,
             },
-            status: status.to_string(),
-            manifest_count: 2,
-            coverage_notes: outcome.coverage_notes,
-        })
+            cancelled,
+        )
     }
 
     fn recheck_mutable_sources(
@@ -990,32 +972,17 @@ impl ProductionOrchestrationAdapter {
             self.config.workspace_parent.clone(),
             network.clone(),
         );
-        let mut verifier = Cancellable::new(&mut key_verifier, cancelled);
-        let mut http = Cancellable::new(&mut network, cancelled);
-        let mut resolver = Cancellable::new(&mut dns, cancelled);
-        let mut git = Cancellable::new(&mut self.git, cancelled);
-        if let Some(proxy) = self.config.https_proxy.as_deref() {
-            acquire_package_with_https_proxy(
-                request,
-                &self.config.workspace_parent,
-                &self.config.git_executable,
-                &mut http,
-                &mut resolver,
-                &mut git,
-                &mut verifier,
-                proxy,
-            )
-        } else {
-            acquire_package(
-                request,
-                &self.config.workspace_parent,
-                &self.config.git_executable,
-                &mut http,
-                &mut resolver,
-                &mut git,
-                &mut verifier,
-            )
-        }
+        acquire_with_cancellable_seams(
+            request,
+            &self.config,
+            AcquisitionSeams {
+                http: &mut network,
+                resolver: &mut dns,
+                git: &mut self.git,
+                verifier: &mut key_verifier,
+            },
+            cancelled,
+        )
     }
 
     /// Return whether a pre-model acquisition failure is plausibly transient.
@@ -1384,6 +1351,134 @@ impl<'a, T> Cancellable<'a, T> {
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
+}
+
+/// Unwrapped seams one acquisition attempt drives.
+struct AcquisitionSeams<'a, H, R, G> {
+    /// Source and metadata downloads.
+    http: &'a mut H,
+    /// Host resolution, carrying the configured IP-family preference.
+    resolver: &'a mut R,
+    /// Direct-argv Git.
+    git: &'a mut G,
+    /// Signing-key fetches and `gpgv` verification.
+    verifier: &'a mut IsolatedSignatureVerifier,
+}
+
+/// What: Run one immutable acquisition with every external seam behind the cancellation flag.
+///
+/// Inputs:
+/// - `request`: Frozen acquisition request; its `dry_run` field selects preview behaviour.
+/// - `config`: Workspace parent, Git executable, and optional HTTPS proxy.
+/// - `seams`: Unwrapped HTTP, resolver, Git, and signature seams.
+/// - `cancelled`: Sticky flag that refuses new seam work once set.
+///
+/// Output:
+/// - The acquisition outcome or its bounded error.
+///
+/// Details:
+/// - Scans and dry-run previews share this so neither can bypass cancellation. A refused
+///   seam surfaces as an ordinary error; callers check the flag and report cancellation.
+fn acquire_with_cancellable_seams<H, R, G>(
+    request: &AcquisitionRequest,
+    config: &ProductionAdapterConfig,
+    AcquisitionSeams {
+        http,
+        resolver,
+        git,
+        verifier,
+    }: AcquisitionSeams<'_, H, R, G>,
+    cancelled: &AtomicBool,
+) -> Result<AcquisitionOutcome, AcquisitionError>
+where
+    H: HttpFetcher,
+    R: AddressResolver,
+    G: GitCommandRunner,
+{
+    let mut verifier = Cancellable::new(verifier, cancelled);
+    let mut http = Cancellable::new(http, cancelled);
+    let mut resolver = Cancellable::new(resolver, cancelled);
+    let mut git = Cancellable::new(git, cancelled);
+    if let Some(proxy) = config.https_proxy.as_deref() {
+        acquire_package_with_https_proxy(
+            request,
+            &config.workspace_parent,
+            &config.git_executable,
+            &mut http,
+            &mut resolver,
+            &mut git,
+            &mut verifier,
+            proxy,
+        )
+    } else {
+        acquire_package(
+            request,
+            &config.workspace_parent,
+            &config.git_executable,
+            &mut http,
+            &mut resolver,
+            &mut git,
+            &mut verifier,
+        )
+    }
+}
+
+/// What: Perform one acquisition-only preview of a frozen target under a cancellation flag.
+///
+/// Inputs:
+/// - `target`: Frozen identity to acquire.
+/// - `package_name`: Validated package name of `target`.
+/// - `rpc`: AUR RPC facts for the package.
+/// - `config`: Workspace parent, Git executable, and optional HTTPS proxy.
+/// - `seams`: Unwrapped HTTP, resolver, Git, and signature seams.
+/// - `cancelled`: Sticky flag that refuses new seam work once set.
+///
+/// Output:
+/// - The preview receipt, or an error; a set flag always yields the cancellation reason.
+///
+/// Details:
+/// - Used by dry-run preview and by service revalidation, which must stop on shutdown like
+///   a real scan does.
+fn dry_run_acquire<H, R, G>(
+    target: &FrozenScanIdentity,
+    package_name: PackageName,
+    rpc: AurRpcData,
+    config: &ProductionAdapterConfig,
+    seams: AcquisitionSeams<'_, H, R, G>,
+    cancelled: &AtomicBool,
+) -> Result<DryRunAcquisitionReceipt, String>
+where
+    H: HttpFetcher,
+    R: AddressResolver,
+    G: GitCommandRunner,
+{
+    let request = AcquisitionRequest {
+        scan_id: target.scan_id.clone(),
+        package_name,
+        commit_oid: target.commit_oid.clone(),
+        rpc,
+        limits: AcquisitionLimits::default(),
+        dry_run: true,
+    };
+    let outcome = acquire_with_cancellable_seams(&request, config, seams, cancelled);
+    if cancelled.load(Ordering::SeqCst) {
+        return Err(CANCELLED_SEAM_REASON.to_string());
+    }
+    let outcome = outcome.map_err(|error| error.to_string())?;
+    let status = match outcome.status {
+        AcquisitionStatus::Complete => "complete",
+        AcquisitionStatus::Incomplete => "incomplete",
+        AcquisitionStatus::Failed => "failed",
+    };
+    Ok(DryRunAcquisitionReceipt {
+        key: crate::state::pi_scan::PiScanQueueKey {
+            package_base: target.package_base.clone(),
+            commit_oid: target.commit_oid.clone(),
+        },
+        status: status.to_string(),
+        manifest_count: 2,
+        coverage_notes: outcome.coverage_notes,
+    })
 }
 
 /// Reason attached to seam calls refused after cancellation.
@@ -6182,5 +6277,189 @@ mod cancellable_seam_tests {
         });
         assert_eq!(status, SignatureStatus::Unavailable);
         assert_eq!(fetches.load(Ordering::SeqCst), 0);
+    }
+
+    /// Seam double counting calls into a shared total and optionally raising the flag on use.
+    struct Tripwire {
+        /// Calls that reached any seam sharing this counter.
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        /// Cancellation flag raised by the first call, when set.
+        trip: Option<std::sync::Arc<AtomicBool>>,
+    }
+
+    impl Tripwire {
+        /// Record one call and raise the flag if this double is a tripwire.
+        fn hit(&self) {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if let Some(trip) = &self.trip {
+                trip.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    impl GitCommandRunner for Tripwire {
+        fn run(&mut self, _invocation: &GitInvocation) -> Result<GitOutput, ObserverError> {
+            self.hit();
+            Ok(GitOutput {
+                success: true,
+                stdout: Vec::new(),
+                stderr: String::new(),
+            })
+        }
+    }
+
+    impl HttpFetcher for Tripwire {
+        fn fetch(&mut self, request: &HttpRequest) -> Result<HttpResponse, AcquisitionError> {
+            self.hit();
+            Err(AcquisitionError::Network {
+                url: request.url.clone(),
+                reason: "not scripted".to_string(),
+            })
+        }
+    }
+
+    impl AddressResolver for Tripwire {
+        fn resolve(&mut self, _host: &str, _port: u16) -> Result<Vec<IpAddr>, AcquisitionError> {
+            self.hit();
+            Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])
+        }
+    }
+
+    /// Outcome of one dry-run preview driven through counting doubles.
+    struct PreviewRun {
+        /// Preview result.
+        result: Result<super::DryRunAcquisitionReceipt, String>,
+        /// Git, HTTP, and DNS calls that reached a double.
+        seam_calls: usize,
+        /// Signing-key requests that reached the key fetcher.
+        key_fetches: usize,
+    }
+
+    /// What: Run one dry-run preview of a fixed target through counting doubles.
+    ///
+    /// Inputs:
+    /// - `cancelled`: Flag the preview runs under.
+    /// - `trip_on_first_call`: Whether the first seam call raises `cancelled`.
+    ///
+    /// Output:
+    /// - The preview result and the calls that reached the doubles.
+    ///
+    /// Details:
+    /// - The RPC facts are supplied, so no network adapter is ever built.
+    fn run_preview(cancelled: &std::sync::Arc<AtomicBool>, trip_on_first_call: bool) -> PreviewRun {
+        use crate::logic::pi_scan::identity::{CommitOid, PackageBase, PackageName};
+        use crate::logic::pi_scan::signature::IsolatedSignatureVerifier;
+        use crate::state::pi_scan::{PiScanPriority, PiScanReservation};
+        let temp = tempfile::tempdir().expect("workspace parent");
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let double = || Tripwire {
+            calls: std::sync::Arc::clone(&calls),
+            trip: trip_on_first_call.then(|| std::sync::Arc::clone(cancelled)),
+        };
+        let (mut http, mut resolver, mut git) = (double(), double(), double());
+        let fetches = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut verifier = IsolatedSignatureVerifier::with_seams(
+            temp.path().to_path_buf(),
+            Some("/fake/gpg".into()),
+            Some("/fake/gpgv".into()),
+            Box::new(CountingKeyFetcher(std::sync::Arc::clone(&fetches))),
+            Box::new(UnreachableGpg),
+            Duration::from_secs(1),
+        );
+        let commit = CommitOid::new("a".repeat(40)).expect("commit");
+        let target = crate::pi_scan_orchestrator::FrozenScanIdentity {
+            scan_id: "scan-1-1".to_string(),
+            package_name: "demo".to_string(),
+            package_base: PackageBase::new("demo").expect("base"),
+            installed_names: vec!["demo".to_string()],
+            installed_version: "1.0-1".to_string(),
+            candidate_version: None,
+            commit_oid: commit.clone(),
+            observed_head_oid: commit,
+            cycle_id: "manual".to_string(),
+            provider: "provider".to_string(),
+            model: "model".to_string(),
+            reservation: PiScanReservation {
+                tokens: 10_000,
+                cost_microusd: 50,
+                per_scan_unlimited: false,
+            },
+            priority: PiScanPriority::Foreground,
+        };
+        let config = super::ProductionAdapterConfig {
+            pi_executable: "/fake/pi".into(),
+            git_executable: "/fake/git".into(),
+            workspace_parent: temp.path().to_path_buf(),
+            models: Vec::new(),
+            thinking: "medium".to_string(),
+            model_attempt_timeout: Duration::from_mins(5),
+            logical_timeout: Duration::from_mins(12),
+            head_query_timeout: Duration::from_secs(15),
+            observation_deadline: Duration::from_secs(90),
+            reservation: PiScanReservation {
+                tokens: 10_000,
+                cost_microusd: 50,
+                per_scan_unlimited: false,
+            },
+            https_proxy: None,
+        };
+        let result = super::dry_run_acquire(
+            &target,
+            PackageName::new("demo").expect("name"),
+            crate::logic::pi_scan::acquisition::AurRpcData::from_pairs(&[("demo", "demo")]),
+            &config,
+            super::AcquisitionSeams {
+                http: &mut http,
+                resolver: &mut resolver,
+                git: &mut git,
+                verifier: &mut verifier,
+            },
+            cancelled,
+        );
+        PreviewRun {
+            result,
+            seam_calls: calls.load(Ordering::SeqCst),
+            key_fetches: fetches.load(Ordering::SeqCst),
+        }
+    }
+
+    /// What: A dry-run preview started after cancellation reaches no external seam.
+    ///
+    /// Inputs:
+    /// - A raised flag and counting Git, HTTP, DNS, and signing-key doubles.
+    ///
+    /// Output:
+    /// - The cancellation reason and no call reaching any double.
+    ///
+    /// Details:
+    /// - Regression: service revalidation and dry-run preview built uncancellable seams, so
+    ///   shutdown could not stop their downloads, Git calls, or key fetches.
+    #[test]
+    fn dry_run_preview_after_cancellation_reaches_no_seam() {
+        let cancelled = std::sync::Arc::new(AtomicBool::new(true));
+        let run = run_preview(&cancelled, false);
+        assert_eq!(
+            run.result.err().as_deref(),
+            Some(super::CANCELLED_SEAM_REASON)
+        );
+        assert_eq!((run.seam_calls, run.key_fetches), (0, 0));
+    }
+
+    /// What: Cancellation during a dry-run preview stops every later seam call.
+    ///
+    /// Inputs:
+    /// - Doubles that raise the flag on the first call they receive.
+    ///
+    /// Output:
+    /// - Exactly one call reaches a double and the preview reports cancellation.
+    #[test]
+    fn dry_run_preview_cancelled_mid_acquisition_stops_at_the_call_in_flight() {
+        let cancelled = std::sync::Arc::new(AtomicBool::new(false));
+        let run = run_preview(&cancelled, true);
+        assert_eq!(
+            run.result.err().as_deref(),
+            Some(super::CANCELLED_SEAM_REASON)
+        );
+        assert_eq!((run.seam_calls, run.key_fetches), (1, 0));
     }
 }

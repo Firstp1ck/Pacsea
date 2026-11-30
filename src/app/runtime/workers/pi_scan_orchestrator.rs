@@ -558,19 +558,30 @@ pub trait OrchestrationAdapter {
 
     /// Re-run the service-specific setup and acquisition checks before clearing a sticky pause.
     ///
+    /// `cancelled` is the runner's sticky shutdown flag; implementations stop network, Git,
+    /// and signing-key work once it is set.
+    ///
     /// # Errors
     /// - Returns when the service condition was not independently revalidated.
-    fn revalidate_service(&mut self, _target: &FrozenScanIdentity) -> Result<(), String> {
+    fn revalidate_service(
+        &mut self,
+        _target: &FrozenScanIdentity,
+        _cancelled: &AtomicBool,
+    ) -> Result<(), String> {
         self.probe_setup().map(|_| ())
     }
 
     /// Perform bounded immutable acquisition only, without Pi or durable writes.
+    ///
+    /// `cancelled` is the runner's sticky shutdown flag; implementations stop network, Git,
+    /// and signing-key work once it is set.
     ///
     /// # Errors
     /// - Returns when immutable acquisition cannot be completed under the configured bounds.
     fn dry_run_acquisition(
         &mut self,
         _target: &FrozenScanIdentity,
+        _cancelled: &AtomicBool,
     ) -> Result<DryRunAcquisitionReceipt, String> {
         Err("this adapter does not provide acquisition-only dry-run".to_string())
     }
@@ -796,6 +807,10 @@ pub struct PiScanOrchestrator<A> {
     /// Environment failures since the last success; process-local by design so a restart
     /// starts with a clean slate.
     consecutive_environment_failures: u32,
+    /// Sticky shutdown flag, shared with [`PiScanSequentialRunner`]. Service revalidation and
+    /// acquisition preview run before any active item is registered, so this is the only
+    /// cancellation signal that can reach them.
+    shutdown_signal: Arc<AtomicBool>,
 }
 
 impl<A: OrchestrationAdapter> PiScanOrchestrator<A> {
@@ -948,6 +963,7 @@ impl<A: OrchestrationAdapter> PiScanOrchestrator<A> {
             baselines,
             setup: None,
             consecutive_environment_failures: 0,
+            shutdown_signal: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -1068,9 +1084,9 @@ impl<A: OrchestrationAdapter> PiScanOrchestrator<A> {
                     "run dry-run observation before requesting acquisition preview".to_string(),
                 )
             })?;
-        self.adapter
-            .dry_run_acquisition(&target)
-            .map_err(OrchestrationError::Execution)
+        let cancelled = Arc::clone(&self.shutdown_signal);
+        let result = self.adapter.dry_run_acquisition(&target, &cancelled);
+        cancellation_wins(&cancelled, result.map_err(OrchestrationError::Execution))
     }
 
     /// Observe typed update candidates through the same durable background path as periodic discovery.
@@ -1187,9 +1203,7 @@ impl<A: OrchestrationAdapter> PiScanOrchestrator<A> {
                         "the paused service target no longer has a frozen identity".to_string(),
                     )
                 })?;
-            self.adapter
-                .revalidate_service(&target)
-                .map_err(OrchestrationError::Readiness)?;
+            self.revalidate_service_target(&target)?;
             self.state.runtime.clear_service_pause(true);
         }
         if let Some(request) = self
@@ -1725,11 +1739,33 @@ impl<A: OrchestrationAdapter> PiScanOrchestrator<A> {
                     "the foreground service-pause request has no frozen identity".to_string(),
                 )
             })?;
-        self.adapter
-            .revalidate_service(&target)
-            .map_err(OrchestrationError::Readiness)?;
+        self.revalidate_service_target(&target)?;
         self.state.runtime.clear_service_pause(true);
         self.persist()
+    }
+
+    /// What: Revalidate one paused service target under the runner's shutdown flag.
+    ///
+    /// Inputs:
+    /// - `target`: Exact retained frozen identity whose acquisition is repeated.
+    ///
+    /// Output:
+    /// - `Ok(())` only when the adapter revalidated the service and no shutdown arrived.
+    ///
+    /// Details:
+    /// - A shutdown during revalidation reports [`OrchestrationError::Cancelled`] even when
+    ///   the adapter returned an error, because that error is the refused work, not a service
+    ///   fault; the sticky pause is left untouched for the next start.
+    ///
+    /// # Errors
+    /// - Returns `Cancelled` after shutdown, otherwise the adapter's readiness failure.
+    fn revalidate_service_target(
+        &mut self,
+        target: &FrozenScanIdentity,
+    ) -> Result<(), OrchestrationError> {
+        let cancelled = Arc::clone(&self.shutdown_signal);
+        let result = self.adapter.revalidate_service(target, &cancelled);
+        cancellation_wins(&cancelled, result.map_err(OrchestrationError::Readiness))
     }
 
     /// Abort/recover any active item and persist the durability boundary for shutdown.
@@ -2360,13 +2396,16 @@ impl<A: OrchestrationAdapter + Send + 'static> PiScanSequentialRunner<A> {
     ///
     /// Details:
     /// - Cloning the handle never clones state or the adapter.
+    /// - The runner's sticky shutdown flag is the orchestrator's own, so revalidation and
+    ///   acquisition preview, which run before any item is registered, still see shutdown.
     #[must_use]
     pub fn new(orchestrator: PiScanOrchestrator<A>) -> Self {
+        let shutting_down = Arc::clone(&orchestrator.shutdown_signal);
         Self {
             orchestrator: Arc::new(Mutex::new(orchestrator)),
             active: Arc::new(Mutex::new(None)),
             pending_user_pauses: Arc::new(Mutex::new(VecDeque::new())),
-            shutting_down: Arc::new(AtomicBool::new(false)),
+            shutting_down,
         }
     }
 
@@ -3265,6 +3304,29 @@ fn save_consent_document(
     };
     save_versioned_state_atomic(&config.consent_path, &document)
         .map_err(|error| OrchestrationError::Persistence(error.to_string()))
+}
+
+/// What: Report cancellation instead of any result once the shutdown flag is set.
+///
+/// Inputs:
+/// - `cancelled`: Sticky shutdown flag the work ran under.
+/// - `result`: The work's own result.
+///
+/// Output:
+/// - `Err(Cancelled)` when the flag is set, otherwise `result` unchanged.
+///
+/// Details:
+/// - Mirrors execution, where a late receipt or a refused-seam error after cancellation is
+///   reported as cancelled rather than as a failure.
+fn cancellation_wins<T>(
+    cancelled: &AtomicBool,
+    result: Result<T, OrchestrationError>,
+) -> Result<T, OrchestrationError> {
+    if cancelled.load(Ordering::SeqCst) {
+        Err(OrchestrationError::Cancelled)
+    } else {
+        result
+    }
 }
 
 /// Return current Unix seconds, using zero only for a clock before the epoch.
