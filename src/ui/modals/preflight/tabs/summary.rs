@@ -223,6 +223,7 @@ fn render_incomplete_data_indicator(
     app: &AppState,
     items: &[PackageItem],
     dependency_info: &[DependencyInfo],
+    action: PreflightAction,
 ) -> Vec<Line<'static>> {
     let th = theme();
     let mut lines = Vec::new();
@@ -239,6 +240,7 @@ fn render_incomplete_data_indicator(
     // Check if deps data is incomplete for current items (when not resolving)
     let deps_resolving = app.preflight_deps_resolving || app.deps_resolving;
     let deps_incomplete = !deps_resolving
+        && action != PreflightAction::Remove
         && !item_names.is_empty()
         && packages_with_deps_count < items.len()
         && dependency_info.len() < items.len();
@@ -1335,6 +1337,7 @@ pub fn render_summary_tab(
         app,
         items,
         dependency_info,
+        action,
     ));
 
     match action {
@@ -1430,6 +1433,44 @@ mod tests {
         let (control, control_style) = super::get_dependent_summary(&app, 0, false, None, false);
         assert_eq!(control, NO_DEPENDENTS_EN);
         assert_eq!(control_style.fg, Some(th.green));
+    }
+
+    /// What: A finished removal analysis with no dependents shows no "still resolving" line.
+    ///
+    /// Inputs:
+    /// - Removal of one package, no dependency rows, nothing resolving.
+    ///
+    /// Output:
+    /// - No indicator lines.
+    ///
+    /// Details:
+    /// - Regression: the "fewer rows than packages" heuristic is meant for install
+    ///   dependencies; for a removal the rows are dependents, so zero rows kept
+    ///   "Data is still resolving" on screen forever.
+    #[test]
+    fn removal_without_dependents_is_not_resolving() {
+        let app = app_with_en_us();
+        let items = vec![crate::state::PackageItem {
+            name: "foo".to_string(),
+            version: "1.0-1".to_string(),
+            description: String::new(),
+            source: crate::state::Source::Official {
+                repo: "extra".to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        }];
+
+        let lines = super::render_incomplete_data_indicator(
+            &app,
+            &items,
+            &[],
+            crate::state::modal::PreflightAction::Remove,
+        );
+
+        assert!(lines.is_empty(), "{lines:?}");
     }
 
     /// What: Zero dependents while the analysis still runs is shown as pending, not as safe.
