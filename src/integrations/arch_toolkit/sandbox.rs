@@ -21,9 +21,9 @@ use super::ToolkitContext;
 /// Details:
 /// - `.SRCINFO` is fetched with toolkit's streamed 10 MiB bound; Pacsea retains cached/network
 ///   PKGBUILD fallback and never executes either document.
+/// - The installed/provided snapshot runs pacman, so it runs on the blocking pool.
 pub async fn resolve(context: &ToolkitContext, items: &[PackageItem]) -> Vec<SandboxInfo> {
-    let installed = crate::integrations::arch_toolkit::deps::installed_packages();
-    let provided = crate::integrations::arch_toolkit::deps::provided_packages(&installed);
+    let (installed, provided) = installed_snapshot().await;
     let mut futures = FuturesUnordered::new();
     for item in items
         .iter()
@@ -45,6 +45,33 @@ pub async fn resolve(context: &ToolkitContext, items: &[PackageItem]) -> Vec<San
     results
 }
 
+/// What: Collect installed package names and the virtual names they provide.
+///
+/// Inputs:
+/// - None; queries pacman.
+///
+/// Output:
+/// - `(installed, provided)`; both empty when pacman is unavailable or the worker fails.
+///
+/// Details:
+/// - Runs on `spawn_blocking` because both queries spawn pacman and wait for it, which must not
+///   stall the async executor.
+async fn installed_snapshot() -> (HashSet<String>, HashSet<String>) {
+    let snapshot = tokio::task::spawn_blocking(|| {
+        let installed = crate::integrations::arch_toolkit::deps::installed_packages();
+        let provided = crate::integrations::arch_toolkit::deps::provided_packages(&installed);
+        (installed, provided)
+    })
+    .await;
+    snapshot.unwrap_or_else(|error| {
+        tracing::warn!(
+            error = %error,
+            "installed package snapshot worker failed; sandbox analysis treats every dependency as missing"
+        );
+        (HashSet::new(), HashSet::new())
+    })
+}
+
 /// What: Analyze one AUR package with bounded metadata and fallback text.
 ///
 /// Inputs:
@@ -58,6 +85,7 @@ pub async fn resolve(context: &ToolkitContext, items: &[PackageItem]) -> Vec<San
 ///
 /// Details:
 /// - PKGBUILD content is passed only to deterministic parsers and is never sourced or executed.
+/// - Analysis can query pacman for providers, so it runs on the blocking pool.
 async fn analyze_package(
     context: ToolkitContext,
     package_name: String,
@@ -65,12 +93,29 @@ async fn analyze_package(
     provided: HashSet<String>,
 ) -> SandboxInfo {
     match arch_toolkit::deps::fetch_srcinfo(context.http_client(), &package_name).await {
-        Ok(srcinfo) => sandbox_info(arch_toolkit::sandbox::analyze_srcinfo(
-            &package_name,
-            &srcinfo,
-            &installed,
-            &provided,
-        )),
+        Ok(srcinfo) => {
+            let analyzed_name = package_name.clone();
+            let analysis = tokio::task::spawn_blocking(move || {
+                arch_toolkit::sandbox::analyze_srcinfo(
+                    &analyzed_name,
+                    &srcinfo,
+                    &installed,
+                    &provided,
+                )
+            })
+            .await;
+            match analysis {
+                Ok(info) => sandbox_info(info),
+                Err(error) => {
+                    tracing::warn!(
+                        package = %package_name,
+                        error = %error,
+                        ".SRCINFO analysis worker failed; retry the sandbox analysis"
+                    );
+                    empty_info(package_name)
+                }
+            }
+        }
         Err(srcinfo_error) => {
             tracing::debug!(
                 package = %package_name,
@@ -94,21 +139,21 @@ async fn analyze_package(
 ///
 /// Details:
 /// - Fetching remains in Pacsea so helper cache behavior is unchanged.
+/// - Fetch and analysis both run on the blocking pool.
 async fn analyze_pkgbuild_fallback(
     package_name: String,
     installed: HashSet<String>,
     provided: HashSet<String>,
 ) -> SandboxInfo {
     let fetch_name = package_name.clone();
-    match tokio::task::spawn_blocking(move || crate::logic::files::fetch_pkgbuild_sync(&fetch_name))
-        .await
+    match tokio::task::spawn_blocking(move || {
+        crate::logic::files::fetch_pkgbuild_sync(&fetch_name).map(|pkgbuild| {
+            arch_toolkit::sandbox::analyze_pkgbuild(&fetch_name, &pkgbuild, &installed, &provided)
+        })
+    })
+    .await
     {
-        Ok(Ok(pkgbuild)) => sandbox_info(arch_toolkit::sandbox::analyze_pkgbuild(
-            &package_name,
-            &pkgbuild,
-            &installed,
-            &provided,
-        )),
+        Ok(Ok(info)) => sandbox_info(info),
         Ok(Err(error)) => {
             tracing::warn!(
                 package = %package_name,
