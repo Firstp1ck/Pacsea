@@ -100,7 +100,7 @@ static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     );
     // Accept-Language header for completeness
     headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("en-US,en;q=0.5"));
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(30))
         // Firefox-like User-Agent with Pacsea identifier for transparency
@@ -108,9 +108,13 @@ static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
             "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0 Pacsea/{}",
             env!("CARGO_PKG_VERSION")
         ))
-        .default_headers(headers)
-        .build()
-        .expect("Failed to create HTTP client")
+        .default_headers(headers);
+    crate::util::network::apply_ip_preference(
+        builder,
+        crate::util::network::configured_ip_preference(),
+    )
+    .build()
+    .expect("Failed to create HTTP client")
 });
 
 /// What: Fetch recent Arch Linux news items with optional early date filtering.

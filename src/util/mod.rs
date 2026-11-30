@@ -8,6 +8,7 @@ pub mod clipboard;
 pub mod command;
 pub mod config;
 pub mod curl;
+pub mod network;
 pub mod pacman;
 pub mod srcinfo;
 
@@ -706,6 +707,7 @@ pub fn open_url(url: &str) {
 /// - Windows: Adds `-k` to skip SSL verification
 /// - Adds `--max-filesize 10485760` to cap response bodies at 10 MiB
 /// - Adds User-Agent header to avoid being blocked by APIs
+/// - Adds `--ipv4` or `--ipv6` when `network_ip_preference` is an only-mode
 /// - Appends `extra_args` and `url` at the end
 /// # Examples
 /// ```
@@ -772,6 +774,11 @@ pub fn curl_args(url: &str, extra_args: &[&str]) -> Vec<String> {
     // Add Accept-Language header for completeness
     args.push("-H".to_string());
     args.push("Accept-Language: en-US,en;q=0.5".to_string());
+
+    // Follow the configured address family so curl and reqwest connect the same way.
+    if let Some(flag) = network::curl_ip_flag(network::configured_ip_preference()) {
+        args.push(flag.to_string());
+    }
 
     // Add any extra arguments
     for arg in extra_args {

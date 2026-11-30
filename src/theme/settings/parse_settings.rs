@@ -477,6 +477,12 @@ fn parse_misc_settings(key: &str, val: &str, settings: &mut Settings) -> bool {
             }
             true
         }
+        "network_ip_preference" | "ip_preference" => {
+            if let Some(preference) = crate::util::network::IpPreference::from_config_key(val) {
+                settings.network_ip_preference = preference;
+            }
+            true
+        }
         "auth_mode" | "sudo_auth_mode" | "authentication_mode" => {
             if let Some(mode) = crate::logic::privilege::AuthMode::from_config_key(val) {
                 settings.auth_mode = mode;
@@ -587,5 +593,32 @@ mod tests {
         );
         assert_eq!(settings.selected_countries, "Switzerland, Germany");
         assert_eq!(settings.mirror_count, 7);
+    }
+
+    #[test]
+    /// What: Verify `network_ip_preference` parses known values and its alias.
+    ///
+    /// Inputs:
+    /// - Settings content with valid values, the `ip_preference` alias, and an invalid value.
+    ///
+    /// Output:
+    /// - Valid values apply; an invalid value keeps the previous policy.
+    ///
+    /// Details:
+    /// - The default is `system`, which keeps reqwest's own resolver.
+    fn parse_settings_network_ip_preference() {
+        use crate::util::network::IpPreference;
+        let path = Path::new("settings.conf");
+        let mut settings = Settings::default();
+        assert_eq!(settings.network_ip_preference, IpPreference::System);
+
+        parse_settings("network_ip_preference = prefer_ipv6\n", path, &mut settings);
+        assert_eq!(settings.network_ip_preference, IpPreference::PreferIpv6);
+
+        parse_settings("ip_preference = IPv4_Only\n", path, &mut settings);
+        assert_eq!(settings.network_ip_preference, IpPreference::Ipv4Only);
+
+        parse_settings("network_ip_preference = ipv7\n", path, &mut settings);
+        assert_eq!(settings.network_ip_preference, IpPreference::Ipv4Only);
     }
 }
