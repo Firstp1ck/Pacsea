@@ -12,7 +12,7 @@ use pacsea::logic::pi_scan::detectors::{
 };
 use pacsea::logic::pi_scan::identity::{
     AurRepoUrl, CommitOid, IdentityError, InstalledPackage, PackageBase, PackageName,
-    SplitPackageGroup, deduplicate_split_packages,
+    deduplicate_split_packages,
 };
 use pacsea::logic::pi_scan::manifest::{CanonicalManifest, ManifestEntry, normalize_manifest_path};
 use tempfile::tempdir;
@@ -253,7 +253,7 @@ fn test_backlog_ledger_queue_oldest_first_no_coalescing() {
     };
     let entry3 = LedgerCommitEntry {
         commit_oid: oid1.clone(), // Same OID inserted again as a distinct observed event
-        package_base: pkg.clone(),
+        package_base: pkg,
         observed_at_unix_ts: 110,
         relevance: CommitBuildRelevance::BuildRelevant,
     };
@@ -314,9 +314,8 @@ fn test_versioned_state_persistence_decoding_and_quarantine() {
     assert!(
         q_files[0]
             .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap()
+            .and_then(|name| name.to_str())
+            .expect("quarantine file name is UTF-8")
             .starts_with("baseline-")
     );
 
@@ -342,7 +341,7 @@ fn test_versioned_state_persistence_decoding_and_quarantine() {
         AcceptedBaselineEntry {
             package_base: PackageBase::new("yay").expect("base"),
             accepted_commit_oid: CommitOid::new("a".repeat(40)).expect("oid"),
-            accepted_at_unix_ts: 123456789,
+            accepted_at_unix_ts: 123_456_789,
             evidence_fingerprint: "fp".to_string(),
             notes: Some("accepted initial baseline".to_string()),
         },
@@ -407,7 +406,7 @@ fn test_canonical_manifest_sorting_and_hashing() {
         .expect("entry3");
 
     let manifest_a = CanonicalManifest::new(vec![entry1.clone(), entry2.clone(), entry3.clone()]);
-    let manifest_b = CanonicalManifest::new(vec![entry3.clone(), entry2.clone(), entry1.clone()]);
+    let manifest_b = CanonicalManifest::new(vec![entry3, entry2, entry1]);
 
     assert_eq!(manifest_a.entries.len(), 3);
     assert_eq!(manifest_a.entries[0].snapshot_category, "recipe");
@@ -452,7 +451,7 @@ fn test_deterministic_detectors() {
         Some(mock_pkgbuild.to_string())
     });
 
-    assert!(!findings.is_empty());
+    assert_ne!(findings.len(), 0);
 
     let curl_finding = findings
         .iter()

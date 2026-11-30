@@ -16,6 +16,8 @@ mod setup_wizard;
 mod ws10_network_signature;
 #[path = "pi_scan/ws1_acquisition.rs"]
 mod ws1_acquisition;
+#[path = "pi_scan/ws1_domain.rs"]
+mod ws1_domain;
 #[path = "pi_scan/ws4_tui.rs"]
 mod ws4_tui;
 #[path = "pi_scan/ws6_execution.rs"]
