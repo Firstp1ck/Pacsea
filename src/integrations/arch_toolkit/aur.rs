@@ -364,4 +364,192 @@ mod tests {
         assert_eq!(converted.description, "helper");
         assert_eq!(converted.repository, "AUR");
     }
+
+    /// Fixed AUR names for [`aur_selection_latency_probe`], so runs on `main` and on the branch
+    /// request the same packages. Taken from the AUR RPC `python-django` name search on
+    /// 2026-11-30 (`python-` alone is rejected with "Too many package results.").
+    const PROBE_NAMES: [&str; 60] = [
+        "python-django-admin-logs",
+        "python-django-auditlog",
+        "python-django-auth-ldap",
+        "python-django-axes",
+        "python-django-bootstrap4",
+        "python-django-braces",
+        "python-django-cachalot",
+        "python-django-cacheops",
+        "python-django-celery-beat",
+        "python-django-celery-beat-git",
+        "python-django-celery-results",
+        "python-django-channels",
+        "python-django-channels-redis",
+        "python-django-choices-field",
+        "python-django-cleanup",
+        "python-django-cms",
+        "python-django-colorfield",
+        "python-django-compression-middleware",
+        "python-django-constance",
+        "python-django-cors-headers",
+        "python-django-crontab",
+        "python-django-dbbackup-git",
+        "python-django-debug-toolbar-git",
+        "python-django-docs",
+        "python-django-dynamic-preferences",
+        "python-django-easy-thumbnails",
+        "python-django-etesync-journal",
+        "python-django-extra-views",
+        "python-django-fake-model",
+        "python-django-formtools",
+        "python-django-geojson",
+        "python-django-graphiql-debug-toolbar",
+        "python-django-haystack-git",
+        "python-django-hosts-git",
+        "python-django-html-utils",
+        "python-django-htmx",
+        "python-django-huey",
+        "python-django-icons",
+        "python-django-import-export-git",
+        "python-django-ipware",
+        "python-django-js-asset",
+        "python-django-js-asset-git",
+        "python-django-jsonfield",
+        "python-django-leaflet",
+        "python-django-location-field",
+        "python-django-lts",
+        "python-django-markdownify-git",
+        "python-django-markdownx-git",
+        "python-django-markupfield",
+        "python-django-measurement",
+        "python-django-model-utils",
+        "python-django-modeladmin-reorder",
+        "python-django-modelcluster",
+        "python-django-mptt",
+        "python-django-multiselectfield",
+        "python-django-oauth-toolkit",
+        "python-django-oscar",
+        "python-django-otp",
+        "python-django-paypal",
+        "python-django-pglocks",
+    ];
+
+    /// What: Return the value at percentile `pct` of sorted latencies.
+    ///
+    /// Inputs:
+    /// - `sorted`: Latencies in ascending order.
+    /// - `pct`: Percentile in `0..=100`.
+    ///
+    /// Output:
+    /// - Nearest-rank percentile, or zero for an empty slice.
+    ///
+    /// Details:
+    /// - Probe-only helper; precision beyond nearest rank is not needed for a manual comparison.
+    fn percentile(sorted: &[std::time::Duration], pct: usize) -> std::time::Duration {
+        if sorted.is_empty() {
+            return std::time::Duration::ZERO;
+        }
+        let rank = (pct * sorted.len()).div_ceil(100).clamp(1, sorted.len());
+        sorted[rank - 1]
+    }
+
+    /// What: Print p50, p95 and total for one probe phase.
+    ///
+    /// Inputs:
+    /// - `label`: Phase name.
+    /// - `samples`: Per-request or per-round latencies.
+    /// - `total`: Wall time of the phase.
+    ///
+    /// Output:
+    /// - One line on stdout.
+    ///
+    /// Details:
+    /// - Run with `--nocapture` to see it.
+    fn report_latency(
+        label: &str,
+        mut samples: Vec<std::time::Duration>,
+        total: std::time::Duration,
+    ) {
+        samples.sort_unstable();
+        println!(
+            "{label}: n={} p50={:?} p95={:?} total={total:?}",
+            samples.len(),
+            percentile(&samples, 50),
+            percentile(&samples, 95)
+        );
+    }
+
+    /// What: Live AUR latency probe for package selection and a details burst (wave 11 P12).
+    ///
+    /// Inputs:
+    /// - Live AUR network access; [`PROBE_NAMES`].
+    ///
+    /// Output:
+    /// - Prints p50/p95/total for (a) five selection rounds of details + comments + PKGBUILD and
+    ///   (b) a sequential 60-request details burst. Asserts nothing.
+    ///
+    /// Details:
+    /// - Ignored: it needs the network and its numbers depend on AUR load. Run the same commit's
+    ///   test on `main` (0.3.0) and on the branch within one hour, by exact name:
+    ///   `cargo test aur_selection_latency_probe -- --ignored --nocapture --test-threads=1`.
+    /// - Each phase uses a fresh `ToolkitContext`, and every round uses a different name, so no
+    ///   response is served from a cache.
+    #[tokio::test]
+    #[ignore = "live AUR latency probe; run manually with --ignored --nocapture"]
+    async fn aur_selection_latency_probe() {
+        let selection_context = super::ToolkitContext::new().expect("toolkit context");
+        let selection_start = std::time::Instant::now();
+        let mut rounds = Vec::new();
+        for name in PROBE_NAMES.iter().take(5) {
+            let round_start = std::time::Instant::now();
+            let item = PackageItem {
+                name: (*name).to_string(),
+                version: String::new(),
+                description: String::new(),
+                source: Source::Aur,
+                popularity: None,
+                out_of_date: None,
+                orphaned: false,
+            };
+            let details = super::details(&selection_context, item).await;
+            let comments = super::comments(&selection_context, name).await;
+            let pkgbuild = super::pkgbuild(&selection_context, name).await;
+            println!(
+                "selection {name}: details_ok={} comments_ok={} pkgbuild_ok={}",
+                details.is_ok(),
+                comments.is_ok(),
+                pkgbuild.is_ok()
+            );
+            rounds.push(round_start.elapsed());
+        }
+        report_latency(
+            "selection (details+comments+pkgbuild)",
+            rounds,
+            selection_start.elapsed(),
+        );
+
+        let burst_context = super::ToolkitContext::new().expect("toolkit context");
+        let burst_start = std::time::Instant::now();
+        let mut requests = Vec::new();
+        let mut failures = 0_usize;
+        for name in PROBE_NAMES {
+            let request_start = std::time::Instant::now();
+            let item = PackageItem {
+                name: name.to_string(),
+                version: String::new(),
+                description: String::new(),
+                source: Source::Aur,
+                popularity: None,
+                out_of_date: None,
+                orphaned: false,
+            };
+            if super::details(&burst_context, item).await.is_err() {
+                failures += 1;
+            }
+            requests.push(request_start.elapsed());
+        }
+        println!("details burst failures: {failures}");
+        report_latency(
+            "details burst (60 sequential)",
+            requests,
+            burst_start.elapsed(),
+        );
+    }
 }
