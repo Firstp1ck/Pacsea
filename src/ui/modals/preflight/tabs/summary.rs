@@ -40,8 +40,6 @@ impl IncompleteFlags {
     const PREFLIGHT_SANDBOX: u16 = 1 << 5;
     /// Flag indicating sandbox data is incomplete.
     const SANDBOX: u16 = 1 << 6;
-    /// Flag indicating dependencies are incomplete (alternative flag).
-    const DEPS_INCOMPLETE: u16 = 1 << 7;
     /// Flag to show dependencies indicator.
     const SHOW_DEPS_INDICATOR: u16 = 1 << 8;
     /// Flag to show files indicator.
@@ -115,7 +113,7 @@ fn log_incomplete_state(state: &IncompleteLogState) {
     if logger.should_log(state) {
         let flags = state.flags;
         tracing::debug!(
-            "[UI] render_incomplete_data_indicator: preflight_deps_resolving={}, deps_resolving={}, computed_deps_resolving={}, files_resolving={}/{}, sandbox_resolving={}/{}, deps_incomplete={}, items={}, packages_with_deps={}, dependency_info={}, show_deps_indicator={}, show_files_indicator={}, show_sandbox_indicator={}",
+            "[UI] render_incomplete_data_indicator: preflight_deps_resolving={}, deps_resolving={}, computed_deps_resolving={}, files_resolving={}/{}, sandbox_resolving={}/{}, items={}, packages_with_deps={}, dependency_info={}, show_deps_indicator={}, show_files_indicator={}, show_sandbox_indicator={}",
             flags.is_set(IncompleteFlags::PREFLIGHT_DEPS),
             flags.is_set(IncompleteFlags::DEPS),
             flags.is_set(IncompleteFlags::COMPUTED_DEPS),
@@ -123,7 +121,6 @@ fn log_incomplete_state(state: &IncompleteLogState) {
             flags.is_set(IncompleteFlags::FILES),
             flags.is_set(IncompleteFlags::PREFLIGHT_SANDBOX),
             flags.is_set(IncompleteFlags::SANDBOX),
-            flags.is_set(IncompleteFlags::DEPS_INCOMPLETE),
             state.item_count,
             state.packages_with_deps_count,
             state.dependency_info_count,
@@ -227,35 +224,20 @@ fn render_incomplete_data_indicator(
     let th = theme();
     let mut lines = Vec::new();
 
-    let item_names: std::collections::HashSet<String> =
-        items.iter().map(|i| i.name.clone()).collect();
-    let packages_with_deps: std::collections::HashSet<String> = dependency_info
+    let packages_with_deps_count = dependency_info
         .iter()
         .flat_map(|d| d.required_by.iter())
-        .cloned()
-        .collect();
-    let packages_with_deps_count = packages_with_deps.len();
+        .collect::<std::collections::HashSet<_>>()
+        .len();
 
-    // Check if deps data is incomplete for current items (when not resolving)
+    // A finished resolution is complete even with zero rows: a package without dependencies
+    // (install) or without dependents (removal) legitimately has none. Only a requested or
+    // running resolution counts as loading, matching the Deps tab status in the header.
     let deps_resolving = app.preflight_deps_resolving || app.deps_resolving;
-    let deps_incomplete = !deps_resolving
-        && !item_names.is_empty()
-        && packages_with_deps_count < items.len()
-        && dependency_info.len() < items.len();
-
-    // Check if we actually need to wait for data for the current items
-    // Only show loading indicator if:
-    // 1. Preflight-specific resolution is running (preflight_*_resolving), OR
-    // 2. Global resolution is running (files_resolving, deps_resolving, etc.)
-    // 3. We're missing data for current items (deps_incomplete heuristic)
+    let show_deps_indicator = deps_resolving || app.preflight_deps_items.is_some();
     let files_resolving = app.preflight_files_resolving || app.files_resolving;
     let sandbox_resolving = app.preflight_sandbox_resolving || app.sandbox_resolving;
-
-    // Show deps indicator when deps are resolving (matches render_deps_tab logic)
-    let show_deps_indicator = deps_resolving || (deps_incomplete && dependency_info.is_empty());
-    // Show files indicator when files are resolving (matches render_files_tab logic)
     let show_files_indicator = files_resolving;
-    // Show sandbox indicator when sandbox is resolving
     let show_sandbox_indicator = sandbox_resolving;
 
     let mut flags = IncompleteFlags::default();
@@ -275,7 +257,6 @@ fn render_incomplete_data_indicator(
         app.preflight_sandbox_resolving,
     );
     flags.set(IncompleteFlags::SANDBOX, app.sandbox_resolving);
-    flags.set(IncompleteFlags::DEPS_INCOMPLETE, deps_incomplete);
     flags.set(IncompleteFlags::SHOW_DEPS_INDICATOR, show_deps_indicator);
     flags.set(IncompleteFlags::SHOW_FILES_INDICATOR, show_files_indicator);
     flags.set(
@@ -290,8 +271,7 @@ fn render_incomplete_data_indicator(
         dependency_info_count: dependency_info.len(),
     });
 
-    let has_incomplete_data =
-        show_deps_indicator || show_files_indicator || show_sandbox_indicator || deps_incomplete;
+    let has_incomplete_data = show_deps_indicator || show_files_indicator || show_sandbox_indicator;
 
     if has_incomplete_data {
         let mut resolving_parts = Vec::new();
@@ -946,19 +926,36 @@ fn render_removal_plan(
 /// - `app`: Application state for i18n.
 /// - `dependent_count`: Number of dependent packages.
 /// - `allows_dependents`: Whether cascade mode allows dependents.
+/// - `deps_error`: Reverse-dependency analysis error, if the analysis failed.
+/// - `analysis_pending`: Whether the reverse-dependency analysis has not reported yet.
 ///
 /// Output:
 /// - Returns a tuple of (text, style).
 ///
 /// Details:
 /// - Determines summary message based on dependent count and cascade mode.
+/// - With no rows and an analysis error, shows the yellow "could not determine" text instead of
+///   the green "no dependents" (D3).
+/// - With no rows while the analysis is pending, shows the neutral "calculating" text.
 fn get_dependent_summary(
     app: &AppState,
     dependent_count: usize,
     allows_dependents: bool,
+    deps_error: Option<&String>,
+    analysis_pending: bool,
 ) -> (String, Style) {
     let th = theme();
-    if dependent_count == 0 {
+    if dependent_count == 0 && deps_error.is_some() {
+        (
+            i18n::t(app, "app.modals.preflight.summary.dependents_unknown"),
+            Style::default().fg(th.yellow),
+        )
+    } else if dependent_count == 0 && analysis_pending {
+        (
+            i18n::t(app, "app.modals.preflight.summary.calculating_reverse_deps"),
+            Style::default().fg(th.subtext1),
+        )
+    } else if dependent_count == 0 {
         (
             i18n::t(app, "app.modals.preflight.summary.no_dependents"),
             Style::default().fg(th.green),
@@ -990,6 +987,8 @@ fn get_dependent_summary(
 /// - `app`: Application state for i18n.
 /// - `dependent_count`: Number of dependent packages.
 /// - `allows_dependents`: Whether cascade mode allows dependents.
+/// - `deps_error`: Reverse-dependency analysis error, if the analysis failed.
+/// - `analysis_pending`: Whether the reverse-dependency analysis has not reported yet.
 ///
 /// Output:
 /// - Returns a vector of lines to render.
@@ -1000,9 +999,16 @@ fn render_dependent_summary(
     app: &AppState,
     dependent_count: usize,
     allows_dependents: bool,
+    deps_error: Option<&String>,
+    analysis_pending: bool,
 ) -> Vec<Line<'static>> {
-    let (summary_text, summary_style) =
-        get_dependent_summary(app, dependent_count, allows_dependents);
+    let (summary_text, summary_style) = get_dependent_summary(
+        app,
+        dependent_count,
+        allows_dependents,
+        deps_error,
+        analysis_pending,
+    );
     vec![
         Line::from(Span::styled(summary_text, summary_style)),
         Line::from(""),
@@ -1018,16 +1024,12 @@ fn render_dependent_summary(
 /// - Returns a vector of lines to render.
 ///
 /// Details:
-/// - Renders the impact overview or calculating message.
+/// - Renders nothing when no per-package counts are known: the dependency rows are already
+///   resolved at this point, so a "calculating" line would never go away.
 fn render_impact_overview(app: &AppState) -> Vec<Line<'static>> {
     let th = theme();
     let mut lines = Vec::new();
-    if app.remove_preflight_summary.is_empty() {
-        lines.push(Line::from(Span::styled(
-            i18n::t(app, "app.modals.preflight.summary.calculating_reverse_deps"),
-            Style::default().fg(th.subtext1),
-        )));
-    } else {
+    if !app.remove_preflight_summary.is_empty() {
         lines.push(Line::from(Span::styled(
             i18n::t(app, "app.modals.preflight.summary.removal_impact_overview"),
             Style::default()
@@ -1194,6 +1196,8 @@ fn render_cascade_footer(app: &AppState, allows_dependents: bool) -> Vec<Line<'s
 /// - `app`: Application state for i18n and data access.
 /// - `items`: Packages to remove.
 /// - `dependency_info`: Dependency information.
+/// - `deps_error`: Reverse-dependency analysis error, if the analysis failed.
+/// - `analysis_pending`: Whether the reverse-dependency analysis has not reported yet.
 /// - `cascade_mode`: Removal cascade mode.
 ///
 /// Output:
@@ -1206,6 +1210,8 @@ fn render_remove_action(
     app: &AppState,
     items: &[PackageItem],
     dependency_info: &[DependencyInfo],
+    deps_error: Option<&String>,
+    analysis_pending: bool,
     cascade_mode: CascadeMode,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
@@ -1235,6 +1241,8 @@ fn render_remove_action(
         app,
         dependent_count,
         ctx.allows_dependents,
+        deps_error,
+        analysis_pending,
     ));
 
     // Render dependent impact section if there are dependents
@@ -1266,6 +1274,7 @@ fn render_remove_action(
 /// - `conflicts_selected`: Selected index in the conflicts list (for navigation).
 /// - `header_chips`: Header chip data for risk level.
 /// - `dependency_info`: Dependency information.
+/// - `deps_error`: Reverse-dependency analysis error, if the analysis failed.
 /// - `cascade_mode`: Removal cascade mode.
 /// - `content_rect`: Content area rectangle.
 ///
@@ -1285,6 +1294,7 @@ pub fn render_summary_tab(
     summary: Option<&PreflightSummaryData>,
     header_chips: &PreflightHeaderChips,
     dependency_info: &[DependencyInfo],
+    deps_error: Option<&String>,
     cascade_mode: CascadeMode,
     _content_rect: Rect,
 ) -> Vec<Line<'static>> {
@@ -1317,10 +1327,15 @@ pub fn render_summary_tab(
             ));
         }
         PreflightAction::Remove => {
+            // The summary worker delivers the reverse analysis; until then, or while a retry
+            // runs, zero rows mean "unknown", not "no dependents".
+            let analysis_pending = summary.is_none() || app.preflight_deps_resolving;
             lines.extend(render_remove_action(
                 app,
                 items,
                 dependency_info,
+                deps_error,
+                analysis_pending,
                 cascade_mode,
             ));
         }
@@ -1344,4 +1359,154 @@ pub fn render_summary_tab(
     }
 
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    /// Shipped en-US text for `app.modals.preflight.summary.dependents_unknown`.
+    const DEPENDENTS_UNKNOWN_EN: &str = "Could not determine which installed packages depend on the removal list. pacman will still refuse unsafe removals.";
+    /// Shipped en-US text for `app.modals.preflight.summary.no_dependents`.
+    const NO_DEPENDENTS_EN: &str = "No installed packages depend on the removal list.";
+
+    /// What: Build an `AppState` with the shipped en-US translations loaded.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - Default `AppState` whose translation maps come from `config/locales/en-US.yml`.
+    ///
+    /// Details:
+    /// - Lets tests compare rendered text with literal strings instead of i18n keys.
+    fn app_with_en_us() -> crate::state::AppState {
+        let mut app = crate::state::AppState::default();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let translations =
+            crate::i18n::load_locale_file("en-US", &dir).expect("shipped en-US locale loads");
+        app.translations.clone_from(&translations);
+        app.translations_fallback = translations;
+        app
+    }
+
+    /// What: A failed reverse analysis is summarized as unknown, never as "no dependents".
+    ///
+    /// Inputs:
+    /// - Zero dependents with an analysis error; then zero dependents without one.
+    ///
+    /// Output:
+    /// - The `dependents_unknown` text in yellow; the control gives `no_dependents` in green.
+    ///
+    /// Details:
+    /// - Expected texts are the shipped en-US strings, not values computed by the renderer.
+    #[test]
+    fn dependent_summary_shows_unknown_state() {
+        let app = app_with_en_us();
+        let th = crate::theme::theme();
+        let error = "could not determine reverse dependencies: x".to_string();
+
+        let (text, style) = super::get_dependent_summary(&app, 0, false, Some(&error), false);
+        assert_eq!(text, DEPENDENTS_UNKNOWN_EN);
+        assert_eq!(style.fg, Some(th.yellow));
+
+        let (control, control_style) = super::get_dependent_summary(&app, 0, false, None, false);
+        assert_eq!(control, NO_DEPENDENTS_EN);
+        assert_eq!(control_style.fg, Some(th.green));
+    }
+
+    /// What: A finished resolution with no dependency rows shows no "still resolving" indicator.
+    ///
+    /// Inputs:
+    /// - One package, no dependency rows, nothing resolving, for install and for removal.
+    ///
+    /// Output:
+    /// - No indicator lines for either action.
+    ///
+    /// Details:
+    /// - Regression: a "fewer rows than packages" heuristic treated zero rows as missing
+    ///   data, so a package without dependencies (install) or without dependents (removal)
+    ///   kept "Data is still resolving" on screen forever.
+    #[test]
+    fn finished_resolution_without_rows_is_not_resolving() {
+        let app = app_with_en_us();
+        let items = vec![crate::state::PackageItem {
+            name: "foo".to_string(),
+            version: "1.0-1".to_string(),
+            description: String::new(),
+            source: crate::state::Source::Official {
+                repo: "extra".to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        }];
+
+        for action in [
+            crate::state::modal::PreflightAction::Install,
+            crate::state::modal::PreflightAction::Remove,
+        ] {
+            let lines = super::render_incomplete_data_indicator(&app, &items, &[]);
+            assert!(lines.is_empty(), "{action:?}: {lines:?}");
+        }
+    }
+
+    /// What: A requested or running dependency resolution shows the "resolving" indicator.
+    ///
+    /// Inputs:
+    /// - One package with no rows; each of the three loading signals set on its own.
+    ///
+    /// Output:
+    /// - A non-empty indicator for each signal.
+    ///
+    /// Details:
+    /// - Guards the other side of the fix above: dropping the heuristic must not hide
+    ///   real loading.
+    #[test]
+    fn requested_or_running_resolution_shows_indicator() {
+        let items = vec![crate::state::PackageItem {
+            name: "foo".to_string(),
+            version: "1.0-1".to_string(),
+            description: String::new(),
+            source: crate::state::Source::Aur,
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        }];
+        for signal in 0..3 {
+            let mut app = app_with_en_us();
+            match signal {
+                0 => app.preflight_deps_resolving = true,
+                1 => app.deps_resolving = true,
+                _ => {
+                    app.preflight_deps_items =
+                        Some((items.clone(), crate::state::modal::PreflightAction::Install));
+                }
+            }
+            let lines = super::render_incomplete_data_indicator(&app, &items, &[]);
+            assert!(
+                !lines.is_empty(),
+                "signal {signal} should show the indicator"
+            );
+        }
+    }
+
+    /// What: Zero dependents while the analysis still runs is shown as pending, not as safe.
+    ///
+    /// Inputs:
+    /// - Zero dependents, no error, analysis pending.
+    ///
+    /// Output:
+    /// - The shipped "Calculating reverse dependencies..." text in the neutral color.
+    ///
+    /// Details:
+    /// - Regression: the removal Summary said "No installed packages depend on the removal
+    ///   list." in green before the reverse analysis had produced any result.
+    #[test]
+    fn dependent_summary_shows_pending_state() {
+        let app = app_with_en_us();
+        let th = crate::theme::theme();
+
+        let (text, style) = super::get_dependent_summary(&app, 0, false, None, true);
+        assert_eq!(text, "Calculating reverse dependencies...");
+        assert_eq!(style.fg, Some(th.subtext1));
+    }
 }

@@ -4,20 +4,72 @@ use crate::integrations::arch_toolkit::ToolkitContext;
 use crate::logic::files::get_pkgbuild_from_cache;
 use crate::state::{PackageItem, Source};
 use crate::util::percent_encode;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Result type alias for PKGBUILD fetching operations.
 type Result<T> = super::Result<T>;
 
-/// Rate limiter for PKGBUILD requests to avoid overwhelming AUR servers.
+/// Rate limiter for official (GitLab) PKGBUILD requests.
 ///
-/// Tracks the timestamp of the last PKGBUILD request to enforce minimum intervals.
+/// Holds the start time reserved for the most recent request; it can lie in the future while
+/// earlier reservations are still waiting. AUR requests are spaced by arch-toolkit's own limiter.
 static PKGBUILD_RATE_LIMITER: Mutex<Option<Instant>> = Mutex::new(None);
-/// Minimum interval between PKGBUILD requests in milliseconds.
+/// Minimum interval between official PKGBUILD request starts.
 ///
 /// Reduced from 500ms to 200ms for faster preview operations.
-const PKGBUILD_MIN_INTERVAL_MS: u64 = 200;
+const PKGBUILD_MIN_INTERVAL: Duration = Duration::from_millis(200);
+
+/// What: Compute the start time for the next rate-limited request.
+///
+/// Inputs:
+/// - `last`: Start time reserved for the previous request (may be in the future).
+/// - `now`: Current time.
+/// - `interval`: Minimum spacing between request starts.
+///
+/// Output:
+/// - `max(now, last + interval)`, or `now` when `last + interval` overflows.
+///
+/// Details:
+/// - Chaining reservations keeps requests started at the same moment spaced by `interval`
+///   (150, 350, 550 ms for `last = now - 50ms`), the scheme arch-toolkit uses for AUR PKGBUILDs.
+fn reserve_slot(last: Instant, now: Instant, interval: Duration) -> Instant {
+    last.checked_add(interval).map_or(now, |next| next.max(now))
+}
+
+/// What: Reserve a start time for one PKGBUILD network request.
+///
+/// Inputs:
+/// - `limiter`: Shared reservation state.
+/// - `source`: Package source of the request.
+/// - `now`: Current time.
+///
+/// Output:
+/// - How long to wait before sending, or `None` to send immediately.
+///
+/// Details:
+/// - Only official packages (GitLab) are limited here; AUR requests return `None` without
+///   touching the limiter because arch-toolkit already spaces them.
+/// - A poisoned lock is recovered; the stored instant is always valid.
+fn reserve_pkgbuild_request(
+    limiter: &Mutex<Option<Instant>>,
+    source: &Source,
+    now: Instant,
+) -> Option<Duration> {
+    if !matches!(source, Source::Official { .. }) {
+        return None;
+    }
+    let slot = {
+        let mut last = limiter.lock().unwrap_or_else(PoisonError::into_inner);
+        let slot = last.map_or(now, |previous| {
+            reserve_slot(previous, now, PKGBUILD_MIN_INTERVAL)
+        });
+        *last = Some(slot);
+        slot
+    };
+    let delay = slot.saturating_duration_since(now);
+    (!delay.is_zero()).then_some(delay)
+}
 /// Extra curl flags for PKGBUILD HTTP fetches (override base connect timeout; cap total time).
 const PKGBUILD_CURL_EXTRA: &[&str] = &["--connect-timeout", "8", "--max-time", "10"];
 
@@ -32,11 +84,7 @@ const PKGBUILD_CURL_EXTRA: &[&str] = &["--connect-timeout", "8", "--max-time", "
 /// # Errors
 /// - Returns `Err` when network request fails (curl execution error)
 /// - Returns `Err` when PKGBUILD cannot be fetched from AUR or official GitLab repositories
-/// - Returns `Err` when rate limiting mutex is poisoned
 /// - Returns `Err` when task spawn fails
-///
-/// # Panics
-/// - Panics if the rate limiting mutex is poisoned
 ///
 /// Details:
 /// - First tries offline methods (yay/paru cache) for fast loading.
@@ -77,35 +125,15 @@ pub async fn fetch_pkgbuild_fast_with_context(
         return Ok(cached);
     }
 
-    // 2. Rate limiting: ensure minimum interval between requests
-    let delay = {
-        let mut last_request = PKGBUILD_RATE_LIMITER
-            .lock()
-            .expect("PKGBUILD rate limiter mutex poisoned");
-        if let Some(last) = *last_request {
-            let elapsed = last.elapsed();
-            if elapsed < Duration::from_millis(PKGBUILD_MIN_INTERVAL_MS) {
-                let delay = Duration::from_millis(PKGBUILD_MIN_INTERVAL_MS)
-                    .checked_sub(elapsed)
-                    .expect("elapsed should be less than PKGBUILD_MIN_INTERVAL_MS");
-                tracing::debug!(
-                    "Rate limiting PKGBUILD request for {}: waiting {:?}",
-                    name,
-                    delay
-                );
-                // Drop the guard before await
-                *last_request = Some(Instant::now());
-                Some(delay)
-            } else {
-                *last_request = Some(Instant::now());
-                None
-            }
-        } else {
-            *last_request = Some(Instant::now());
-            None
-        }
-    };
-    if let Some(delay) = delay {
+    // 2. Rate limiting: space official (GitLab) requests; AUR uses arch-toolkit's limiter
+    if let Some(delay) =
+        reserve_pkgbuild_request(&PKGBUILD_RATE_LIMITER, &item.source, Instant::now())
+    {
+        tracing::debug!(
+            "Rate limiting PKGBUILD request for {}: waiting {:?}",
+            name,
+            delay
+        );
         tokio::time::sleep(delay).await;
     }
 
@@ -145,6 +173,68 @@ pub async fn fetch_pkgbuild_fast_with_context(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What: Reservations taken at the same moment chain 200 ms apart.
+    ///
+    /// Inputs:
+    /// - `last = now - 50ms`, three reservations at the same `now`, each fed the previous slot.
+    /// - An already-future `last = now + 300ms`; an overflowing interval.
+    ///
+    /// Output:
+    /// - Delays 150, 350 and 550 ms; `now + 500ms`; the overflow falls back to `now`.
+    ///
+    /// Details:
+    /// - Reference case from arch-toolkit wave 6 (`WAVE_06` §6). The old formula derived the
+    ///   delay from `last.elapsed()`, which saturates once `last` is in the future (150, 200, 200).
+    #[test]
+    fn pkgbuild_reservations_chain() {
+        let now = Instant::now();
+        let interval = Duration::from_millis(200);
+        let last = now
+            .checked_sub(Duration::from_millis(50))
+            .expect("monotonic clock is past 50 ms");
+        let first = reserve_slot(last, now, interval);
+        let second = reserve_slot(first, now, interval);
+        let third = reserve_slot(second, now, interval);
+        let delays: Vec<u128> = [first, second, third]
+            .iter()
+            .map(|slot| slot.saturating_duration_since(now).as_millis())
+            .collect();
+        assert_eq!(delays, [150, 350, 550]);
+
+        let future = now + Duration::from_millis(300);
+        assert_eq!(
+            reserve_slot(future, now, interval),
+            now + Duration::from_millis(500)
+        );
+        assert_eq!(reserve_slot(now, now, Duration::MAX), now);
+    }
+
+    /// What: AUR PKGBUILD requests bypass Pacsea's limiter.
+    ///
+    /// Inputs:
+    /// - A fresh limiter and an AUR request; then an official request as control.
+    ///
+    /// Output:
+    /// - The AUR request waits for nothing and leaves the limiter untouched; the official request
+    ///   records its slot.
+    ///
+    /// Details:
+    /// - arch-toolkit's AUR PKGBUILD limiter already spaces AUR requests (wave 6).
+    #[test]
+    fn aur_pkgbuild_bypasses_pacsea_limiter() {
+        let limiter = Mutex::new(None);
+        let now = Instant::now();
+        assert_eq!(reserve_pkgbuild_request(&limiter, &Source::Aur, now), None);
+        assert_eq!(*limiter.lock().expect("limiter lock"), None);
+
+        let official = Source::Official {
+            repo: "extra".to_string(),
+            arch: "x86_64".to_string(),
+        };
+        assert_eq!(reserve_pkgbuild_request(&limiter, &official, now), None);
+        assert_eq!(*limiter.lock().expect("limiter lock"), Some(now));
+    }
 
     #[tokio::test]
     #[ignore = "Only run when explicitly mentioned"]

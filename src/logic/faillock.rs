@@ -168,29 +168,10 @@ pub fn check_faillock_status(username: &str) -> Result<FaillockStatus, String> {
                 // Extract first 19 characters which should be "YYYY-MM-DD HH:MM:SS"
                 if trimmed.len() >= 19 {
                     let timestamp_str = &trimmed[0..19];
-                    if let Ok(dt) =
-                        chrono::NaiveDateTime::parse_from_str(timestamp_str, "%Y-%m-%d %H:%M:%S")
+                    if let Some(timestamp) =
+                        parse_faillock_timestamp(timestamp_str, &jiff::tz::TimeZone::system())
                     {
-                        // Faillock timestamps are in local time, so we need to convert them properly
-                        // First, assume the timestamp is in local timezone
-                        let local_dt = dt.and_local_timezone(chrono::Local);
-                        // Get the single valid timezone conversion (or use UTC as fallback)
-                        let dt_utc = local_dt.single().map_or_else(
-                            || dt.and_utc(),
-                            |dt_local| dt_local.with_timezone(&chrono::Utc),
-                        );
-                        // Convert chrono DateTime to SystemTime
-                        let unix_timestamp = dt_utc.timestamp();
-                        if unix_timestamp >= 0
-                            && let Some(st) = std::time::SystemTime::UNIX_EPOCH.checked_add(
-                                std::time::Duration::from_secs(
-                                    u64::try_from(unix_timestamp).unwrap_or(0),
-                                ),
-                            )
-                        {
-                            // Keep the most recent timestamp (faillock shows oldest first, so last one is newest)
-                            most_recent_timestamp = Some(st);
-                        }
+                        most_recent_timestamp = Some(timestamp);
                     }
                 }
             }
@@ -222,6 +203,34 @@ pub fn check_faillock_status(username: &str) -> Result<FaillockStatus, String> {
         lockout_duration_minutes: config.fail_interval,
         last_failed_timestamp: most_recent_timestamp,
     })
+}
+
+/// What: Convert a faillock wall-clock timestamp to a system instant.
+///
+/// Inputs:
+/// - `value`: Timestamp in the persisted faillock format `YYYY-MM-DD HH:MM:SS`.
+/// - `zone`: Local time zone used by faillock.
+///
+/// Output:
+/// - A nonnegative system timestamp, or `None` for invalid or out-of-range input.
+///
+/// Details:
+/// - Keeps the existing UTC fallback for ambiguous and nonexistent local times.
+fn parse_faillock_timestamp(
+    value: &str,
+    zone: &jiff::tz::TimeZone,
+) -> Option<std::time::SystemTime> {
+    let dt = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", value).ok()?;
+    let timestamp = zone
+        .to_ambiguous_timestamp(dt)
+        .unambiguous()
+        .or_else(|_| {
+            dt.to_zoned_datetime(jiff::tz::TimeZone::UTC)
+                .map(|utc| utc.timestamp())
+        })
+        .ok()?;
+    let seconds = u64::try_from(timestamp.as_second()).ok()?;
+    std::time::SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(seconds))
 }
 
 /// What: Parse faillock configuration from `/etc/security/faillock.conf`.
@@ -395,6 +404,38 @@ pub fn get_lockout_info(username: &str) -> (bool, Option<std::time::SystemTime>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What: Preserve faillock's local timestamp and UTC fallback behavior.
+    ///
+    /// Inputs: Fixed offsets and New York DST gap/fold dates from 2024.
+    /// Output: Exact system instants, or no timestamp for invalid input.
+    /// Details: Uses explicit zones and expected UTC dates, independent of host configuration.
+    #[test]
+    fn faillock_timestamp_preserves_local_time_and_dst_fallback() {
+        let zone = jiff::tz::TimeZone::fixed(jiff::tz::Offset::constant(2));
+        let expected = "2024-03-01T10:34:56Z"
+            .parse::<jiff::Timestamp>()
+            .expect("instant");
+        assert_eq!(
+            parse_faillock_timestamp("2024-03-01 12:34:56", &zone),
+            Some(expected.try_into().expect("system timestamp"))
+        );
+        let ny = jiff::tz::TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").expect("fixed DST rules");
+        for (input, expected) in [
+            ("2024-03-10 02:30:00", "2024-03-10T02:30:00Z"),
+            ("2024-11-03 01:30:00", "2024-11-03T01:30:00Z"),
+            ("2024-07-01 12:00:00", "2024-07-01T16:00:00Z"),
+        ] {
+            let expected = expected.parse::<jiff::Timestamp>().expect("instant");
+            assert_eq!(
+                parse_faillock_timestamp(input, &ny),
+                Some(expected.try_into().expect("system timestamp"))
+            );
+        }
+        assert_eq!(parse_faillock_timestamp("invalid", &zone), None);
+        assert_eq!(parse_faillock_timestamp("1969-01-01 00:00:00", &zone), None);
+    }
+
     use std::fs;
     use std::io::Write;
 

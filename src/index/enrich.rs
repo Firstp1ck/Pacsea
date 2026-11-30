@@ -63,8 +63,7 @@ pub fn request_enrich_for(
             return;
         }
         // Batch -Si queries
-        let mut desc_map: std::collections::HashMap<String, (String, String, String, String)> =
-            std::collections::HashMap::new(); // name -> (desc, arch, repo, version)
+        let mut blocks = SiBlocks::default();
         for chunk in names_to_fetch.chunks(BATCH) {
             let args_owned: Vec<String> = std::iter::once("-Si".to_string())
                 .chain(chunk.iter().cloned())
@@ -75,69 +74,16 @@ pub fn request_enrich_for(
             })
             .await;
             let Ok(Ok(out)) = block else { continue };
-            // Parse blocks
-            let mut cur_name: Option<String> = None;
-            let mut cur_desc: Option<String> = None;
-            let mut cur_arch: Option<String> = None;
-            let mut cur_repo: Option<String> = None;
-            let mut cur_ver: Option<String> = None;
-            #[allow(clippy::collection_is_never_read)]
-            let mut _cur_packager: Option<String> = None;
-            for line in out.lines().chain(std::iter::once("")) {
-                let line = line.trim_end();
-                if line.is_empty() {
-                    if let Some(n) = cur_name.take() {
-                        let d = cur_desc.take().unwrap_or_default();
-                        let a = cur_arch.take().unwrap_or_default();
-                        let r = cur_repo.take().unwrap_or_default();
-                        let v = cur_ver.take().unwrap_or_default();
-
-                        desc_map.insert(n, (d, a, r, v));
-                    }
-                    continue;
-                }
-                if let Some((k, v)) = line.split_once(':') {
-                    let key = k.trim();
-                    let val = v.trim();
-                    match key {
-                        "Name" => cur_name = Some(val.to_string()),
-                        "Description" => cur_desc = Some(val.to_string()),
-                        "Architecture" => cur_arch = Some(val.to_string()),
-                        "Repository" => cur_repo = Some(val.to_string()),
-                        "Packager" => _cur_packager = Some(val.to_string()),
-                        "Version" => cur_ver = Some(val.to_string()),
-                        _ => {}
-                    }
-                }
+            for info in parse_si_output(&out) {
+                blocks.insert(info);
             }
         }
-        if desc_map.is_empty() {
+        if blocks.is_empty() {
             return;
         }
-        // Update index entries
-        let mut index_dirty = false;
-        if let Ok(mut g) = idx().write() {
-            for p in &mut g.pkgs {
-                if let Some((d, a, r, v)) = desc_map.get(&p.name) {
-                    if p.description.is_empty() && !d.is_empty() {
-                        p.description.clone_from(d);
-                        index_dirty = true;
-                    }
-                    if !a.is_empty() && p.arch != *a {
-                        p.arch.clone_from(a);
-                        index_dirty = true;
-                    }
-                    if !r.is_empty() && p.repo != *r {
-                        p.repo.clone_from(r);
-                        index_dirty = true;
-                    }
-                    if !v.is_empty() && p.version != *v {
-                        p.version.clone_from(v);
-                        index_dirty = true;
-                    }
-                }
-            }
-        }
+        let index_dirty = idx()
+            .write()
+            .is_ok_and(|mut g| apply_si_blocks(&mut g.pkgs, &blocks));
         if index_dirty {
             save_to_disk(&persist_path);
             let _ = notify_tx.send(());
@@ -145,8 +91,204 @@ pub fn request_enrich_for(
     });
 }
 
+/// One package block from `pacman -Si` output.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct SiInfo {
+    /// Package name (`Name`).
+    name: String,
+    /// Repository the block came from (`Repository`).
+    repo: String,
+    /// Package description (`Description`).
+    description: String,
+    /// Package architecture (`Architecture`).
+    arch: String,
+    /// Full package version (`Version`).
+    version: String,
+}
+
+/// `pacman -Si` blocks indexed by repository and name.
+#[derive(Debug, Default)]
+struct SiBlocks {
+    /// Block for each `(repo, name)` pair.
+    by_repo_and_name: std::collections::HashMap<(String, String), SiInfo>,
+    /// First block printed for each name, i.e. the repository pacman resolves the name to.
+    first_by_name: std::collections::HashMap<String, SiInfo>,
+}
+
+impl SiBlocks {
+    /// What: Record one `-Si` block.
+    ///
+    /// Inputs:
+    /// - `info`: Parsed block.
+    ///
+    /// Output:
+    /// - None; the block is stored under its repository and, if first for its name, by name.
+    ///
+    /// Details:
+    /// - pacman prints repositories in `pacman.conf` order, so the first block per name is the
+    ///   one a plain `pacman -S name` installs.
+    fn insert(&mut self, info: SiInfo) {
+        self.first_by_name
+            .entry(info.name.clone())
+            .or_insert_with(|| info.clone());
+        self.by_repo_and_name
+            .insert((info.repo.clone(), info.name.clone()), info);
+    }
+
+    /// What: Report whether no block was recorded.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - `true` when nothing was parsed.
+    ///
+    /// Details:
+    /// - Lets the caller skip taking the index write lock.
+    fn is_empty(&self) -> bool {
+        self.first_by_name.is_empty()
+    }
+
+    /// What: Find the block that describes an index row.
+    ///
+    /// Inputs:
+    /// - `pkg`: Index row.
+    ///
+    /// Output:
+    /// - The block from the row's own repository, or the first block for rows without one.
+    ///
+    /// Details:
+    /// - A row never takes data from another repository's package of the same name.
+    fn for_row(&self, pkg: &OfficialPkg) -> Option<&SiInfo> {
+        if pkg.repo.is_empty() {
+            self.first_by_name.get(&pkg.name)
+        } else {
+            self.by_repo_and_name
+                .get(&(pkg.repo.clone(), pkg.name.clone()))
+        }
+    }
+}
+
+/// What: Parse `pacman -Si` output into package blocks.
+///
+/// Inputs:
+/// - `out`: Raw stdout of `pacman -Si name...`.
+///
+/// Output:
+/// - One `SiInfo` per block that has a `Name`, in output order.
+///
+/// Details:
+/// - Blocks are separated by blank lines; unknown keys are ignored.
+fn parse_si_output(out: &str) -> Vec<SiInfo> {
+    let mut blocks = Vec::new();
+    let mut cur = SiInfo::default();
+    for line in out.lines().chain(std::iter::once("")) {
+        let line = line.trim_end();
+        if line.is_empty() {
+            let info = std::mem::take(&mut cur);
+            if !info.name.is_empty() {
+                blocks.push(info);
+            }
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim().to_string();
+        match key.trim() {
+            "Name" => cur.name = value,
+            "Description" => cur.description = value,
+            "Architecture" => cur.arch = value,
+            "Repository" => cur.repo = value,
+            "Version" => cur.version = value,
+            _ => {}
+        }
+    }
+    blocks
+}
+
+/// What: Merge `-Si` blocks into index rows.
+///
+/// Inputs:
+/// - `pkgs`: Index rows to update in place.
+/// - `blocks`: Parsed `-Si` blocks.
+///
+/// Output:
+/// - `true` when any row changed.
+///
+/// Details:
+/// - Fills an empty description; replaces architecture, repository and version with non-empty
+///   values from the matching block.
+fn apply_si_blocks(pkgs: &mut [OfficialPkg], blocks: &SiBlocks) -> bool {
+    let mut changed = false;
+    for pkg in pkgs {
+        let Some(info) = blocks.for_row(pkg) else {
+            continue;
+        };
+        if pkg.description.is_empty() && !info.description.is_empty() {
+            pkg.description.clone_from(&info.description);
+            changed = true;
+        }
+        for (field, value) in [
+            (&mut pkg.arch, &info.arch),
+            (&mut pkg.repo, &info.repo),
+            (&mut pkg.version, &info.version),
+        ] {
+            if !value.is_empty() && *field != *value {
+                field.clone_from(value);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_os = "windows"))]
+    /// What: Put a fake `pacman` script first on `PATH`.
+    ///
+    /// Inputs:
+    /// - `body`: Bash script body for the fake `pacman`.
+    ///
+    /// Output:
+    /// - `(root, old_path)`: the temp directory to remove and the `PATH` to restore.
+    ///
+    /// Details:
+    /// - Callers hold `global_test_mutex_lock` because `PATH` is process-wide.
+    fn install_fake_pacman(body: &str) -> (std::path::PathBuf, String) {
+        // Fake pacman -Si output via PATH shim
+        let old_path = std::env::var("PATH").unwrap_or_default();
+        let mut root = std::env::temp_dir();
+        root.push(format!(
+            "pacsea_fake_pacman_si_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("System time is before UNIX epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).expect("Failed to create test root directory");
+        let mut bin = root.clone();
+        bin.push("bin");
+        std::fs::create_dir_all(&bin).expect("Failed to create test bin directory");
+        let mut script = bin.clone();
+        script.push("pacman");
+        std::fs::write(&script, body).expect("Failed to write test pacman script");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perm = std::fs::metadata(&script)
+                .expect("Failed to read test pacman script metadata")
+                .permissions();
+            perm.set_mode(0o755);
+            std::fs::set_permissions(&script, perm)
+                .expect("Failed to set test pacman script permissions");
+        }
+        let new_path = format!("{}:{old_path}", bin.to_string_lossy());
+        unsafe { std::env::set_var("PATH", &new_path) };
+        (root, old_path)
+    }
+
     #[tokio::test]
     /// What: Skip enrichment when no package names are provided.
     ///
@@ -256,23 +398,6 @@ mod tests {
             }];
             g.rebuild_name_index();
         }
-        // Fake pacman -Si output via PATH shim
-        let old_path = std::env::var("PATH").unwrap_or_default();
-        let mut root = std::env::temp_dir();
-        root.push(format!(
-            "pacsea_fake_pacman_si_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("System time is before UNIX epoch")
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).expect("Failed to create test root directory");
-        let mut bin = root.clone();
-        bin.push("bin");
-        std::fs::create_dir_all(&bin).expect("Failed to create test bin directory");
-        let mut script = bin.clone();
-        script.push("pacman");
         let body = r#"#!/usr/bin/env bash
 set -e
 if [[ "$1" == "-Si" ]]; then
@@ -294,19 +419,7 @@ EOF
 fi
 exit 0
 "#;
-        std::fs::write(&script, body).expect("Failed to write test pacman script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perm = std::fs::metadata(&script)
-                .expect("Failed to read test pacman script metadata")
-                .permissions();
-            perm.set_mode(0o755);
-            std::fs::set_permissions(&script, perm)
-                .expect("Failed to set test pacman script permissions");
-        }
-        let new_path = format!("{}:{old_path}", bin.to_string_lossy());
-        unsafe { std::env::set_var("PATH", &new_path) };
+        let (root, old_path) = install_fake_pacman(body);
 
         // Temp file for persistence
         let mut path: std::path::PathBuf = std::env::temp_dir();
@@ -343,5 +456,95 @@ exit 0
         unsafe { std::env::set_var("PATH", &old_path) };
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    /// What: A package name in two repositories keeps each row's own repository and version.
+    ///
+    /// Inputs:
+    /// - Index rows `aalocal/nano` and `core/nano` without descriptions; a fake `pacman -Si`
+    ///   printing the `aalocal` block (99.0-1) before the `core` block (9.3-1).
+    ///
+    /// Output:
+    /// - The `aalocal` row keeps repo `aalocal`, version 99.0-1 and its description; the `core`
+    ///   row gets the `core` values.
+    ///
+    /// Details:
+    /// - Regression: the `-Si` map was keyed by name, so the last block overwrote every row with
+    ///   that name and the `aalocal` row turned into `core` 9.3-1.
+    async fn enrich_keeps_repository_of_duplicate_names() {
+        let _guard = crate::global_test_mutex_lock();
+        if let Ok(mut g) = crate::index::idx().write() {
+            g.pkgs = ["aalocal", "core"]
+                .into_iter()
+                .map(|repo| crate::index::OfficialPkg {
+                    name: "nano".to_string(),
+                    repo: repo.to_string(),
+                    arch: String::new(),
+                    version: String::new(),
+                    description: String::new(),
+                })
+                .collect();
+            g.rebuild_name_index();
+        }
+        let (root, old_path) = install_fake_pacman(
+            r#"#!/usr/bin/env bash
+if [[ "$1" == "-Si" ]]; then
+  cat <<EOF
+Repository      : aalocal
+Name            : nano
+Version         : 99.0-1
+Description     : local nano
+Architecture    : any
+
+Repository      : core
+Name            : nano
+Version         : 9.3-1
+Description     : Pico editor clone with enhancements
+Architecture    : x86_64
+EOF
+fi
+exit 0
+"#,
+        );
+        let mut path = std::env::temp_dir();
+        path.push(format!("pacsea_enrich_dup_{}.json", std::process::id()));
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        super::request_enrich_for(path.clone(), tx, vec!["nano".into()]);
+        let notified = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .ok()
+            .flatten()
+            .is_some();
+        unsafe { std::env::set_var("PATH", &old_path) };
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(notified);
+
+        let rows: Vec<(String, String, String)> = crate::index::idx()
+            .read()
+            .expect("index lock")
+            .pkgs
+            .iter()
+            .map(|p| (p.repo.clone(), p.version.clone(), p.description.clone()))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "aalocal".to_string(),
+                    "99.0-1".to_string(),
+                    "local nano".to_string()
+                ),
+                (
+                    "core".to_string(),
+                    "9.3-1".to_string(),
+                    "Pico editor clone with enhancements".to_string()
+                ),
+            ]
+        );
     }
 }

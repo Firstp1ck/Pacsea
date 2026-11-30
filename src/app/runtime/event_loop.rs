@@ -607,8 +607,8 @@ async fn process_channel_messages(app: &mut AppState, channels: &mut Channels) -
             handle_add_batch(app, channels, first);
             false
         }
-        Some(deps) = channels.deps_res_rx.recv() => {
-            handle_dependency_result(app, &deps, &channels.tick_tx);
+        Some(result) = channels.deps_res_rx.recv() => {
+            handle_dependency_result(app, &result, &channels.tick_tx);
             false
         }
         Some(files) = channels.files_res_rx.recv() => {
@@ -3627,9 +3627,11 @@ fn trigger_startup_news_fetch(channels: &Channels, app: &mut AppState) {
                 // Filter by max age days
                 let filtered: Vec<crate::state::types::NewsFeedItem> =
                     if let Some(max_days) = prefs.startup_news_max_age_days {
-                        let cutoff_date = chrono::Utc::now()
-                            .checked_sub_signed(chrono::Duration::days(i64::from(max_days)))
-                            .map(|dt| dt.format("%Y-%m-%d").to_string());
+                        let cutoff_date = jiff::Timestamp::now()
+                            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+                            .checked_sub(jiff::Span::new().days(i64::from(max_days)))
+                            .ok()
+                            .map(|dt| dt.date().to_string());
                         #[allow(clippy::unnecessary_map_or)]
                         let filtered_items = source_filtered
                             .into_iter()

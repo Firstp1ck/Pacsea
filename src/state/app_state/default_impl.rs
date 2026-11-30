@@ -80,7 +80,9 @@ impl Default for AppState {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         // Save current timestamp for next startup
-        let current_timestamp = chrono::Local::now().format("%Y%m%d:%H%M%S").to_string();
+        let current_timestamp = jiff::ZonedDateTime::now()
+            .strftime("%Y%m%d:%H%M%S")
+            .to_string();
         let _ = std::fs::write(&last_startup_path, &current_timestamp);
         tracing::info!(
             previous = ?last_startup_timestamp,
@@ -713,6 +715,7 @@ impl Default for AppState {
             remove_preflight_summary,
             remove_cascade_mode,
             deps_resolving,
+            deps_requests_in_flight: 0,
             deps_cache_path,
             deps_cache_dirty,
             install_list_files,

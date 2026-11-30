@@ -319,6 +319,7 @@ mod tests {
             "news_unread_symbol",
             "preferred_terminal",
             "privilege_tool",
+            "network_ip_preference",
         ]
         .into_iter()
         .collect()
@@ -501,6 +502,10 @@ mod tests {
         assert_eq!(
             loaded.privilege_mode, defaults.privilege_mode,
             "privilege_mode should match default"
+        );
+        assert_eq!(
+            loaded.network_ip_preference, defaults.network_ip_preference,
+            "network_ip_preference should match default"
         );
     }
 

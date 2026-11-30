@@ -1157,6 +1157,9 @@ en-US:
           auth_mode:
             label: "Authentication mode"
             summary: "How Pacsea handles privilege auth (prompt / passwordless / interactive)."
+          network_ip_preference:
+            label: "Network IP preference"
+            summary: "Address family for AUR and other downloads (system / prefer IPv6 / IPv6 only / IPv4 only)."
           selected_countries:
             label: "Mirror countries"
             summary: "Comma-separated list of countries used for mirror selection."
@@ -1887,6 +1890,7 @@ en-US:
           removal_plan_preview: "Removal plan preview"
           dry_run_prefix: "DRY RUN: {}"
           no_dependents: "No installed packages depend on the removal list."
+          dependents_unknown: "Could not determine which installed packages depend on the removal list. pacman will still refuse unsafe removals."
           cascade_will_include: "Cascade will include {} dependent package(s)."
           dependents_block_removal: "{} dependent package(s) currently block removal."
           calculating_reverse_deps: "Calculating reverse dependencies..."

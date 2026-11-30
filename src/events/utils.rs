@@ -155,8 +155,9 @@ pub fn find_in_install(app: &mut AppState, forward: bool) {
 /// Input: `app` mutable application state; `details_tx` channel for details requests
 /// Output: No return value; uses cache or sends a details request
 ///
-/// Details: If details for the selected item exist in the cache, they are applied immediately;
-/// otherwise, the item is sent over `details_tx` to be fetched asynchronously.
+/// Details: Focuses the pane on the selected row and shows its placeholder first. If details
+/// for the selected item exist in the cache, they are applied immediately; otherwise, the item
+/// is sent over `details_tx` to be fetched asynchronously.
 pub fn refresh_selected_details(
     app: &mut AppState,
     details_tx: &mpsc::UnboundedSender<PackageItem>,
@@ -164,7 +165,11 @@ pub fn refresh_selected_details(
     if let Some(item) = app.results.get(app.selected).cloned() {
         // Reset scroll when package changes
         app.details_scroll = 0;
-        if let Some(cached) = app.details_cache.get(&item.name).cloned() {
+        // The pane may still show another pane's package with the same name; refocus and
+        // show this row first so the details-update guard accepts this row's answer.
+        app.details_focus = Some(item.name.clone());
+        crate::logic::selection::show_details_placeholder(app, &item);
+        if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
             app.details = cached;
         } else {
             let _ = details_tx.send(item);
@@ -524,21 +529,9 @@ pub fn refresh_install_details(
         app.details_focus = Some(item.name.clone());
 
         // Provide an immediate placeholder reflecting the selection
-        app.details.name.clone_from(&item.name);
-        app.details.version.clone_from(&item.version);
-        app.details.description.clear();
-        match &item.source {
-            crate::state::Source::Official { repo, arch } => {
-                app.details.repository.clone_from(repo);
-                app.details.architecture.clone_from(arch);
-            }
-            crate::state::Source::Aur => {
-                app.details.repository = "AUR".to_string();
-                app.details.architecture = "any".to_string();
-            }
-        }
+        crate::logic::selection::show_details_placeholder(app, &item);
 
-        if let Some(cached) = app.details_cache.get(&item.name).cloned() {
+        if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
             app.details = cached;
         } else {
             let _ = details_tx.send(item);
@@ -564,20 +557,8 @@ pub fn refresh_remove_details(app: &mut AppState, details_tx: &mpsc::UnboundedSe
         // Reset scroll when package changes
         app.details_scroll = 0;
         app.details_focus = Some(item.name.clone());
-        app.details.name.clone_from(&item.name);
-        app.details.version.clone_from(&item.version);
-        app.details.description.clear();
-        match &item.source {
-            crate::state::Source::Official { repo, arch } => {
-                app.details.repository.clone_from(repo);
-                app.details.architecture.clone_from(arch);
-            }
-            crate::state::Source::Aur => {
-                app.details.repository = "AUR".to_string();
-                app.details.architecture = "any".to_string();
-            }
-        }
-        if let Some(cached) = app.details_cache.get(&item.name).cloned() {
+        crate::logic::selection::show_details_placeholder(app, &item);
+        if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
             app.details = cached;
         } else {
             let _ = details_tx.send(item);
@@ -606,20 +587,8 @@ pub fn refresh_downgrade_details(
         // Reset scroll when package changes
         app.details_scroll = 0;
         app.details_focus = Some(item.name.clone());
-        app.details.name.clone_from(&item.name);
-        app.details.version.clone_from(&item.version);
-        app.details.description.clear();
-        match &item.source {
-            crate::state::Source::Official { repo, arch } => {
-                app.details.repository.clone_from(repo);
-                app.details.architecture.clone_from(arch);
-            }
-            crate::state::Source::Aur => {
-                app.details.repository = "AUR".to_string();
-                app.details.architecture = "any".to_string();
-            }
-        }
-        if let Some(cached) = app.details_cache.get(&item.name).cloned() {
+        crate::logic::selection::show_details_placeholder(app, &item);
+        if let Some(cached) = crate::logic::selection::cached_details_for(app, &item) {
             app.details = cached;
         } else {
             let _ = details_tx.send(item);

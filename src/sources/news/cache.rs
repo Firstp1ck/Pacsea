@@ -79,7 +79,7 @@ pub fn load_article_entry_from_disk_cache(url: &str) -> Option<ArticleDiskCacheE
     let content = std::fs::read_to_string(&path).ok()?;
     let cache: HashMap<String, ArticleDiskCacheEntry> = serde_json::from_str(&content).ok()?;
     let entry = cache.get(url)?.clone();
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let age = now - entry.saved_at;
     let ttl = article_disk_cache_ttl_seconds();
     if age < ttl {
@@ -131,7 +131,7 @@ pub fn save_article_to_disk_cache(
         url.to_string(),
         ArticleDiskCacheEntry {
             content: content.to_string(),
-            saved_at: chrono::Utc::now().timestamp(),
+            saved_at: jiff::Timestamp::now().as_second(),
             etag,
             last_modified,
         },

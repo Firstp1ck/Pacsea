@@ -85,7 +85,6 @@ fn build_preflight_content_lines(
         header_chips: fields.header_chips,
         items: fields.items,
         summary: fields.summary.as_ref().map(AsRef::as_ref),
-        dependency_info: fields.dependency_info,
         file_info: fields.file_info,
         services_loaded: *fields.services_loaded,
         sandbox_info: fields.sandbox_info,

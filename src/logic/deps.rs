@@ -22,6 +22,9 @@ pub struct ReverseDependencyReport {
     pub dependencies: Vec<DependencyInfo>,
     /// Per-root direct and transitive dependency counts.
     pub summaries: Vec<ReverseRootSummary>,
+    /// Set when the analysis could not run; the dependency rows are then empty and must not be
+    /// read as "no dependents".
+    pub error: Option<String>,
 }
 
 /// What: Resolve direct dependencies for selected packages through arch-toolkit.
@@ -122,13 +125,13 @@ pub fn is_package_installed_or_provided<S: BuildHasher>(
     crate::integrations::arch_toolkit::deps::is_installed_or_provided(name, installed, provided)
 }
 
-/// What: Query one installed package version through arch-toolkit.
+/// What: Query the full installed version of one package through arch-toolkit.
 ///
 /// Inputs:
 /// - `name`: Package name.
 ///
 /// Output:
-/// - Installed version or a user-facing string error.
+/// - Installed full version (`[epoch:]pkgver-pkgrel`) or a user-facing string error.
 ///
 /// # Errors
 ///
@@ -138,6 +141,25 @@ pub fn is_package_installed_or_provided<S: BuildHasher>(
 /// - Preserves the pre-migration result shape used by preflight call sites.
 pub fn get_installed_version(name: &str) -> Result<String, String> {
     crate::integrations::arch_toolkit::deps::installed_version(name)
+}
+
+/// What: Decide whether a target version differs from the installed version.
+///
+/// Inputs:
+/// - `target`: Full version offered by the repository or AUR (`[epoch:]pkgver-pkgrel`).
+/// - `installed`: Full installed version from [`get_installed_version`].
+///
+/// Output:
+/// - `true` when `target` is non-empty and differs from `installed`.
+///
+/// Details:
+/// - Both sides must be full versions, so pkgrel-only (`1.2-1` -> `1.2-2`) and epoch-only
+///   changes count as updates.
+/// - Any difference counts, including a downgrade, matching the former `!=` semantics
+///   (wave 11 OPEN-4).
+#[must_use]
+pub fn has_version_update(target: &str, installed: &str) -> bool {
+    !target.is_empty() && target != installed
 }
 
 /// What: Evaluate a pacman-style version requirement through arch-toolkit.
@@ -188,6 +210,34 @@ pub fn get_installed_required_by(name: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    /// What: Pkgrel-only and epoch-only changes count as updates.
+    ///
+    /// Inputs:
+    /// - `("1.2-2", "1.2-1")`, `("1:1.2-1", "1.2-1")`, `("1.2-1", "1.2-1")`, `("", "1.2-1")`.
+    ///
+    /// Output:
+    /// - `true, true, false, false`.
+    ///
+    /// Details:
+    /// - Reference: `vercmp 1.2-2 1.2-1` = 1 and `vercmp 1:1.2-1 1.2-1` = 1 (pacman), so both
+    ///   targets are newer; equal versions and an unknown target are not updates.
+    #[test]
+    fn has_version_update_detects_pkgrel_and_epoch() {
+        let cases = [
+            ("1.2-2", "1.2-1", true),
+            ("1:1.2-1", "1.2-1", true),
+            ("1.2-1", "1.2-1", false),
+            ("", "1.2-1", false),
+        ];
+        for (target, installed, expected) in cases {
+            assert_eq!(
+                super::has_version_update(target, installed),
+                expected,
+                "target {target} vs installed {installed}"
+            );
+        }
+    }
+
     /// What: Verify empty dependency input remains a deterministic no-op.
     ///
     /// Inputs:

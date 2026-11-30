@@ -262,6 +262,17 @@ use_passwordless_sudo = false\n\
 # Note: doas does not support in-app password prompts; the terminal handles password entry.\n\
 privilege_tool = auto\n\
 \n\
+# Network IP preference\n\
+# Which address family Pacsea uses for AUR, news and other downloads.\n\
+# Allowed values: system | prefer_ipv6 | ipv6_only | ipv4_only\n\
+# - system (default): use the order the system resolver returns (see /etc/gai.conf)\n\
+# - prefer_ipv6: try IPv6 first and fall back to IPv4 (use this when a server refuses your IPv4 address)\n\
+# - ipv6_only: resolve host names to IPv6 addresses only\n\
+# - ipv4_only: resolve host names to IPv4 addresses only\n\
+# The only-modes do not apply to a proxy or URL given as a literal IP address.\n\
+# Changes apply after restarting Pacsea.\n\
+network_ip_preference = system\n\
+\n\
 # Authentication mode\n\
 # How Pacsea handles authentication before privileged operations (works with both sudo and doas).\n\
 # Allowed values: prompt | passwordless_only | interactive\n\

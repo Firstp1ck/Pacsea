@@ -786,6 +786,11 @@ pub struct AppState {
     pub remove_cascade_mode: CascadeMode,
     /// Whether dependency resolution is currently in progress.
     pub deps_resolving: bool,
+    /// Dependency requests sent to the worker and not yet answered.
+    ///
+    /// The worker answers every request exactly once (a panic sends an empty result), and
+    /// answers can arrive out of order, so `deps_resolving` may clear only when this is zero.
+    pub deps_requests_in_flight: usize,
     /// Path where the dependency cache is persisted as JSON.
     pub deps_cache_path: PathBuf,
     /// Dirty flag indicating `install_list_deps` needs to be saved.

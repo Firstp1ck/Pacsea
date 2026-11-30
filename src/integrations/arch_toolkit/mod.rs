@@ -49,7 +49,26 @@ impl ToolkitContext {
     /// Details:
     /// - AUR operations use a 10-second timeout with retries and toolkit caching disabled.
     /// - Other toolkit network operations use a 30-second caller-owned client.
+    /// - Both clients follow the `network_ip_preference` setting.
     pub fn new() -> Result<Self, ToolkitContextError> {
+        Self::with_ip_preference(crate::util::network::configured_ip_preference())
+    }
+
+    /// What: Build the arch-toolkit clients for an explicit address-family policy.
+    ///
+    /// Inputs:
+    /// - `ip_preference`: Address-family policy applied to every client.
+    ///
+    /// Output:
+    /// - A configured context or an actionable construction error.
+    ///
+    /// Details:
+    /// - The AUR client receives a Pacsea-built reqwest client, because arch-toolkit
+    ///   would otherwise build one with the system resolver order.
+    pub fn with_ip_preference(
+        ip_preference: crate::util::network::IpPreference,
+    ) -> Result<Self, ToolkitContextError> {
+        use crate::util::network::apply_ip_preference;
         let user_agent = format!("Pacsea/{}", env!("CARGO_PKG_VERSION"));
         let retry_policy = RetryPolicy {
             enabled: false,
@@ -60,9 +79,22 @@ impl ToolkitContext {
             retry_pkgbuild: false,
             ..RetryPolicy::default()
         };
+        let aur_http_client = apply_ip_preference(
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .user_agent(&user_agent),
+            ip_preference,
+        )
+        .build()
+        .map_err(|error| {
+            ToolkitContextError(format!(
+                "failed to initialize AUR HTTP client: {error}; check TLS and proxy configuration"
+            ))
+        })?;
         let aur_client = ArchClient::builder()
             .timeout(Duration::from_secs(10))
             .user_agent(&user_agent)
+            .http_client(aur_http_client)
             .retry_policy(retry_policy)
             .build()
             .map_err(|error| {
@@ -70,10 +102,13 @@ impl ToolkitContext {
                     "failed to initialize arch-toolkit AUR client: {error}; check TLS and proxy configuration"
                 ))
             })?;
-        let http_client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .user_agent(user_agent)
-            .build()
+        let http_client = apply_ip_preference(
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .user_agent(user_agent),
+            ip_preference,
+        )
+        .build()
             .map_err(|error| {
                 ToolkitContextError(format!(
                     "failed to initialize arch-toolkit HTTP client: {error}; check TLS and proxy configuration"
@@ -166,5 +201,32 @@ mod tests {
             context.aur_client(),
             clone.aur_client()
         ));
+    }
+
+    /// What: Verify the context builds for every address-family policy.
+    ///
+    /// Inputs:
+    /// - Each `IpPreference` variant.
+    ///
+    /// Output:
+    /// - A constructed context for each policy.
+    ///
+    /// Details:
+    /// - Non-system policies install a custom resolver on both clients; construction
+    ///   must not fail or perform network requests.
+    #[test]
+    fn toolkit_context_constructs_for_every_ip_preference() {
+        use crate::util::network::IpPreference;
+        for preference in [
+            IpPreference::System,
+            IpPreference::PreferIpv6,
+            IpPreference::Ipv6Only,
+            IpPreference::Ipv4Only,
+        ] {
+            assert!(
+                super::ToolkitContext::with_ip_preference(preference).is_ok(),
+                "context should construct for {preference}"
+            );
+        }
     }
 }

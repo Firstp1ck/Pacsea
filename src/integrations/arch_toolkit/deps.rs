@@ -47,19 +47,27 @@ pub fn resolve_dependencies(items: &[PackageItem]) -> Vec<DependencyInfo> {
 ///
 /// Details:
 /// - Pacsea retains its report type for modal and cache compatibility.
+/// - A failed analysis returns empty rows with `error` set, so callers can show "could not
+///   determine" instead of "no dependents" (D3).
 pub fn resolve_reverse_dependencies(items: &[PackageItem]) -> ReverseDependencyReport {
     let packages: Vec<arch_toolkit::PackageRef> = items.iter().map(package_ref).collect();
     match arch_toolkit::ReverseDependencyAnalyzer::new().analyze(&packages) {
         Ok(report) => ReverseDependencyReport {
             dependencies: report.dependents.into_iter().map(dependency).collect(),
             summaries: report.summaries.into_iter().map(reverse_summary).collect(),
+            error: None,
         },
         Err(error) => {
             tracing::warn!(
                 error = %error,
                 "arch-toolkit reverse dependency analysis failed; verify pacman is available"
             );
-            ReverseDependencyReport::default()
+            ReverseDependencyReport {
+                error: Some(format!(
+                    "could not determine reverse dependencies: {error}; verify that pacman works (pacman -Qi <package>) and retry"
+                )),
+                ..Default::default()
+            }
         }
     }
 }
@@ -134,12 +142,13 @@ pub fn is_installed_or_provided<S: BuildHasher>(
 /// - `name`: Package name.
 ///
 /// Output:
-/// - Installed version or actionable string error.
+/// - Installed full version (`[epoch:]pkgver-pkgrel`) or actionable string error.
 ///
 /// Details:
-/// - Preserves the former Pacsea `Result<String, String>` surface.
+/// - Preserves the former Pacsea `Result<String, String>` surface; since arch-toolkit 0.4.0 the
+///   pkgrel is kept, so callers compare full versions.
 pub fn installed_version(name: &str) -> Result<String, String> {
-    arch_toolkit::deps::get_installed_version(name).map_err(|error| error.to_string())
+    arch_toolkit::deps::get_installed_full_version(name).map_err(|error| error.to_string())
 }
 
 /// What: Evaluate an Arch package version requirement through arch-toolkit.
@@ -297,6 +306,68 @@ fn reverse_summary(value: arch_toolkit::ReverseDependencySummary) -> ReverseRoot
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+
+    /// What: A failed reverse analysis is reported as an error, not as zero dependents.
+    ///
+    /// Inputs:
+    /// - Fake `pacman` that prints `error: could not open database` and exits 1 for every call.
+    /// - Removal target `foo`.
+    ///
+    /// Output:
+    /// - `report.error` is set and no dependency rows are returned (D3).
+    ///
+    /// Details:
+    /// - arch-toolkit 0.4.0 returns `Err` from `analyze` here; 0.3.0 returned `Ok` with zero
+    ///   dependents.
+    #[cfg(unix)]
+    #[test]
+    fn reverse_analysis_failure_sets_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let _guard = crate::global_test_mutex_lock();
+        let old_path = std::env::var("PATH").unwrap_or_default();
+        let root = std::env::temp_dir().join(format!(
+            "pacsea_fake_pacman_reverse_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("System time is before UNIX epoch")
+                .as_nanos()
+        ));
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).expect("create fake bin dir");
+        let script = bin.join("pacman");
+        std::fs::write(
+            &script,
+            "#!/usr/bin/env bash\necho 'error: could not open database' >&2\nexit 1\n",
+        )
+        .expect("write fake pacman");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake pacman");
+        unsafe { std::env::set_var("PATH", format!("{}:{old_path}", bin.display())) };
+
+        let item = crate::state::PackageItem {
+            name: "foo".to_string(),
+            version: "1.0-1".to_string(),
+            description: String::new(),
+            source: crate::state::Source::Official {
+                repo: "extra".to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        };
+        let report = super::resolve_reverse_dependencies(&[item]);
+
+        unsafe { std::env::set_var("PATH", &old_path) };
+        let _ = std::fs::remove_dir_all(&root);
+        let error = report.error.expect("failed analysis must set error");
+        assert!(
+            error.starts_with("could not determine reverse dependencies"),
+            "{error}"
+        );
+        assert!(report.dependencies.is_empty());
+    }
 
     /// What: Verify supplied virtual providers are honored without host state.
     ///

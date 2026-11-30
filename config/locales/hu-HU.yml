@@ -1148,6 +1148,9 @@ hu-HU:
           auth_mode:
             label: "Authentication mode" # TODO: translate to Hungarian
             summary: "How Pacsea handles privilege auth (prompt / passwordless / interactive)." # TODO: translate to Hungarian
+          network_ip_preference:
+            label: "Network IP preference" # TODO: translate to Hungarian
+            summary: "Address family for AUR and other downloads (system / prefer IPv6 / IPv6 only / IPv4 only)." # TODO: translate to Hungarian
           selected_countries:
             label: "Mirror countries" # TODO: translate to Hungarian
             summary: "Comma-separated list of countries used for mirror selection." # TODO: translate to Hungarian
@@ -1891,6 +1894,7 @@ hu-HU:
           removal_plan_preview: "Eltávolítási terv előnézete"
           dry_run_prefix: "PRÓBAFUTTATÁS: {}"
           no_dependents: "Nincsenek telepített csomagok, amelyek függnének az eltávolítási listától."
+          dependents_unknown: "Could not determine which installed packages depend on the removal list. pacman will still refuse unsafe removals."
           cascade_will_include: "A lépcsőzetes eltávolítás {} függőségi csomagot is tartalmazni fog."
           dependents_block_removal: "{} függőségi csomag jelenleg blokkolja az eltávolítást."
           calculating_reverse_deps: "Fordított függőségek kiszámítása…"

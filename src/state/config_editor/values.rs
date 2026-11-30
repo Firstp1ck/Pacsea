@@ -60,6 +60,9 @@ fn settings_value(entry: &EditableSetting, s: &crate::theme::Settings) -> String
         "use_passwordless_sudo" => bool_to_canonical(s.use_passwordless_sudo).to_string(),
         "auth_mode" => s.auth_mode.as_config_key().to_string(),
 
+        // Network
+        "network_ip_preference" => s.network_ip_preference.as_config_key().to_string(),
+
         // Mirrors
         "selected_countries" => s.selected_countries.clone(),
 

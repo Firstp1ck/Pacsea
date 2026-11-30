@@ -34,7 +34,48 @@ pub async fn search(context: &ToolkitContext, query: &str) -> Result<Vec<Package
                 .filter_map(package_item)
                 .collect()
         })
-        .map_err(|error| format!("AUR search unavailable: {error}; check the network and retry"))
+        .map_err(|error| search_error_message(&error))
+}
+
+/// What: Build the user-facing message for a failed AUR request.
+///
+/// Inputs:
+/// - `operation`: Message prefix naming the failed operation (for example
+///   `AUR package details unavailable for paru`).
+/// - `error`: Toolkit error.
+///
+/// Output:
+/// - `"{operation}: {server text}"` for an AUR RPC rejection, otherwise
+///   `"{operation}: {error}; check the network and retry"`.
+///
+/// Details:
+/// - Since arch-toolkit 0.4.0 an RPC rejection (for example "Too many package results.") arrives
+///   as `Error::Parse` carrying the server's message; telling the user to check the network
+///   would be wrong there. Every other variant keeps the network hint (D2).
+fn aur_error_message(operation: &str, error: &arch_toolkit::Error) -> String {
+    match error {
+        arch_toolkit::Error::Parse(message) => format!("{operation}: {message}"),
+        _ => format!("{operation}: {error}; check the network and retry"),
+    }
+}
+
+/// What: Build the user-facing message for a failed AUR search.
+///
+/// Inputs:
+/// - `error`: Toolkit error.
+///
+/// Output:
+/// - [`aur_error_message`] text; RPC rejections additionally suggest a more specific query.
+///
+/// Details:
+/// - The usual rejection for searches is "Too many package results." for short queries.
+fn search_error_message(error: &arch_toolkit::Error) -> String {
+    let message = aur_error_message("AUR search unavailable", error);
+    if matches!(error, arch_toolkit::Error::Parse(_)) {
+        format!("{message}; use a longer or more specific query")
+    } else {
+        message
+    }
 }
 
 /// What: Fetch one AUR package detail record through arch-toolkit.
@@ -58,9 +99,9 @@ pub async fn details(
         .info(&[item.name.as_str()])
         .await
         .map_err(|error| {
-            format!(
-                "AUR package details unavailable for {}: {error}; check the network and retry",
-                item.name
+            aur_error_message(
+                &format!("AUR package details unavailable for {}", item.name),
+                &error,
             )
         })?;
     let Some(details) = records.into_iter().next() else {
@@ -228,6 +269,47 @@ fn comment(comment: arch_toolkit::AurComment) -> AurComment {
 mod tests {
     use crate::state::{PackageItem, Source};
 
+    /// What: AUR RPC rejections show the server text instead of a network hint.
+    ///
+    /// Inputs:
+    /// - `Error::Parse` with arch-toolkit's rejection text for "Too many package results.".
+    /// - `Error::RateLimited` as an example of every other variant.
+    ///
+    /// Output:
+    /// - The rejection keeps the server text without "check the network"; the other variant
+    ///   keeps "check the network"; the details message keeps the prefix the event loop matches.
+    ///
+    /// Details:
+    /// - `app/runtime/event_loop.rs` suppresses the alert by matching
+    ///   `"AUR package details unavailable for"`.
+    #[test]
+    fn aur_error_message_uses_server_text_for_rpc_rejection() {
+        let rejection = arch_toolkit::Error::Parse(
+            "AUR search for query 'py' was rejected by the AUR RPC: Too many package results."
+                .to_string(),
+        );
+        let search = super::search_error_message(&rejection);
+        assert!(search.contains("Too many package results."), "{search}");
+        assert!(!search.contains("check the network"), "{search}");
+        assert!(
+            search.ends_with("use a longer or more specific query"),
+            "{search}"
+        );
+
+        let other = arch_toolkit::Error::RateLimited { retry_after: None };
+        let search_other = super::search_error_message(&other);
+        assert!(search_other.contains("check the network"), "{search_other}");
+        assert!(
+            !search_other.contains("more specific query"),
+            "{search_other}"
+        );
+
+        let details =
+            super::aur_error_message("AUR package details unavailable for paru", &rejection);
+        assert!(details.starts_with("AUR package details unavailable for paru"));
+        assert!(!details.contains("check the network"), "{details}");
+    }
+
     /// What: Verify toolkit AUR search rows preserve Pacsea status fields.
     ///
     /// Inputs:
@@ -240,15 +322,12 @@ mod tests {
     /// - Protects the UI sorting and status badge contract during conversion.
     #[test]
     fn converts_aur_search_row() {
-        let package = arch_toolkit::AurPackage {
-            name: "paru".to_string(),
-            version: "2.0".to_string(),
-            description: "helper".to_string(),
-            popularity: Some(3.5),
-            out_of_date: Some(42),
-            orphaned: true,
-            maintainer: None,
-        };
+        let package = arch_toolkit::AurPackage::new("paru")
+            .with_version("2.0")
+            .with_description("helper")
+            .with_popularity(Some(3.5))
+            .with_out_of_date(Some(42))
+            .with_orphaned(true);
         let item = super::package_item(package).expect("named row should convert");
         assert_eq!(item.name, "paru");
         assert!(matches!(item.source, Source::Aur));
@@ -284,5 +363,193 @@ mod tests {
         assert_eq!(converted.version, "2.0");
         assert_eq!(converted.description, "helper");
         assert_eq!(converted.repository, "AUR");
+    }
+
+    /// Fixed AUR names for [`aur_selection_latency_probe`], so runs on `main` and on the branch
+    /// request the same packages. Taken from the AUR RPC `python-django` name search on
+    /// 2026-11-30 (`python-` alone is rejected with "Too many package results.").
+    const PROBE_NAMES: [&str; 60] = [
+        "python-django-admin-logs",
+        "python-django-auditlog",
+        "python-django-auth-ldap",
+        "python-django-axes",
+        "python-django-bootstrap4",
+        "python-django-braces",
+        "python-django-cachalot",
+        "python-django-cacheops",
+        "python-django-celery-beat",
+        "python-django-celery-beat-git",
+        "python-django-celery-results",
+        "python-django-channels",
+        "python-django-channels-redis",
+        "python-django-choices-field",
+        "python-django-cleanup",
+        "python-django-cms",
+        "python-django-colorfield",
+        "python-django-compression-middleware",
+        "python-django-constance",
+        "python-django-cors-headers",
+        "python-django-crontab",
+        "python-django-dbbackup-git",
+        "python-django-debug-toolbar-git",
+        "python-django-docs",
+        "python-django-dynamic-preferences",
+        "python-django-easy-thumbnails",
+        "python-django-etesync-journal",
+        "python-django-extra-views",
+        "python-django-fake-model",
+        "python-django-formtools",
+        "python-django-geojson",
+        "python-django-graphiql-debug-toolbar",
+        "python-django-haystack-git",
+        "python-django-hosts-git",
+        "python-django-html-utils",
+        "python-django-htmx",
+        "python-django-huey",
+        "python-django-icons",
+        "python-django-import-export-git",
+        "python-django-ipware",
+        "python-django-js-asset",
+        "python-django-js-asset-git",
+        "python-django-jsonfield",
+        "python-django-leaflet",
+        "python-django-location-field",
+        "python-django-lts",
+        "python-django-markdownify-git",
+        "python-django-markdownx-git",
+        "python-django-markupfield",
+        "python-django-measurement",
+        "python-django-model-utils",
+        "python-django-modeladmin-reorder",
+        "python-django-modelcluster",
+        "python-django-mptt",
+        "python-django-multiselectfield",
+        "python-django-oauth-toolkit",
+        "python-django-oscar",
+        "python-django-otp",
+        "python-django-paypal",
+        "python-django-pglocks",
+    ];
+
+    /// What: Return the value at percentile `pct` of sorted latencies.
+    ///
+    /// Inputs:
+    /// - `sorted`: Latencies in ascending order.
+    /// - `pct`: Percentile in `0..=100`.
+    ///
+    /// Output:
+    /// - Nearest-rank percentile, or zero for an empty slice.
+    ///
+    /// Details:
+    /// - Probe-only helper; precision beyond nearest rank is not needed for a manual comparison.
+    fn percentile(sorted: &[std::time::Duration], pct: usize) -> std::time::Duration {
+        if sorted.is_empty() {
+            return std::time::Duration::ZERO;
+        }
+        let rank = (pct * sorted.len()).div_ceil(100).clamp(1, sorted.len());
+        sorted[rank - 1]
+    }
+
+    /// What: Print p50, p95 and total for one probe phase.
+    ///
+    /// Inputs:
+    /// - `label`: Phase name.
+    /// - `samples`: Per-request or per-round latencies.
+    /// - `total`: Wall time of the phase.
+    ///
+    /// Output:
+    /// - One line on stdout.
+    ///
+    /// Details:
+    /// - Run with `--nocapture` to see it.
+    fn report_latency(
+        label: &str,
+        mut samples: Vec<std::time::Duration>,
+        total: std::time::Duration,
+    ) {
+        samples.sort_unstable();
+        println!(
+            "{label}: n={} p50={:?} p95={:?} total={total:?}",
+            samples.len(),
+            percentile(&samples, 50),
+            percentile(&samples, 95)
+        );
+    }
+
+    /// What: Live AUR latency probe for package selection and a details burst (wave 11 P12).
+    ///
+    /// Inputs:
+    /// - Live AUR network access; [`PROBE_NAMES`].
+    ///
+    /// Output:
+    /// - Prints p50/p95/total for (a) five selection rounds of details + comments + PKGBUILD and
+    ///   (b) a sequential 60-request details burst. Asserts nothing.
+    ///
+    /// Details:
+    /// - Ignored: it needs the network and its numbers depend on AUR load. Run the same commit's
+    ///   test on `main` (0.3.0) and on the branch within one hour, by exact name:
+    ///   `cargo test aur_selection_latency_probe -- --ignored --nocapture --test-threads=1`.
+    /// - Each phase uses a fresh `ToolkitContext`, and every round uses a different name, so no
+    ///   response is served from a cache.
+    #[tokio::test]
+    #[ignore = "live AUR latency probe; run manually with --ignored --nocapture"]
+    async fn aur_selection_latency_probe() {
+        let selection_context = super::ToolkitContext::new().expect("toolkit context");
+        let selection_start = std::time::Instant::now();
+        let mut rounds = Vec::new();
+        for name in PROBE_NAMES.iter().take(5) {
+            let round_start = std::time::Instant::now();
+            let item = PackageItem {
+                name: (*name).to_string(),
+                version: String::new(),
+                description: String::new(),
+                source: Source::Aur,
+                popularity: None,
+                out_of_date: None,
+                orphaned: false,
+            };
+            let details = super::details(&selection_context, item).await;
+            let comments = super::comments(&selection_context, name).await;
+            let pkgbuild = super::pkgbuild(&selection_context, name).await;
+            println!(
+                "selection {name}: details_ok={} comments_ok={} pkgbuild_ok={}",
+                details.is_ok(),
+                comments.is_ok(),
+                pkgbuild.is_ok()
+            );
+            rounds.push(round_start.elapsed());
+        }
+        report_latency(
+            "selection (details+comments+pkgbuild)",
+            rounds,
+            selection_start.elapsed(),
+        );
+
+        let burst_context = super::ToolkitContext::new().expect("toolkit context");
+        let burst_start = std::time::Instant::now();
+        let mut requests = Vec::new();
+        let mut failures = 0_usize;
+        for name in PROBE_NAMES {
+            let request_start = std::time::Instant::now();
+            let item = PackageItem {
+                name: name.to_string(),
+                version: String::new(),
+                description: String::new(),
+                source: Source::Aur,
+                popularity: None,
+                out_of_date: None,
+                orphaned: false,
+            };
+            if super::details(&burst_context, item).await.is_err() {
+                failures += 1;
+            }
+            requests.push(request_start.elapsed());
+        }
+        println!("details burst failures: {failures}");
+        report_latency(
+            "details burst (60 sequential)",
+            requests,
+            burst_start.elapsed(),
+        );
     }
 }

@@ -326,65 +326,116 @@ pub fn add_virustotal_scan(cmds: &mut Vec<String>) {
         "echo -e '\\033[1;34m[🔬] VirusTotal hash lookups (requires VT_API_KEY env var)\\033[0m'"
             .to_string(),
     );
-    cmds.push(
-        concat!(
-            "if [ \"${PACSEA_SCAN_DO_VIRUSTOTAL:-1}\" = \"1\" ]; then ",
-            "if [ -z \"${VT_API_KEY:-}\" ]; then ",
-            "  cfg=\"${XDG_CONFIG_HOME:-$HOME/.config}/pacsea/settings.conf\"; ",
-            "  if [ -f \"$cfg\" ]; then ",
-            "    VT_API_KEY=\"$(awk -F= '/^[[:space:]]*virustotal_api_key[[:space:]]*=/{print $2}' \"$cfg\" | sed 's/#.*//' | xargs)\"; ",
-            "  fi; ",
-            "fi; ",
-            "if [ -n \"${VT_API_KEY:-}\" ]; then ",
-            "  files=$(find . -type f \\( -name 'PKGBUILD' -o -path './src/*' -o -name '*.patch' -o -name '*.diff' \\) 2>/dev/null); ",
-            "  vt_total=0; vt_known=0; vt_unknown=0; vt_mal_sum=0; vt_sus_sum=0; vt_har_sum=0; vt_und_sum=0; ",
-            "  : > ./.pacsea_scan_vt.txt; ",
-            "  if [ -z \"$files\" ]; then ",
-            "    echo 'No files to hash (PKGBUILD/src)'; ",
-            "  else ",
-            "    for f in $files; do ",
-            "      if [ -f \"$f\" ]; then ",
-            "        h=$(sha256sum \"$f\" | awk '{print $1}'); ",
-            "        echo \"File: $f\" | tee -a ./.pacsea_scan_vt.txt; ",
-            "        echo \"SHA256: $h\" | tee -a ./.pacsea_scan_vt.txt; ",
-            "        vt_total=$((vt_total+1)); ",
-            "        resp=$(curl -s -H \"x-apikey: $VT_API_KEY\" \"https://www.virustotal.com/api/v3/files/$h\"); ",
-            "        if echo \"$resp\" | grep -q '\"error\"'; then ",
-            "          echo 'VT: No report found' | tee -a ./.pacsea_scan_vt.txt; ",
-            "          vt_unknown=$((vt_unknown+1)); ",
-            "        else ",
-            "          mal=$(echo \"$resp\" | grep -o '\"malicious\":[0-9]\\+' | head -n1 | cut -d: -f2); ",
-            "          sus=$(echo \"$resp\" | grep -o '\"suspicious\":[0-9]\\+' | head -n1 | cut -d: -f2); ",
-            "          har=$(echo \"$resp\" | grep -o '\"harmless\":[0-9]\\+' | head -n1 | cut -d: -f2); ",
-            "          und=$(echo \"$resp\" | grep -o '\"undetected\":[0-9]\\+' | head -n1 | cut -d: -f2); ",
-            "          echo \"VT: malicious=${mal:-0} suspicious=${sus:-0} harmless=${har:-0} undetected=${und:-0}\" | tee -a ./.pacsea_scan_vt.txt; ",
-            "          echo \"VT report: https://www.virustotal.com/gui/file/$h\" | tee -a ./.pacsea_scan_vt.txt; ",
-            "          vt_known=$((vt_known+1)); ",
-            "          vt_mal_sum=$((vt_mal_sum+${mal:-0})); ",
-            "          vt_sus_sum=$((vt_sus_sum+${sus:-0})); ",
-            "          vt_har_sum=$((vt_har_sum+${har:-0})); ",
-            "          vt_und_sum=$((vt_und_sum+${und:-0})); ",
-            "        fi; ",
-            "        echo | tee -a ./.pacsea_scan_vt.txt >/dev/null; ",
-            "      fi; ",
-            "    done; ",
-            "    { ",
-            "      echo \"VT_TOTAL=$vt_total\"; ",
-            "      echo \"VT_KNOWN=$vt_known\"; ",
-            "      echo \"VT_UNKNOWN=$vt_unknown\"; ",
-            "      echo \"VT_MAL=$vt_mal_sum\"; ",
-            "      echo \"VT_SUS=$vt_sus_sum\"; ",
-            "      echo \"VT_HAR=$vt_har_sum\"; ",
-            "      echo \"VT_UND=$vt_und_sum\"; ",
-            "    } > ./.pacsea_scan_vt_summary.txt; ",
-            "  fi; ",
-            "else ",
-            "  echo 'VT_API_KEY not set; skipping VirusTotal lookups.'; ",
-            "fi; ",
-            "else ",
-            "  echo 'VirusTotal: skipped by config.'; ",
-            "fi"
-        )
-        .to_string(),
-    );
+    cmds.push(virustotal_lookup_command(
+        crate::util::network::curl_ip_flag(crate::util::network::configured_ip_preference()),
+    ));
+}
+
+/// Shell script that hashes PKGBUILD/src files and looks them up in `VirusTotal`.
+/// It reads the optional curl address-family flag from `$vt_curl_ip`.
+#[cfg(not(target_os = "windows"))]
+const VIRUSTOTAL_LOOKUP_SCRIPT: &str = concat!(
+    "if [ \"${PACSEA_SCAN_DO_VIRUSTOTAL:-1}\" = \"1\" ]; then ",
+    "if [ -z \"${VT_API_KEY:-}\" ]; then ",
+    "  cfg=\"${XDG_CONFIG_HOME:-$HOME/.config}/pacsea/settings.conf\"; ",
+    "  if [ -f \"$cfg\" ]; then ",
+    "    VT_API_KEY=\"$(awk -F= '/^[[:space:]]*virustotal_api_key[[:space:]]*=/{print $2}' \"$cfg\" | sed 's/#.*//' | xargs)\"; ",
+    "  fi; ",
+    "fi; ",
+    "if [ -n \"${VT_API_KEY:-}\" ]; then ",
+    "  files=$(find . -type f \\( -name 'PKGBUILD' -o -path './src/*' -o -name '*.patch' -o -name '*.diff' \\) 2>/dev/null); ",
+    "  vt_total=0; vt_known=0; vt_unknown=0; vt_mal_sum=0; vt_sus_sum=0; vt_har_sum=0; vt_und_sum=0; ",
+    "  : > ./.pacsea_scan_vt.txt; ",
+    "  if [ -z \"$files\" ]; then ",
+    "    echo 'No files to hash (PKGBUILD/src)'; ",
+    "  else ",
+    "    for f in $files; do ",
+    "      if [ -f \"$f\" ]; then ",
+    "        h=$(sha256sum \"$f\" | awk '{print $1}'); ",
+    "        echo \"File: $f\" | tee -a ./.pacsea_scan_vt.txt; ",
+    "        echo \"SHA256: $h\" | tee -a ./.pacsea_scan_vt.txt; ",
+    "        vt_total=$((vt_total+1)); ",
+    "        resp=$(curl -s ${vt_curl_ip:-} -H \"x-apikey: $VT_API_KEY\" \"https://www.virustotal.com/api/v3/files/$h\"); ",
+    "        if echo \"$resp\" | grep -q '\"error\"'; then ",
+    "          echo 'VT: No report found' | tee -a ./.pacsea_scan_vt.txt; ",
+    "          vt_unknown=$((vt_unknown+1)); ",
+    "        else ",
+    "          mal=$(echo \"$resp\" | grep -o '\"malicious\":[0-9]\\+' | head -n1 | cut -d: -f2); ",
+    "          sus=$(echo \"$resp\" | grep -o '\"suspicious\":[0-9]\\+' | head -n1 | cut -d: -f2); ",
+    "          har=$(echo \"$resp\" | grep -o '\"harmless\":[0-9]\\+' | head -n1 | cut -d: -f2); ",
+    "          und=$(echo \"$resp\" | grep -o '\"undetected\":[0-9]\\+' | head -n1 | cut -d: -f2); ",
+    "          echo \"VT: malicious=${mal:-0} suspicious=${sus:-0} harmless=${har:-0} undetected=${und:-0}\" | tee -a ./.pacsea_scan_vt.txt; ",
+    "          echo \"VT report: https://www.virustotal.com/gui/file/$h\" | tee -a ./.pacsea_scan_vt.txt; ",
+    "          vt_known=$((vt_known+1)); ",
+    "          vt_mal_sum=$((vt_mal_sum+${mal:-0})); ",
+    "          vt_sus_sum=$((vt_sus_sum+${sus:-0})); ",
+    "          vt_har_sum=$((vt_har_sum+${har:-0})); ",
+    "          vt_und_sum=$((vt_und_sum+${und:-0})); ",
+    "        fi; ",
+    "        echo | tee -a ./.pacsea_scan_vt.txt >/dev/null; ",
+    "      fi; ",
+    "    done; ",
+    "    { ",
+    "      echo \"VT_TOTAL=$vt_total\"; ",
+    "      echo \"VT_KNOWN=$vt_known\"; ",
+    "      echo \"VT_UNKNOWN=$vt_unknown\"; ",
+    "      echo \"VT_MAL=$vt_mal_sum\"; ",
+    "      echo \"VT_SUS=$vt_sus_sum\"; ",
+    "      echo \"VT_HAR=$vt_har_sum\"; ",
+    "      echo \"VT_UND=$vt_und_sum\"; ",
+    "    } > ./.pacsea_scan_vt_summary.txt; ",
+    "  fi; ",
+    "else ",
+    "  echo 'VT_API_KEY not set; skipping VirusTotal lookups.'; ",
+    "fi; ",
+    "else ",
+    "  echo 'VirusTotal: skipped by config.'; ",
+    "fi"
+);
+
+/// What: Build the `VirusTotal` lookup command for an address-family flag.
+///
+/// Inputs:
+/// - `ip_flag`: `Some("--ipv4")`/`Some("--ipv6")` from `network_ip_preference`, or `None`.
+///
+/// Output:
+/// - Shell command that sets `vt_curl_ip` and runs the lookup script.
+///
+/// Details:
+/// - Grouped in `{ ...; }` so the assignment's `;` does not split an ` && ` chain the
+///   command is joined into.
+/// - The flag is one of two constants, never user input, so it needs no quoting beyond
+///   the literal single quotes.
+#[cfg(not(target_os = "windows"))]
+fn virustotal_lookup_command(ip_flag: Option<&'static str>) -> String {
+    format!(
+        "{{ vt_curl_ip='{}'; {VIRUSTOTAL_LOOKUP_SCRIPT}; }}",
+        ip_flag.unwrap_or("")
+    )
+}
+
+#[cfg(all(test, not(target_os = "windows")))]
+mod tests {
+    use super::*;
+
+    /// What: Verify the `VirusTotal` curl call follows `network_ip_preference`.
+    ///
+    /// Inputs:
+    /// - No flag, then `--ipv6`.
+    ///
+    /// Output:
+    /// - The command sets `vt_curl_ip` to the flag and passes it to curl.
+    ///
+    /// Details:
+    /// - The lookup previously ran a bare `curl -s`, so only-modes did not reach it.
+    #[test]
+    fn virustotal_lookup_passes_ip_flag_to_curl() {
+        let system = virustotal_lookup_command(None);
+        assert!(system.starts_with("{ vt_curl_ip=''; if "), "{system}");
+        assert!(system.ends_with("fi; }"), "{system}");
+        let ipv6 = virustotal_lookup_command(Some("--ipv6"));
+        assert!(ipv6.starts_with("{ vt_curl_ip='--ipv6'; if "), "{ipv6}");
+        let curl_call = concat!("resp=$(curl -s $", "{vt_curl_ip:-} -H ");
+        assert!(ipv6.contains(curl_call), "{ipv6}");
+    }
 }

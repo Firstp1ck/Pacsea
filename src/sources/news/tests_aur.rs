@@ -60,10 +60,10 @@ fn test_extract_aur_pkg_from_url() {
 /// - Verifies comment rendering for AUR package pages.
 fn test_render_aur_comments() {
     use crate::state::types::AurComment;
-    use chrono::{Duration, Utc};
+    use jiff::Timestamp;
 
-    let now = Utc::now().timestamp();
-    let cutoff = now - Duration::days(7).num_seconds();
+    let now = Timestamp::now().as_second();
+    let cutoff = now - 7 * 24 * 60 * 60;
 
     let comments = vec![
         AurComment {
@@ -108,10 +108,10 @@ fn test_render_aur_comments() {
 #[test]
 fn test_render_aur_comments_excludes_invalid_dates() {
     use crate::state::types::AurComment;
-    use chrono::{Duration, Utc};
+    use jiff::Timestamp;
 
-    let now = Utc::now().timestamp();
-    let cutoff = now - Duration::days(7).num_seconds();
+    let now = Timestamp::now().as_second();
+    let cutoff = now - 7 * 24 * 60 * 60;
 
     let comments = vec![
         AurComment {
@@ -127,7 +127,7 @@ fn test_render_aur_comments_excludes_invalid_dates() {
             id: Some("c2".into()),
             author: "user2".into(),
             date: "2025-12-25 00:00 (UTC)".into(),
-            date_timestamp: Some(now + Duration::days(365).num_seconds()), // Future date
+            date_timestamp: Some(now + 365 * 24 * 60 * 60), // Future date
             date_url: Some("https://aur.archlinux.org/packages/foo#comment-2".into()),
             content: "Comment with future date".into(),
             pinned: false,
@@ -174,10 +174,10 @@ fn test_render_aur_comments_excludes_invalid_dates() {
 #[test]
 fn test_render_aur_comments_fallback_label() {
     use crate::state::types::AurComment;
-    use chrono::{Duration, Utc};
+    use jiff::Timestamp;
 
-    let now = Utc::now().timestamp();
-    let cutoff = now - Duration::days(7).num_seconds();
+    let now = Timestamp::now().as_second();
+    let cutoff = now - 7 * 24 * 60 * 60;
 
     let comments = vec![AurComment {
         id: Some("c1".into()),

@@ -80,9 +80,11 @@ pub fn filter_news_by_age(
     max_age_days: Option<u32>,
 ) -> Vec<crate::state::types::NewsFeedItem> {
     if let Some(max_days) = max_age_days {
-        let cutoff_date = chrono::Utc::now()
-            .checked_sub_signed(chrono::Duration::days(i64::from(max_days)))
-            .map(|dt| dt.format("%Y-%m-%d").to_string());
+        let cutoff_date = jiff::Timestamp::now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .checked_sub(jiff::Span::new().days(i64::from(max_days)))
+            .ok()
+            .map(|dt| dt.date().to_string());
         #[allow(clippy::unnecessary_map_or)]
         feed.into_iter()
             .filter(|item| {
