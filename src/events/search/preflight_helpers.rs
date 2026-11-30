@@ -146,6 +146,8 @@ fn create_preflight_modal_insert_mode(app: &mut AppState, items: Vec<PackageItem
         .store(false, std::sync::atomic::Ordering::Relaxed);
     app.preflight_summary_items = Some((items_clone, crate::state::PreflightAction::Install));
     // The tick handler marks the summary as running when it sends the request.
+    // Insert mode skips the caches, so every stage resolves in the background.
+    trigger_background_resolution(app, &items, &[], &[]);
     app.pending_service_plan.clear();
     app.modal = crate::state::Modal::Preflight {
         items,
@@ -492,6 +494,37 @@ mod tests {
 
         assert!(app.preflight_summary_items.is_some());
         assert!(!app.preflight_summary_resolving);
+    }
+
+    #[test]
+    /// What: The insert-mode preflight queues dependency, file and service resolution.
+    ///
+    /// Inputs:
+    /// - Idle app; preflight opened from the search field for one package.
+    ///
+    /// Output:
+    /// - Deps, files and services requests are queued for that package.
+    ///
+    /// Details:
+    /// - Regression: only the summary was queued, so the Summary tab kept "Data is still
+    ///   resolving" until the Deps tab was opened, although `open_preflight_modal` documents
+    ///   that `use_cache = false` always triggers background resolution.
+    fn create_preflight_modal_insert_mode_queues_background_resolution() {
+        let mut app = new_app();
+
+        create_preflight_modal_insert_mode(&mut app, vec![test_package("test-pkg")]);
+
+        let queued = |items: Option<&Vec<PackageItem>>| {
+            items.map(|items| items.iter().map(|p| p.name.clone()).collect::<Vec<_>>())
+        };
+        let expected = Some(vec!["test-pkg".to_string()]);
+        assert_eq!(
+            queued(app.preflight_deps_items.as_ref().map(|(i, _)| i)),
+            expected
+        );
+        assert!(app.preflight_deps_resolving);
+        assert_eq!(queued(app.preflight_files_items.as_ref()), expected);
+        assert_eq!(queued(app.preflight_services_items.as_ref()), expected);
     }
 
     #[test]
