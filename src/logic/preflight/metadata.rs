@@ -102,7 +102,7 @@ pub(super) fn fetch_installed_size<R: CommandRunner>(
     runner: &R,
     name: &str,
 ) -> Result<u64, CommandError> {
-    let output = runner.run("pacman", &["-Qi", name])?;
+    let output = runner.run("pacman", &["-Qi", "--", name])?;
     let fields = parse_pacman_key_values(&output);
     fields
         .get("Installed Size")

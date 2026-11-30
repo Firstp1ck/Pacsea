@@ -56,7 +56,10 @@ fn summary_identifies_core_major_bump() {
         Ok("systemd 1.0.0\n".to_string()),
     );
     responses.insert(
-        ("pacman".into(), vec!["-Qi".into(), "systemd".into()]),
+        (
+            "pacman".into(),
+            vec!["-Qi".into(), "--".into(), "systemd".into()],
+        ),
         Ok("Name            : systemd\nInstalled Size  : 4.00 MiB\n".to_string()),
     );
     responses.insert(
