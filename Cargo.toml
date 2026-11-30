@@ -22,7 +22,7 @@ exclude = [
 ]
 
 [dependencies]
-arch-toolkit = { version = "=0.3.0", default-features = false, features = [
+arch-toolkit = { version = "=0.4.0", default-features = false, features = [
   "aur",
   "deps",
   "index",
