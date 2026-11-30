@@ -171,7 +171,7 @@ mod tests {
         let body = r#"#!/usr/bin/env bash
 set -e
 if [[ "$1" == "-Sl" ]]; then
-  repo="$2"
+  repo="${@: -1}"
   case "$repo" in
     core)
       echo "core foo 1.0"
