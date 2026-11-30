@@ -126,7 +126,7 @@ fn apply_refresh(
 ///
 /// Details:
 /// - Merges new names while preserving previously enriched fields (repo, arch, version, description)
-///   for still-existing packages. See [`apply_refresh`].
+///   for still-existing packages. See `apply_refresh`.
 #[cfg(not(target_os = "windows"))]
 pub async fn update_in_background(
     persist_path: std::path::PathBuf,
