@@ -19,12 +19,15 @@ use serde::{Deserialize, Serialize};
 use crate::logic::pi_scan::acquisition::MutableSourceIdentity;
 use crate::logic::pi_scan::baseline::{
     AcceptedBaselineEntry, AcceptedBaselineState, CommitBuildRelevance, STALE_TEMPORARY_MIN_AGE,
-    load_versioned_state, remove_stale_temporaries, save_versioned_state_atomic,
+    legacy_versioned_temporary_name, load_versioned_state, remove_stale_temporaries,
+    save_versioned_state_atomic,
 };
 use crate::logic::pi_scan::identity::{CommitOid, PackageBase};
 use crate::logic::pi_scan::manifest::CanonicalManifest;
 use crate::logic::pi_scan::result::{MergedScanResult, ScanProvenance};
-use crate::logic::pi_scan::result_store::{StoredScanResult, load_result, save_result_atomic};
+use crate::logic::pi_scan::result_store::{
+    StoredScanResult, is_legacy_result_temporary_name, load_result, save_result_atomic,
+};
 use crate::state::pi_scan::{
     PiScanActualUsage, PiScanBudgetAdjustment, PiScanBudgetAdjustmentResult, PiScanBudgetLimits,
     PiScanConsentState, PiScanJobRequest, PiScanPriority, PiScanQueueKey, PiScanReservation,
@@ -3284,28 +3287,75 @@ fn current_unix() -> u64 {
 ///   [`STALE_TEMPORARY_MIN_AGE`] are removed, because another Pacsea process may share the
 ///   directory and be saving right now. Result temporaries live in per-package directories;
 ///   symlinked package directories are skipped rather than followed.
+/// - Releases before unique names used fixed temporary names, which are removed only in the
+///   directory where that release wrote them: `<state>.json.tmp` and `.tmp-<consent>` /
+///   `.tmp-<baseline>` beside their documents, `.tmp-<scan_id>.json` in package directories.
 fn remove_stale_store_temporaries(config: &OrchestrationConfig) {
-    let mut dirs: Vec<PathBuf> = [
-        &config.state_path,
-        &config.consent_path,
-        &config.baseline_path,
-    ]
-    .into_iter()
-    .filter_map(|path| path.parent().map(Path::to_path_buf))
-    .collect();
-    if let Ok(packages) = fs::read_dir(&config.results_root) {
-        dirs.extend(
-            packages
-                .flatten()
-                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-                .map(|entry| entry.path()),
-        );
+    let mut legacy_by_dir: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    let state_files = [
+        (
+            &config.state_path,
+            legacy_state_temporary_name(&config.state_path),
+        ),
+        (
+            &config.consent_path,
+            legacy_versioned_temporary_name(&config.consent_path),
+        ),
+        (
+            &config.baseline_path,
+            legacy_versioned_temporary_name(&config.baseline_path),
+        ),
+    ];
+    for (path, legacy_name) in state_files {
+        if let Some(dir) = path.parent() {
+            legacy_by_dir
+                .entry(dir.to_path_buf())
+                .or_default()
+                .push(legacy_name);
+        }
     }
-    dirs.sort();
-    dirs.dedup();
-    for dir in dirs {
-        remove_stale_temporaries(&dir, STALE_TEMPORARY_MIN_AGE);
+    for (dir, legacy_names) in &legacy_by_dir {
+        remove_stale_temporaries(dir, STALE_TEMPORARY_MIN_AGE, &|name| {
+            legacy_names.iter().any(|legacy| legacy == name)
+        });
     }
+    let Ok(packages) = fs::read_dir(&config.results_root) else {
+        return;
+    };
+    for package in packages.flatten() {
+        // A package directory that is also a state directory was already cleaned with that
+        // directory's exact legacy names; widening it to result names would delete files
+        // the old release could not have written there.
+        if package.file_type().is_ok_and(|kind| kind.is_dir())
+            && !legacy_by_dir.contains_key(&package.path())
+        {
+            remove_stale_temporaries(
+                &package.path(),
+                STALE_TEMPORARY_MIN_AGE,
+                &is_legacy_result_temporary_name,
+            );
+        }
+    }
+}
+
+/// What: Name of the fixed temporary [`save_state`] used before unique names.
+///
+/// Inputs:
+/// - `state_path`: Orchestration state file.
+///
+/// Output:
+/// - The exact sibling name the old `with_extension("json.tmp")` save wrote, such as
+///   `orchestration-v1.json.tmp`, or an empty string when the path has no file name.
+///
+/// Details:
+/// - An empty name never equals a directory entry, so an unusable path matches nothing.
+fn legacy_state_temporary_name(state_path: &Path) -> String {
+    state_path
+        .with_extension("json.tmp")
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// Load missing state as empty while rejecting malformed and newer documents.

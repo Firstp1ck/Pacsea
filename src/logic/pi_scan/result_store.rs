@@ -724,6 +724,24 @@ fn validate_scan_id(scan_id: &str) -> Result<(), ResultStoreError> {
     validate_segment(scan_id)
 }
 
+/// What: Decide whether a name is a fixed result temporary from before unique names.
+///
+/// Inputs:
+/// - `name`: One entry name inside a `results-v1/<package_base>` directory.
+///
+/// Output:
+/// - `true` only for `.tmp-<scan_id>.json` where `<scan_id>` passes [`validate_scan_id`].
+///
+/// Details:
+/// - [`save_result_atomic`] once wrote exactly this name and only for validated scan ids,
+///   so any other `.tmp-` name cannot be its leftover and must be kept.
+#[must_use]
+pub fn is_legacy_result_temporary_name(name: &str) -> bool {
+    name.strip_prefix(".tmp-")
+        .and_then(|rest| rest.strip_suffix(".json"))
+        .is_some_and(|scan_id| validate_scan_id(scan_id).is_ok())
+}
+
 /// Reject any value that is not exactly one safe, non-traversing path segment.
 fn validate_segment(value: &str) -> Result<(), ResultStoreError> {
     if value == "." || value == ".." || value.contains("..") {

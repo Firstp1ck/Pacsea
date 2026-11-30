@@ -59,7 +59,8 @@ pub const STALE_TEMPORARY_MIN_AGE: Duration = Duration::from_mins(10);
 ///   three non-empty decimal fields.
 ///
 /// Details:
-/// - Fixed-name temporaries from releases before unique names are deliberately not matched.
+/// - Fixed-name temporaries from releases before unique names are matched separately by the
+///   caller-supplied legacy matcher of [`remove_stale_temporaries`].
 fn is_unique_temporary_name(name: &str) -> bool {
     let Some(inner) = name
         .strip_prefix('.')
@@ -77,21 +78,49 @@ fn is_unique_temporary_name(name: &str) -> bool {
         && fields.next().is_some_and(|target| !target.is_empty())
 }
 
+/// What: Name of the fixed temporary [`save_versioned_state_atomic`] used before unique names.
+///
+/// Inputs:
+/// - `path`: Final versioned state file, such as the consent or baseline document.
+///
+/// Output:
+/// - The exact sibling name `.tmp-<file name>` the old save wrote beside `path`.
+///
+/// Details:
+/// - Mirrors the pre-unique-name formula, including its `state` fallback for a non-UTF-8
+///   name, so startup cleanup removes exactly what that release could have left behind.
+#[must_use]
+pub fn legacy_versioned_temporary_name(path: &Path) -> String {
+    format!(
+        ".tmp-{}",
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("state")
+    )
+}
+
 /// What: Delete abandoned atomic-save temporaries directly inside one directory.
 ///
 /// Inputs:
 /// - `dir`: Directory whose direct entries are checked; it is not recursed into.
 /// - `min_age`: Minimum modification age before a temporary is deleted.
+/// - `is_legacy_name`: Exact matcher for fixed temporary names older releases wrote into
+///   this directory.
 ///
 /// Output:
 /// - Number of temporaries removed.
 ///
 /// Details:
-/// - Only regular files whose name matches [`unique_temporary_sibling`] exactly are removed;
-///   symlinks are never followed or deleted. A missing directory or a file that vanished
-///   meanwhile is ignored. Other failures are logged with `tracing::warn!` and skipped, so
-///   cleanup never fails startup. Callers must not invoke this in dry-run mode.
-pub fn remove_stale_temporaries(dir: &Path, min_age: Duration) -> usize {
+/// - Only regular files whose name matches [`unique_temporary_sibling`] or `is_legacy_name`
+///   exactly are removed; symlinks are never followed or deleted. A missing directory or a
+///   file that vanished meanwhile is ignored. Other failures are logged with
+///   `tracing::warn!` and skipped, so cleanup never fails startup. Callers must not invoke
+///   this in dry-run mode.
+pub fn remove_stale_temporaries(
+    dir: &Path,
+    min_age: Duration,
+    is_legacy_name: &dyn Fn(&str) -> bool,
+) -> usize {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return 0,
@@ -106,7 +135,7 @@ pub fn remove_stale_temporaries(dir: &Path, min_age: Duration) -> usize {
         let is_candidate = entry
             .file_name()
             .to_str()
-            .is_some_and(is_unique_temporary_name);
+            .is_some_and(|name| is_unique_temporary_name(name) || is_legacy_name(name));
         if !is_candidate {
             continue;
         }

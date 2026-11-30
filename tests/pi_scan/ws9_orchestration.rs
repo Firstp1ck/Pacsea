@@ -2368,13 +2368,13 @@ fn startup_removes_only_stale_save_temporaries() {
     let fresh_consent = root.join(save_temporary_name("consent-v1.json"));
     let unrelated = root.join("notes.tmp");
     let near_miss = root.join(".orchestration-v1.json.pid.1.2.tmp");
-    let legacy = root.join(".tmp-baseline-v1.json");
+    let foreign_legacy_shape = root.join(".tmp-notes-v1.json");
     write_aged(&stale_state, stale);
     write_aged(&stale_result, stale);
     write_aged(&fresh_consent, Duration::ZERO);
     write_aged(&unrelated, stale);
     write_aged(&near_miss, stale);
-    write_aged(&legacy, stale);
+    write_aged(&foreign_legacy_shape, stale);
     let outside = tempfile::tempdir().expect("symlink target root");
     let link_target = outside.path().join("victim");
     write_aged(&link_target, stale);
@@ -2395,7 +2395,7 @@ fn startup_removes_only_stale_save_temporaries() {
     assert!(fresh_consent.exists(), "a save in progress must be kept");
     assert!(unrelated.exists());
     assert!(near_miss.exists());
-    assert!(legacy.exists());
+    assert!(foreign_legacy_shape.exists());
     assert!(
         std::fs::symlink_metadata(&link).is_ok(),
         "a symlink must be left alone"
@@ -2404,6 +2404,114 @@ fn startup_removes_only_stale_save_temporaries() {
         link_target.exists(),
         "a symlink target must never be touched"
     );
+}
+
+/// What: Startup removes stale fixed-name temporaries left by releases before unique names.
+///
+/// Inputs:
+/// - Every fixed temporary name the old atomic saves used (`orchestration-v1.json.tmp`,
+///   `.tmp-consent-v1.json`, `.tmp-baseline-v1.json`, `.tmp-<scan_id>.json` in a package
+///   directory), each stale, plus a fresh copy, near-miss names, and a matching symlink.
+///
+/// Output:
+/// - Only the stale regular files with exactly those names are deleted.
+///
+/// Details:
+/// - Regression: the old names were never removed after a crash, because cleanup matched
+///   only the unique-name format introduced later.
+#[cfg(unix)]
+#[test]
+fn startup_removes_stale_legacy_fixed_name_temporaries() {
+    let temp = tempfile::tempdir().expect("temp root");
+    let root = temp.path();
+    let stale = Duration::from_hours(1);
+    let package_dir = root.join("results-v1").join("yay");
+    let removed = [
+        root.join("orchestration-v1.json.tmp"),
+        root.join(".tmp-consent-v1.json"),
+        root.join(".tmp-baseline-v1.json"),
+        package_dir.join(".tmp-scan-1764633600-7.json"),
+    ];
+    for path in &removed {
+        write_aged(path, stale);
+    }
+    let fresh_dir = root.join("results-v1").join("paru");
+    let fresh = fresh_dir.join(".tmp-scan-1.json");
+    write_aged(&fresh, Duration::ZERO);
+    let kept = [
+        root.join(".tmp-orchestration-v1.json"),
+        root.join(".tmp-consent-v1.json.bak"),
+        root.join(".tmp-"),
+        root.join("baseline-v1.json.tmp"),
+        root.join(".tmp-scan-1.json"),
+        package_dir.join(".tmp-.json"),
+        package_dir.join(".tmp-a..b.json"),
+        package_dir.join(".tmp-bad name.json"),
+        package_dir.join(".tmp-scan-1.json.tmp"),
+        package_dir.join("orchestration-v1.json.tmp"),
+    ];
+    for path in &kept {
+        write_aged(path, stale);
+    }
+    let link_dir = root.join("results-v1").join("pikaur");
+    std::fs::create_dir_all(&link_dir).expect("package directory");
+    let outside = tempfile::tempdir().expect("symlink target root");
+    let link_target = outside.path().join("victim");
+    write_aged(&link_target, stale);
+    let link = link_dir.join(".tmp-scan-2.json");
+    std::os::unix::fs::symlink(&link_target, &link).expect("symlink");
+
+    let _owner = PiScanOrchestrator::new(config(root, false), FakeAdapter::default())
+        .expect("orchestrator opens");
+
+    for path in &removed {
+        assert!(
+            !path.exists(),
+            "stale legacy temporary kept: {}",
+            path.display()
+        );
+    }
+    assert!(fresh.exists(), "a fresh legacy temporary must be kept");
+    for path in &kept {
+        assert!(path.exists(), "non-legacy name removed: {}", path.display());
+    }
+    assert!(
+        std::fs::symlink_metadata(&link).is_ok(),
+        "a symlink must be left alone"
+    );
+    assert!(
+        link_target.exists(),
+        "a symlink target must never be touched"
+    );
+}
+
+/// What: Dry-run startup removes no fixed-name legacy temporary either.
+///
+/// Inputs:
+/// - Stale copies of every legacy fixed temporary name and a dry-run configuration.
+///
+/// Output:
+/// - Every file still exists after the orchestrator opens.
+#[test]
+fn dry_run_startup_removes_no_legacy_temporaries() {
+    let temp = tempfile::tempdir().expect("temp root");
+    let root = temp.path();
+    let legacy = [
+        root.join("orchestration-v1.json.tmp"),
+        root.join(".tmp-consent-v1.json"),
+        root.join(".tmp-baseline-v1.json"),
+        root.join("results-v1").join("yay").join(".tmp-scan-1.json"),
+    ];
+    for path in &legacy {
+        write_aged(path, Duration::from_hours(1));
+    }
+
+    let _owner = PiScanOrchestrator::new(config(root, true), FakeAdapter::default())
+        .expect("dry-run orchestrator opens");
+
+    for path in &legacy {
+        assert!(path.exists(), "dry-run removed {}", path.display());
+    }
 }
 
 /// What: Dry-run startup removes no temporary file.
