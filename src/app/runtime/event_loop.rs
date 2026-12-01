@@ -652,20 +652,7 @@ async fn process_channel_messages(app: &mut AppState, channels: &mut Channels) -
             false
         }
         Some(msg) = channels.net_err_rx.recv() => {
-            tracing::warn!(error = %msg, "Network error received");
-            #[cfg(not(windows))]
-            {
-                // Package-details-unavailable errors are expected when scrolling with flaky
-                // network or circuit breaker; do not show a modal for each failed package.
-                let is_details_unavailable = msg.starts_with("Official package details unavailable for")
-                    || msg.starts_with("AUR package details unavailable for");
-                if !is_details_unavailable {
-                    app.modal = crate::state::Modal::Alert {
-                        message: msg,
-                    };
-                }
-            }
-            // On Windows, only log (no popup)
+            handle_network_error(app, msg);
             false
         }
         Some(()) = channels.tick_rx.recv() => {
@@ -3766,6 +3753,39 @@ fn prepare_pi_scan_exit_popup(app: &mut AppState) -> bool {
     true
 }
 
+/// What: Show a network error from a background worker.
+///
+/// Inputs:
+/// - `app`: Application state
+/// - `msg`: User-facing error text
+///
+/// Output:
+/// - None; sets a toast or opens an alert (non-Windows), or only logs (Windows)
+///
+/// Details:
+/// - Package-details errors are expected when scrolling with a flaky network or an open
+///   circuit breaker, so they are only logged.
+/// - AUR search errors become a toast: they arrive for every query while offline, and a
+///   blocking modal per query made searching unusable (A.15). Official results still show.
+/// - Other errors open an alert.
+fn handle_network_error(app: &mut AppState, msg: String) {
+    tracing::warn!(error = %msg, "Network error received");
+    if cfg!(windows) {
+        return;
+    }
+    let is_details_unavailable = msg.starts_with("Official package details unavailable for")
+        || msg.starts_with("AUR package details unavailable for");
+    if is_details_unavailable {
+        return;
+    }
+    if msg.starts_with("AUR search unavailable") {
+        app.toast_message = Some(msg);
+        app.toast_expires_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
+        return;
+    }
+    app.modal = crate::state::Modal::Alert { message: msg };
+}
+
 /// What: Run the main event loop, processing all channel messages and rendering the UI.
 ///
 /// Inputs:
@@ -3822,6 +3842,7 @@ mod tests {
     use super::handle_aur_vote_state_response;
     use super::handle_executor_output;
     use super::handle_index_notification;
+    use super::handle_network_error;
     use super::handle_news_content;
     use super::handle_updates_list;
     use super::install_pi_scan_owner;
@@ -6798,5 +6819,35 @@ mod tests {
             assert!(!app.executor_running);
             assert!(app.exit_confirm_deadline.is_none());
         }
+    }
+
+    /// What: An AUR search error is a toast, other network errors stay alerts.
+    ///
+    /// Inputs:
+    /// - `AUR search unavailable: … check the network and retry`, then
+    ///   `Failed to refresh official index: …`.
+    ///
+    /// Output:
+    /// - The first sets a toast and leaves no modal; the second opens an alert.
+    ///
+    /// Details:
+    /// - Regression test for A.15: offline, every query opened a blocking modal.
+    #[cfg(not(windows))]
+    #[test]
+    fn aur_search_error_is_a_toast_not_a_modal() {
+        let mut app = AppState::default();
+        handle_network_error(
+            &mut app,
+            "AUR search unavailable: timeout; check the network and retry".to_string(),
+        );
+        assert!(matches!(app.modal, crate::state::Modal::None));
+        assert!(
+            app.toast_message
+                .as_deref()
+                .is_some_and(|t| t.starts_with("AUR search unavailable"))
+        );
+
+        handle_network_error(&mut app, "Failed to refresh official index: x".to_string());
+        assert!(matches!(app.modal, crate::state::Modal::Alert { .. }));
     }
 }

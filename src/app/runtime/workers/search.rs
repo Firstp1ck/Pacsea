@@ -74,15 +74,8 @@ pub fn spawn_search_worker(
             let ipath = index_path.clone();
             let toolkit = toolkit.clone();
             tokio::spawn(async move {
-                let (items, errors) =
-                    process_search_query(&query.text, query.fuzzy, &ipath, &toolkit).await;
-                for e in errors {
-                    let _ = err_tx.send(e);
-                }
-                let _ = tx.send(SearchResults {
-                    id: query.id,
-                    items,
-                });
+                let aur = sources::fetch_all_with_context(&toolkit, query.text.clone());
+                send_search_results(&query, &ipath, aur, &tx, &err_tx).await;
             });
         }
     });
@@ -107,47 +100,98 @@ fn handle_empty_query(index_path: &Path) -> Vec<PackageItem> {
     items
 }
 
-/// What: Process a search query and return sorted results.
+/// What: Send the results for one search query, official rows first.
+///
+/// Inputs:
+/// - `query`: Query being answered (its id tags both result messages)
+/// - `index_path`: Path to official package index
+/// - `aur`: Future that resolves to the AUR rows and any errors
+/// - `tx`: Channel for search results
+/// - `err_tx`: Channel for user-facing errors
+///
+/// Output:
+/// - Sends the official matches at once, then the merged official + AUR list with the
+///   same id once `aur` resolves; AUR errors go to `err_tx`.
+///
+/// Details:
+/// - The AUR request can take up to its timeout (about 10 s) when offline. Official rows
+///   come from the local index, so they no longer wait for it (A.15).
+///   `handle_search_results` accepts the second message for the same id and keeps the
+///   selection by name.
+async fn send_search_results<F>(
+    query: &QueryInput,
+    index_path: &Path,
+    aur: F,
+    tx: &mpsc::UnboundedSender<SearchResults>,
+    err_tx: &mpsc::UnboundedSender<String>,
+) where
+    F: std::future::Future<Output = (Vec<PackageItem>, Vec<String>)>,
+{
+    let official = official_search_results(&query.text, query.fuzzy, index_path);
+    let _ = tx.send(SearchResults {
+        id: query.id,
+        items: finalize_results(official.clone(), &query.text, query.fuzzy),
+    });
+    let (aur_items, errors) = aur.await;
+    for e in errors {
+        let _ = err_tx.send(e);
+    }
+    let mut merged = official;
+    score_aur_items(&mut merged, aur_items, &query.text, query.fuzzy);
+    let _ = tx.send(SearchResults {
+        id: query.id,
+        items: finalize_results(merged, &query.text, query.fuzzy),
+    });
+}
+
+/// What: Search the local official index.
 ///
 /// Inputs:
 /// - `query_text`: Search query text
 /// - `fuzzy_mode`: Whether to use fuzzy matching
 /// - `index_path`: Path to official package index
-/// - `toolkit`: Shared configured arch-toolkit clients
 ///
 /// Output:
-/// - Tuple of (sorted and deduplicated list of matching packages, network errors)
+/// - Matching official packages with their scores
 ///
 /// Details:
-/// - Ensures official index is loaded
-/// - Searches official packages
-/// - Fetches and filters AUR packages
-/// - Combines, scores, and sorts results
-/// - Deduplicates by repository/source and name so a binary repo row and an AUR row with the
-///   same package name both remain visible
-async fn process_search_query(
+/// - Loads the index from disk first if it is not in memory yet.
+fn official_search_results(
     query_text: &str,
     fuzzy_mode: bool,
     index_path: &Path,
-    toolkit: &ToolkitContext,
-) -> (Vec<PackageItem>, Vec<String>) {
+) -> Vec<(PackageItem, Option<i64>)> {
     if crate::index::all_official().is_empty() {
         let _ = crate::index::all_official_or_fetch(index_path);
     }
-    let official_results = pkgindex::search_official(query_text, fuzzy_mode);
-    let (aur_items, errors) =
-        sources::fetch_all_with_context(toolkit, query_text.to_string()).await;
+    pkgindex::search_official(query_text, fuzzy_mode)
+}
 
-    let mut items_with_scores = official_results;
-    score_aur_items(&mut items_with_scores, aur_items, query_text, fuzzy_mode);
+/// What: Sort scored rows and drop duplicates.
+///
+/// Inputs:
+/// - `items_with_scores`: Scored rows (official, optionally with AUR)
+/// - `query_text`: Search query text
+/// - `fuzzy_mode`: Whether to use fuzzy matching
+///
+/// Output:
+/// - Sorted, deduplicated rows
+///
+/// Details:
+/// - Deduplicates by repository/source and name so a binary repo row and an AUR row with the
+///   same package name both remain visible
+fn finalize_results(
+    mut items_with_scores: Vec<(PackageItem, Option<i64>)>,
+    query_text: &str,
+    fuzzy_mode: bool,
+) -> Vec<PackageItem> {
     sort_scored_items(&mut items_with_scores, query_text, fuzzy_mode);
-
     let mut items: Vec<PackageItem> = items_with_scores
         .into_iter()
         .map(|(item, _)| item)
         .collect();
     deduplicate_items(&mut items);
-    (items, errors)
+    items
 }
 
 /// What: Score and add AUR items to the results list.
@@ -402,5 +446,65 @@ mod tests {
         ];
         deduplicate_items(&mut items);
         assert_eq!(items.len(), 1);
+    }
+
+    #[tokio::test]
+    /// What: Official rows are sent before the AUR request finishes.
+    ///
+    /// Inputs:
+    /// - Query `zz-a15` (id 7) whose AUR future waits on a oneshot that the test
+    ///   completes later with one AUR row and one error.
+    ///
+    /// Output:
+    /// - A first message with id 7 arrives while AUR is pending; after AUR completes a
+    ///   second message with id 7 holds the AUR row, and the error is forwarded.
+    ///
+    /// Details:
+    /// - Regression test for A.15: offline, results used to wait for the AUR timeout.
+    async fn official_results_do_not_wait_for_aur() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (err_tx, mut err_rx) = mpsc::unbounded_channel();
+        let (aur_done, aur_wait) = tokio::sync::oneshot::channel::<()>();
+        let query = QueryInput {
+            id: 7,
+            text: "zz-a15".into(),
+            fuzzy: false,
+        };
+        let aur = async move {
+            let _ = aur_wait.await;
+            (
+                vec![PackageItem {
+                    name: "zz-a15-git".into(),
+                    version: "1".into(),
+                    description: String::new(),
+                    source: Source::Aur,
+                    popularity: None,
+                    out_of_date: None,
+                    orphaned: false,
+                }],
+                vec!["AUR search unavailable: offline".to_string()],
+            )
+        };
+        let index_path = std::env::temp_dir().join("pacsea_a15_missing_index.json");
+        let task = tokio::spawn(async move {
+            send_search_results(&query, &index_path, aur, &tx, &err_tx).await;
+        });
+
+        let first = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("official results must not wait for AUR")
+            .expect("channel open");
+        assert_eq!(first.id, 7);
+        assert!(first.items.iter().all(|p| !matches!(p.source, Source::Aur)));
+
+        let _ = aur_done.send(());
+        task.await.expect("search task");
+        let second = rx.recv().await.expect("merged results");
+        assert_eq!(second.id, 7);
+        assert!(second.items.iter().any(|p| p.name == "zz-a15-git"));
+        assert_eq!(
+            err_rx.recv().await.as_deref(),
+            Some("AUR search unavailable: offline")
+        );
     }
 }
