@@ -768,6 +768,22 @@ const VALIDATION_PROMPT_MARKER: &str = "[pacsea-password-check]";
 /// Upper bound for one password validation run before the child is killed.
 const VALIDATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// What: Count validation prompts in captured stderr.
+///
+/// Inputs:
+/// - `stderr`: Bytes the validation child has written so far.
+///
+/// Output:
+/// - Number of [`VALIDATION_PROMPT_MARKER`] occurrences.
+///
+/// Details:
+/// - A second prompt means the first password was rejected and sudo is asking again.
+fn count_prompts(stderr: &[u8]) -> usize {
+    String::from_utf8_lossy(stderr)
+        .matches(VALIDATION_PROMPT_MARKER)
+        .count()
+}
+
 /// What: Validate a password against the privilege tool.
 ///
 /// Inputs:
@@ -787,6 +803,7 @@ const VALIDATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3
 /// - Only works for tools with `supports_stdin_password` (currently sudo only).
 /// - First invalidates cached credentials, then tests the password.
 /// - The password is written to the child's stdin, never passed in argv (A.2).
+/// - A rejected password costs one PAM attempt: sudo is killed at its re-prompt (A.4).
 pub fn validate_password(tool: PrivilegeTool, password: &str) -> Result<bool, String> {
     if !tool.capabilities().supports_stdin_password {
         return Err(format!(
@@ -847,11 +864,14 @@ fn check_password_via_stdin(
         .stderr
         .take()
         .ok_or_else(|| format!("{program} validation: stderr unavailable"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let written = stdin
+    // Keep stdin open: closing it makes sudo read EOF at its re-prompt, which PAM records as a
+    // second failure (A.4). The child is killed at the second prompt instead.
+    let mut stdin = child.stdin.take();
+    if let Some(pipe) = stdin.as_mut() {
+        let written = pipe
             .write_all(password.as_bytes())
-            .and_then(|()| stdin.write_all(b"\n"))
-            .and_then(|()| stdin.flush());
+            .and_then(|()| pipe.write_all(b"\n"))
+            .and_then(|()| pipe.flush());
         if let Err(e) = written {
             let _ = child.kill();
             let _ = child.wait();
@@ -861,20 +881,42 @@ fn check_password_via_stdin(
         }
     }
 
-    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
-        let mut sink = Vec::new();
-        let _ = stderr.read_to_end(&mut sink);
-        let _ = tx.send(());
+        let mut buf = [0u8; 512];
+        while let Ok(n) = stderr.read(&mut buf) {
+            if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                break;
+            }
+        }
     });
-    if rx.recv_timeout(timeout).is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(format!(
-            "{program} validation timed out after {}s",
-            timeout.as_secs()
-        ));
+
+    let deadline = std::time::Instant::now() + timeout;
+    let mut seen = Vec::new();
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(remaining) {
+            Ok(chunk) => {
+                seen.extend_from_slice(&chunk);
+                if count_prompts(&seen) >= 2 {
+                    // Rejected and re-prompting: stop before a second PAM attempt starts.
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Ok(false);
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "{program} validation timed out after {}s",
+                    timeout.as_secs()
+                ));
+            }
+        }
     }
+    drop(stdin);
     child
         .wait()
         .map(|status| status.success())
@@ -1523,6 +1565,32 @@ mod tests {
         assert_eq!(ok, Ok(true));
         let argv = std::fs::read_to_string(dir.path().join("argv")).expect("argv log");
         assert!(!argv.contains("right-pw"), "password in argv: {argv}");
+    }
+
+    /// What: Verify a wrong password costs exactly one authentication attempt (A.4).
+    ///
+    /// Inputs:
+    /// - Fake sudo and a wrong password.
+    ///
+    /// Output:
+    /// - `Ok(false)` and exactly one logged attempt (`bad`), with no EOF re-prompt read.
+    ///
+    /// Details:
+    /// - Real sudo re-prompts after a failure; reading EOF there is a second PAM failure, so two
+    ///   typos locked the account with faillock `deny=3`.
+    #[test]
+    fn check_password_via_stdin_wrong_password_is_one_attempt() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fake = fake_sudo(dir.path());
+        let ok = check_password_via_stdin(
+            fake.to_str().expect("utf8 path"),
+            &["-S", "-p", VALIDATION_PROMPT_MARKER, "-v"],
+            "wrong-pw",
+            std::time::Duration::from_secs(10),
+        );
+        assert_eq!(ok, Ok(false));
+        let attempts = std::fs::read_to_string(dir.path().join("attempts")).expect("attempts log");
+        assert_eq!(attempts.lines().collect::<Vec<_>>(), vec!["bad"]);
     }
 
     // -- Password pipe format ------------------------------------------------
