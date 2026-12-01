@@ -109,6 +109,97 @@ fn add_binding_if_some(
     }
 }
 
+/// What: Format one Basics row as a bold label followed by pre-formatted key text.
+///
+/// Inputs:
+/// - `th`: Theme reference.
+/// - `label`: Translated action label.
+/// - `keys`: Key text, already wrapped in brackets (for example `[Shift+O] then [1]`).
+///
+/// Output:
+/// - A help line styled like the other binding rows.
+///
+/// Details:
+/// - Basics rows can combine several keys, so unlike `add_binding_if_some` the key text
+///   is passed in as a finished string.
+fn basics_line(th: &crate::theme::Theme, label: &str, keys: String) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(
+            format!("{label:18}"),
+            Style::default()
+                .fg(th.overlay1)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("  "),
+        Span::styled(
+            keys,
+            Style::default().fg(th.text).add_modifier(Modifier::BOLD),
+        ),
+    ])
+}
+
+/// What: Build the Basics section shown at the top of Help.
+///
+/// Inputs:
+/// - `lines`: Mutable reference to lines vector
+/// - `app`: Application state for i18n
+/// - `th`: Theme reference
+/// - `km`: Effective keymap
+///
+/// Output:
+/// - Adds a "Basics" header, a type-to-search hint, and rows for queueing, installing,
+///   listing installed packages, clearing the query, and closing Help.
+///
+/// Details:
+/// - Key labels come from the keymap so user rebinds show up; rows whose binding is
+///   unset are omitted. Esc always closes Help (A.14), so it is listed literally.
+/// - The installed-packages row names the Options menu chord and its first entry.
+fn build_basics_section(
+    lines: &mut Vec<Line<'static>>,
+    app: &AppState,
+    th: &crate::theme::Theme,
+    km: &crate::theme::KeyMap,
+) {
+    add_section_header(lines, app, th, "app.modals.help.sections.basics");
+    lines.push(Line::from(Span::raw(i18n::t(
+        app,
+        "app.modals.help.basics.type_to_search",
+    ))));
+    let single = |chord: Option<&KeyChord>| chord.map(|k| format!("[{}]", k.label()));
+    let rows = [
+        (
+            "app.modals.help.basics.queue",
+            single(km.search_add.first()),
+        ),
+        (
+            "app.modals.help.basics.install",
+            single(km.search_install.first()),
+        ),
+        (
+            "app.modals.help.basics.installed",
+            km.options_menu_toggle
+                .first()
+                .map(|k| i18n::t_fmt1(app, "app.modals.help.basics.installed_keys", k.label())),
+        ),
+        (
+            "app.modals.help.basics.clear",
+            single(km.search_insert_clear.first()),
+        ),
+        (
+            "app.modals.help.basics.close_help",
+            Some(km.help_overlay.first().map_or_else(
+                || "[Esc]".to_string(),
+                |k| format!("[{}] / [Esc]", k.label()),
+            )),
+        ),
+    ];
+    for (label_key, keys) in rows {
+        if let Some(keys) = keys {
+            lines.push(basics_line(th, &i18n::t(app, label_key), keys));
+        }
+    }
+}
+
 /// What: Build global keybindings section.
 ///
 /// Inputs:
@@ -682,10 +773,12 @@ pub fn render_help(f: &mut Frame, app: &mut AppState, area: Rect) {
         i18n::t(app, "app.modals.help.heading"),
         Style::default().fg(th.mauve).add_modifier(Modifier::BOLD),
     )));
-    lines.push(Line::from(""));
 
-    // Build all sections using helper functions. Package search comes first; the Pi Scan
-    // section is near the end so Help no longer opens on a niche workspace (A.14).
+    // Basics first so a new user sees the core flow before the per-pane reference (B.5).
+    // Package search comes next; the Pi Scan section is near the end so Help no longer
+    // opens on a niche workspace (A.14).
+    build_basics_section(&mut lines, app, &th, km);
+    lines.push(Line::from(""));
     build_global_bindings(&mut lines, app, &th, km);
     lines.push(Line::from(""));
 
@@ -821,5 +914,76 @@ mod tests {
             "scroll not clamped: {}",
             app.help_scroll
         );
+    }
+
+    /// What: Render Help with the shipped English locale and return each screen row.
+    ///
+    /// Inputs:
+    /// - `app`: Application state to render; its translations are replaced with en-US.
+    /// - `width` / `height`: Terminal size.
+    ///
+    /// Output:
+    /// - One string per terminal row.
+    ///
+    /// Details:
+    /// - Loads `config/locales/en-US.yml` so section titles have their real text.
+    fn render_help_rows(app: &mut AppState, width: u16, height: u16) -> Vec<String> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let translations = crate::i18n::load_locale_file("en-US", &dir).expect("load en-US locale");
+        app.translations = translations.clone();
+        app.translations_fallback = translations;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("test terminal");
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_help(f, app, area);
+            })
+            .expect("draw help");
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|row| {
+                (0..buffer.area.width)
+                    .map(|col| buffer[(col, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    #[test]
+    /// What: Help opens on a Basics section built from the effective keymap.
+    ///
+    /// Inputs:
+    /// - Default keymap, scroll offset 0, 100x30 terminal, en-US locale.
+    ///
+    /// Output:
+    /// - The first screen shows "Basics:" before the "Search:" section, with the
+    ///   queue (Space), install (Enter), installed list (Shift+O then 1), clear
+    ///   (Shift+Del) and close-help (? / Esc) keys.
+    ///
+    /// Details:
+    /// - B.5: new users need the five core actions before any per-pane reference.
+    fn render_help_starts_with_basics_section() {
+        let mut app = AppState::default();
+        let rows = render_help_rows(&mut app, 100, 30);
+        let basics = rows
+            .iter()
+            .position(|r| r.contains("Basics:"))
+            .unwrap_or_else(|| panic!("no Basics section on first screen: {rows:#?}"));
+        let first_section = rows
+            .iter()
+            .position(|r| r.contains("Search:"))
+            .unwrap_or(rows.len());
+        assert!(basics < first_section, "Basics must come first: {rows:#?}");
+        let screen = rows[basics..].join("\n");
+        for needle in [
+            "Type in the search box",
+            "[Space]",
+            "[Enter]",
+            "[Shift+O] then [1]",
+            "[Shift+Del]",
+            "[?] / [Esc]",
+        ] {
+            assert!(screen.contains(needle), "missing {needle:?} in {screen}");
+        }
     }
 }

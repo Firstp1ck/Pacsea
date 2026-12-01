@@ -1609,6 +1609,7 @@ en-US:
         title: " Help "
         heading: "Pacsea Help"
         sections:
+          basics: "Basics:"
           pi_scan: "Pi Scan workspace:"
           search: "Search:"
           search_normal: "Search (Normal mode):"
@@ -1620,6 +1621,14 @@ en-US:
           repositories_modal: "Repositories modal:"
           foreign_overlap_dialog: "Repository overlap / AUR vs repo warning:"
           config_editor: "Config editor:"
+        basics:
+          type_to_search: "  • Type in the search box to find packages; results update as you type"
+          queue: "Queue package"
+          install: "Install package"
+          installed: "Show installed"
+          installed_keys: "[{}] then [1]"
+          clear: "Clear search"
+          close_help: "Close help"
         pi_scan_lines:
           - "  • Open: highlight an AUR package in Search and press the Pi Scan shortcut · Esc closes Pi Scan"
           - "  • Pages: 1 Scan · 2 Progress · 3 Results · 4 Status · 5 Settings · ←/→, Tab/Shift+Tab or [/] switch"

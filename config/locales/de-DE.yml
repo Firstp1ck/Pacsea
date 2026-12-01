@@ -1609,6 +1609,7 @@ de-DE:
         title: " Hilfe "
         heading: "Pacsea Hilfe"
         sections:
+          basics: "Grundlagen:"
           pi_scan: "Pi-Scan-Arbeitsbereich:"
           search: "Suche:"
           search_normal: "Suche (Normalmodus):"
@@ -1620,6 +1621,14 @@ de-DE:
           repositories_modal: "Paketquellen-Dialog:"
           foreign_overlap_dialog: "Repository-Überschneidung / AUR vs. Repo:"
           config_editor: "Konfigurations-Editor:"
+        basics:
+          type_to_search: "  • Im Suchfeld tippen, um Pakete zu finden; die Ergebnisse aktualisieren sich beim Tippen"
+          queue: "Paket vormerken"
+          install: "Paket installieren"
+          installed: "Installierte zeigen"
+          installed_keys: "[{}] dann [1]"
+          clear: "Suche leeren"
+          close_help: "Hilfe schließen"
         pi_scan_lines:
           - "  • Öffnen: in der Suche ein AUR-Paket markieren und das Pi-Scan-Kürzel drücken · Esc schließt Pi Scan"
           - "  • Seiten: 1 Scannen · 2 Fortschritt · 3 Ergebnisse · 4 Status · 5 Einstellungen · ←/→, Tab/Shift+Tab oder [/] wechseln"

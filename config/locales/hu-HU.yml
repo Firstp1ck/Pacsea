@@ -1612,6 +1612,7 @@ hu-HU:
         title: " Súgó "
         heading: "PacSea súgó"
         sections:
+          basics: "Basics:"
           pi_scan: "Pi Scan workspace:" # TODO: translate to Hungarian
           search: "Keresés:"
           search_normal: "Keresés (normál keresés):"
@@ -1623,6 +1624,14 @@ hu-HU:
           repositories_modal: "Tárolók párbeszédablak:"
           foreign_overlap_dialog: "Tárolóátfedés / AUR vs. tároló / figyelmeztetés:"
           config_editor: "Konfigurációszerkesztő:"
+        basics:
+          type_to_search: "  • Type in the search box to find packages; results update as you type"
+          queue: "Queue package"
+          install: "Install package"
+          installed: "Show installed"
+          installed_keys: "[{}] then [1]"
+          clear: "Clear search"
+          close_help: "Close help"
         pi_scan_lines:
           - "  • Open: highlight an AUR package in Search and press the Pi Scan shortcut · Esc closes Pi Scan" # TODO: translate to Hungarian
           - "  • Pages: 1 Scan · 2 Progress · 3 Results · 4 Status · 5 Settings · ←/→, Tab/Shift+Tab or [/] switch" # TODO: translate to Hungarian
