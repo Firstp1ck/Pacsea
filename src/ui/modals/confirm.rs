@@ -332,8 +332,8 @@ struct SyncRetryLayout {
     footer_rows: u16,
     /// Explanation offset clamped to the last full page.
     scroll: u16,
-    /// Whether the explanation is taller than its viewport (shows the scroll hint).
-    overflows: bool,
+    /// Whether the explanation overflows and the scroll hint fits above the keys.
+    show_hint: bool,
 }
 
 /// What: Size the `-Sy` retry dialog from its wrapped content.
@@ -368,11 +368,19 @@ fn sync_retry_layout(
     let max_height = usize::from(area.height.saturating_sub(2));
     let fitted_height = body_rows + keys_rows + 2;
     let overflows = fitted_height > max_height;
-    let (height, footer_rows) = if overflows {
-        let hint_rows = crate::ui::pi_scan::wrapped_line_count(hint, inner_width);
-        (max_height, keys_rows + hint_rows)
-    } else {
+    let inner_rows = max_height.saturating_sub(2);
+    let hint_rows = crate::ui::pi_scan::wrapped_line_count(hint, inner_width);
+    // On very short terminals the keys win over the hint, and the explanation keeps one row
+    // whenever the keys leave one, so scrolling can still reach the partial-upgrade warning.
+    let show_hint = overflows && inner_rows > keys_rows + hint_rows;
+    let (height, footer_rows) = if !overflows {
         (fitted_height, keys_rows)
+    } else if show_hint {
+        (max_height, keys_rows + hint_rows)
+    } else if inner_rows > keys_rows {
+        (max_height, keys_rows)
+    } else {
+        (max_height, inner_rows)
     };
     let viewport = height.saturating_sub(footer_rows + 2);
     let max_scroll = u16::try_from(body_rows.saturating_sub(viewport)).unwrap_or(u16::MAX);
@@ -386,7 +394,7 @@ fn sync_retry_layout(
         },
         footer_rows: u16::try_from(footer_rows).unwrap_or(u16::MAX),
         scroll: scroll.min(max_scroll),
-        overflows,
+        show_hint,
     }
 }
 
@@ -462,7 +470,7 @@ pub fn render_confirm_sync_retry(
             .scroll((layout.scroll, 0)),
         body_area,
     );
-    let footer = if layout.overflows {
+    let footer = if layout.show_hint {
         vec![hint, keys]
     } else {
         vec![keys]
@@ -794,5 +802,46 @@ mod tests {
         let bottom_text = inner_text(&bottom);
         assert!(bottom_text.contains("partial upgrade"), "{bottom_text}");
         assert!(bottom_text.contains("then install again."), "{bottom_text}");
+    }
+
+    /// What: On very short terminals the keys stay visible and the warning stays reachable.
+    ///
+    /// Inputs:
+    /// - en-US dialog on 80x7 (three inner rows) and 80x5 (one inner row).
+    ///
+    /// Output:
+    /// - 80x7: the keys fill the footer and scrolling the one remaining explanation row
+    ///   reaches the whole partial-upgrade warning. 80x5: the keys win over the explanation.
+    ///
+    /// Details:
+    /// - Sol round 2: the scroll hint used to take the last free row, leaving no explanation
+    ///   row at 80x7 and hiding the keys entirely at 80x5.
+    #[test]
+    fn sync_retry_dialog_keeps_keys_and_warning_on_tiny_terminals() {
+        let app = english_app();
+        let (_, max_scroll) = render_sync_retry_rows(&app, 80, 7, u16::MAX);
+        let mut explanation = Vec::new();
+        for offset in 0..=max_scroll {
+            let (rows, _) = render_sync_retry_rows(&app, 80, 7, offset);
+            let screen = rows.join("\n");
+            assert!(
+                footer_text(&rows).contains("[r] Retry with -Sy"),
+                "{screen}"
+            );
+            let framed: Vec<String> = rows
+                .iter()
+                .filter(|row| row.trim().starts_with('║'))
+                .cloned()
+                .collect();
+            assert_eq!(framed.len(), 3, "{screen}");
+            explanation.push(inner_text(&framed[..1]));
+        }
+        let explanation = explanation.join(" ");
+        assert!(explanation.contains("partial upgrade"), "{explanation}");
+        assert!(explanation.contains("then install again."), "{explanation}");
+
+        let (rows, _) = render_sync_retry_rows(&app, 80, 5, 0);
+        let screen = rows.join("\n");
+        assert!(inner_text(&rows).contains("[u/Enter]"), "{screen}");
     }
 }
