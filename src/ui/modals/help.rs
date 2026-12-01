@@ -684,8 +684,8 @@ pub fn render_help(f: &mut Frame, app: &mut AppState, area: Rect) {
     )));
     lines.push(Line::from(""));
 
-    // Build all sections using helper functions
-    build_pi_scan_help(&mut lines, app, &th, km);
+    // Build all sections using helper functions. Package search comes first; the Pi Scan
+    // section is near the end so Help no longer opens on a niche workspace (A.14).
     build_global_bindings(&mut lines, app, &th, km);
     lines.push(Line::from(""));
 
@@ -757,6 +757,8 @@ pub fn render_help(f: &mut Frame, app: &mut AppState, area: Rect) {
         "app.modals.help.config_editor_lines",
     )));
 
+    build_pi_scan_help(&mut lines, app, &th, km);
+
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         i18n::t(app, "app.modals.help.close_hint"),
@@ -764,6 +766,8 @@ pub fn render_help(f: &mut Frame, app: &mut AppState, area: Rect) {
     )));
 
     let help_title = format!(" {} ", i18n::t(app, "app.titles.help"));
+    // Keyboard End jumps to u16::MAX; clamp so the last screen stays filled.
+    app.help_scroll = crate::ui::pi_scan::clamp_line_scroll(app.help_scroll, &lines, rect);
     let boxw = Paragraph::new(lines)
         .style(Style::default().fg(th.text).bg(th.mantle))
         .wrap(Wrap { trim: true })
@@ -780,4 +784,42 @@ pub fn render_help(f: &mut Frame, app: &mut AppState, area: Rect) {
                 .style(Style::default().bg(th.mantle)),
         );
     f.render_widget(boxw, rect);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    /// What: Rendering clamps the Help scroll offset to the content.
+    ///
+    /// Inputs:
+    /// - `help_scroll = u16::MAX` (what the End key sets), 100x30 terminal.
+    ///
+    /// Output:
+    /// - After one draw the offset is positive but far below `u16::MAX`, so the last
+    ///   screen of help text is shown instead of an empty box.
+    ///
+    /// Details:
+    /// - Supports A.14's keyboard End/PageDown scrolling.
+    fn render_help_clamps_scroll_to_content() {
+        let mut app = AppState {
+            help_scroll: u16::MAX,
+            ..AppState::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).expect("test terminal");
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_help(f, &mut app, area);
+            })
+            .expect("draw help");
+        assert!(app.help_scroll > 0);
+        assert!(
+            app.help_scroll < 2000,
+            "scroll not clamped: {}",
+            app.help_scroll
+        );
+    }
 }

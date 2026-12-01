@@ -1658,7 +1658,7 @@ en-US:
           - "  • Keybind rows: type a chord, or press Ctrl+K / click ● Record and press the new combination (Esc stops recording)"
           - "  • Theme colors validate the whole file before saving; invalid edits never touch disk"
           - "  • Ctrl+E exports the selected file's effective values (secrets redacted)"
-        close_hint: "Press Enter or Esc to close"
+        close_hint: "j/k or ↑/↓ scroll • PgUp/PgDn page • Home/End • Enter, Esc or q closes"
         key_labels:
           help_overlay: "Help overlay"
           exit: "Exit"

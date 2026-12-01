@@ -811,23 +811,18 @@ pub(super) fn handle_announcement_modal(
         ref mut scroll,
     } = modal
     {
-        let old_id = id.clone();
         let result = super::common::handle_announcement(ke, app, id, scroll);
-        // Only restore if modal wasn't closed AND it's still the same announcement
-        // (don't restore if a new pending announcement was shown)
-        match &app.modal {
-            Modal::Announcement { id: new_id, .. } if *new_id == old_id => {
-                // Same announcement, restore scroll state
-                app.modal = Modal::Announcement {
-                    title: title.clone(),
-                    content: content.clone(),
-                    id: old_id,
-                    scroll: *scroll,
-                };
-            }
-            _ => {
-                // Modal was closed or different modal (e.g., pending announcement was shown), don't restore
-            }
+        // `handle_announcement` returns `true` only when it closed the modal (and may have
+        // opened the next pending one). For any other key, put this announcement back with
+        // its new scroll offset: the modal was taken out of `app.modal` before dispatch, so
+        // without this every scroll key closed it (A.14).
+        if !result && matches!(app.modal, Modal::None) {
+            app.modal = Modal::Announcement {
+                title: title.clone(),
+                content: content.clone(),
+                id: id.clone(),
+                scroll: *scroll,
+            };
         }
         return result;
     }

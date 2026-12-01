@@ -1658,7 +1658,7 @@ de-DE:
           - "  • Tastenkürzel-Zeilen: Kürzel eintippen oder Strg+K / Klick auf ● Aufnehmen und die neue Kombination drücken (Esc beendet die Aufnahme)"
           - "  • Themenfarben validieren die gesamte Datei vor dem Speichern; ungültige Änderungen erreichen die Festplatte nie"
           - "  • Strg+E exportiert die effektiven Werte der gewählten Datei (Geheimnisse geschwärzt)"
-        close_hint: "Enter oder Esc zum Schließen drücken"
+        close_hint: "j/k oder ↑/↓ scrollen • Bild↑/Bild↓ seitenweise • Pos1/Ende • Enter, Esc oder q schließt"
         key_labels:
           help_overlay: "Hilfe-Overlay"
           exit: "Beenden"

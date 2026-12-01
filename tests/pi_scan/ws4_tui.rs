@@ -1351,10 +1351,13 @@ fn pi_scan_review_locale_keys_are_shipped() {
 }
 
 /// Help must document the complete Pi Scan workspace, wizard, and configured setup chord.
+/// The section sits at the end of Help (package basics come first), so the view is
+/// scrolled to the end as the End key does.
 #[test]
 fn pi_scan_help_renders_workspace_wizard_and_configured_chord() {
     let mut app = AppState {
         modal: pacsea::state::Modal::Help,
+        help_scroll: u16::MAX,
         ..AppState::default()
     };
     load_english(&mut app);
