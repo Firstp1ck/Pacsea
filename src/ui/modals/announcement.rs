@@ -315,7 +315,80 @@ fn parse_code_block_line(trimmed: &str) -> Option<Line<'static>> {
     }
 }
 
-/// What: Parse text into segments (URLs, bold, plain text).
+/// One styled piece of a line: (`text`, `style`, `is_url`, `url_string`).
+type TextSegment = (String, Style, bool, Option<String>);
+
+/// Inline Markdown element that `parse_text_segments` renders without its syntax.
+enum InlineToken {
+    /// `[label](url)` link with an `http(s)` target.
+    Link {
+        /// Text shown in place of the Markdown syntax.
+        label: String,
+        /// Link target opened on click.
+        url: String,
+    },
+    /// `` `code` `` span.
+    Code(String),
+}
+
+/// What: Find the first `[label](http…)` link in a line.
+///
+/// Inputs:
+/// - `text`: Line text.
+///
+/// Output:
+/// - `(start, end, token)` byte range of the whole link and its label and URL, or `None`.
+///
+/// Details:
+/// - Only `http://` and `https://` targets count, so ordinary brackets stay literal.
+fn find_markdown_link(text: &str) -> Option<(usize, usize, InlineToken)> {
+    let mut from = 0;
+    while let Some(rel) = text[from..].find('[') {
+        let open = from + rel;
+        let label_start = open + 1;
+        if let Some(close_rel) = text[label_start..].find("](") {
+            let close = label_start + close_rel;
+            let url_start = close + 2;
+            if let Some(url_len) = text[url_start..].find(')') {
+                let label = &text[label_start..close];
+                let url = &text[url_start..url_start + url_len];
+                let is_http = url.starts_with("https://") || url.starts_with("http://");
+                if is_http && !label.is_empty() && !label.contains('[') {
+                    let token = InlineToken::Link {
+                        label: label.to_string(),
+                        url: url.to_string(),
+                    };
+                    return Some((open, url_start + url_len + 1, token));
+                }
+            }
+        }
+        from = label_start;
+    }
+    None
+}
+
+/// What: Find the first paired `` `code` `` span in a line.
+///
+/// Inputs:
+/// - `text`: Line text.
+///
+/// Output:
+/// - `(start, end, token)` byte range including both backticks, or `None`.
+///
+/// Details:
+/// - An unpaired backtick is not a code span and stays literal.
+fn find_inline_code(text: &str) -> Option<(usize, usize, InlineToken)> {
+    let open = text.find('`')?;
+    let close_rel = text[open + 1..].find('`')?;
+    let close = open + 1 + close_rel;
+    Some((
+        open,
+        close + 1,
+        InlineToken::Code(text[open + 1..close].to_string()),
+    ))
+}
+
+/// What: Parse text into segments, rendering Markdown links and inline code.
 ///
 /// Inputs:
 /// - `trimmed`: Trimmed line text
@@ -324,9 +397,57 @@ fn parse_code_block_line(trimmed: &str) -> Option<Line<'static>> {
 /// - Vector of segments: (`text`, `style`, `is_url`, `url_string`)
 ///
 /// Details:
+/// - `[label](url)` shows `label` as a clickable link and `` `code` `` drops its
+///   backticks; both used to show raw Markdown (A.24).
+/// - Text between them goes through [`parse_plain_segments`] for bare URLs and bold.
+fn parse_text_segments(trimmed: &str) -> Vec<TextSegment> {
+    let th = theme();
+    let mut segments = Vec::new();
+    let mut rest = trimmed;
+    loop {
+        let next = match (find_markdown_link(rest), find_inline_code(rest)) {
+            (Some(link), Some(code)) => Some(if code.0 < link.0 { code } else { link }),
+            (link, code) => link.or(code),
+        };
+        let Some((start, end, token)) = next else {
+            break;
+        };
+        if start > 0 {
+            segments.extend(parse_plain_segments(&rest[..start]));
+        }
+        match token {
+            InlineToken::Link { label, url } => segments.push((
+                label,
+                Style::default()
+                    .fg(th.mauve)
+                    .add_modifier(Modifier::UNDERLINED | Modifier::BOLD),
+                true,
+                Some(url),
+            )),
+            InlineToken::Code(code) => {
+                segments.push((code, Style::default().fg(th.sapphire), false, None));
+            }
+        }
+        rest = &rest[end..];
+    }
+    if !rest.is_empty() || segments.is_empty() {
+        segments.extend(parse_plain_segments(rest));
+    }
+    segments
+}
+
+/// What: Parse plain text into segments (URLs, bold, plain text).
+///
+/// Inputs:
+/// - `trimmed`: Line text without Markdown links or inline code
+///
+/// Output:
+/// - Vector of segments: (`text`, `style`, `is_url`, `url_string`)
+///
+/// Details:
 /// - Detects URLs and bold markers (**text**)
 /// - Returns styled segments for rendering
-fn parse_text_segments(trimmed: &str) -> Vec<(String, Style, bool, Option<String>)> {
+fn parse_plain_segments(trimmed: &str) -> Vec<TextSegment> {
     let th = theme();
     let urls = detect_urls(trimmed);
     let mut segments: Vec<(String, Style, bool, Option<String>)> = Vec::new();
@@ -447,12 +568,15 @@ fn build_wrapped_lines_from_segments(
     let mut current_line_width = 0usize;
     let mut line_y = start_y;
 
+    // Segments split a line at Markdown syntax, so only source whitespace becomes a space;
+    // otherwise `[PR #158](…).` rendered as `PR #158 .` (A.24).
+    let mut previous_ended_with_space = false;
     for (text, style, is_url, url_string) in segments {
-        let words: Vec<&str> = text.split_whitespace().collect();
-
-        for word in words {
+        let starts_with_space = text.starts_with(char::is_whitespace);
+        for (index, word) in text.split_whitespace().enumerate() {
             let word_width = word.width();
-            let separator_width = usize::from(current_line_width > 0);
+            let spaced = index > 0 || starts_with_space || previous_ended_with_space;
+            let separator_width = usize::from(current_line_width > 0 && spaced);
             let test_width = current_line_width + separator_width + word_width;
 
             if test_width > content_width && !current_line_spans.is_empty() {
@@ -471,13 +595,16 @@ fn build_wrapped_lines_from_segments(
                 url_positions.push((url_x, line_y, url_width, url.clone()));
             }
 
-            if current_line_width > 0 {
+            if separator_width > 0 {
                 current_line_spans.push(Span::raw(" "));
                 current_line_width += 1;
             }
 
             current_line_spans.push(Span::styled(word.to_string(), style));
             current_line_width += word_width;
+        }
+        if !text.is_empty() {
+            previous_ended_with_space = text.ends_with(char::is_whitespace);
         }
     }
 
@@ -1146,5 +1273,103 @@ mod tests {
         let max_width = 30;
         let result = calculate_content_width(content, max_width);
         assert_eq!(result, max_width.max(MODAL_MIN_WIDTH));
+    }
+
+    /// What: Joined display text of parsed segments.
+    ///
+    /// Inputs:
+    /// - `line`: One Markdown source line.
+    ///
+    /// Output:
+    /// - The text the modal would show, plus the URLs of link segments.
+    ///
+    /// Details:
+    /// - Segment boundaries are dropped; only the visible text matters here.
+    fn shown(line: &str) -> (String, Vec<String>) {
+        let segments = parse_text_segments(line);
+        let text = segments.iter().map(|s| s.0.as_str()).collect::<String>();
+        let urls = segments.into_iter().filter_map(|s| s.3).collect();
+        (text, urls)
+    }
+
+    #[test]
+    /// What: Markdown links show their label and keep the target URL clickable.
+    ///
+    /// Inputs:
+    /// - The 0.8.2 announcement line with `[PR #158](https://…)`.
+    ///
+    /// Output:
+    /// - Shows `PR #158`, no brackets, and the link URL is tracked.
+    ///
+    /// Details:
+    /// - Regression test for A.24.
+    fn markdown_link_shows_label() {
+        let (text, urls) = shown(
+            "layout (including merged [PR #158](https://github.com/Firstp1ck/Pacsea/pull/158)).",
+        );
+        assert_eq!(text, "layout (including merged PR #158).");
+        assert_eq!(
+            urls,
+            vec!["https://github.com/Firstp1ck/Pacsea/pull/158".to_string()]
+        );
+    }
+
+    #[test]
+    /// What: Inline code drops its backticks.
+    ///
+    /// Inputs:
+    /// - A line with two inline code spans.
+    ///
+    /// Output:
+    /// - Text without backticks.
+    ///
+    /// Details:
+    /// - Regression test for A.24; an unpaired backtick stays literal.
+    fn inline_code_drops_backticks() {
+        assert_eq!(
+            shown("Set `main_pane_order` in `settings.conf` so").0,
+            "Set main_pane_order in settings.conf so"
+        );
+        assert_eq!(shown("a ` b").0, "a ` b");
+    }
+
+    #[test]
+    /// What: Rendering keeps punctuation attached to a link or code span.
+    ///
+    /// Inputs:
+    /// - The link line and an inline-code line, wrapped at width 80.
+    ///
+    /// Output:
+    /// - `PR #158).` and `` `x`, `` render without an inserted space.
+    ///
+    /// Details:
+    /// - The wrapper used to put a space between every pair of segments.
+    fn rendered_segments_keep_source_spacing() {
+        let render = |line: &str| {
+            let mut urls = Vec::new();
+            let rect = Rect::new(0, 0, 80, 10);
+            let (lines, _) = build_wrapped_lines_from_segments(
+                parse_text_segments(line),
+                80,
+                rect,
+                0,
+                &mut urls,
+            );
+            lines
+                .iter()
+                .map(|l| {
+                    l.spans
+                        .iter()
+                        .map(|s| s.content.as_ref())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert_eq!(
+            render("merged [PR #158](https://github.com/Firstp1ck/Pacsea/pull/158))."),
+            "merged PR #158)."
+        );
+        assert_eq!(render("Set `a`, `b` and **c**."), "Set a, b and c.");
     }
 }
