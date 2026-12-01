@@ -675,7 +675,9 @@ pub const PASSWORD_SHELL_VAR: &str = "__pacsea_pw";
 ///
 /// The variable is a plain shell variable (not exported), so programs started by the shell
 /// never inherit it, and `printf` is a bash builtin, so the value never appears in any argv.
-pub const PASSWORD_STDIN_PRELUDE: &str = "IFS= read -r __pacsea_pw; ";
+/// `unset` comes first because `read` keeps the export attribute of a variable inherited from
+/// Pacsea's own environment.
+pub const PASSWORD_STDIN_PRELUDE: &str = "unset __pacsea_pw; IFS= read -r __pacsea_pw; ";
 
 /// What: Prefix a shell command with the stdin password prelude.
 ///
@@ -1619,7 +1621,42 @@ mod tests {
             .expect("sudo pipe should return Some");
         assert!(cmd.starts_with(&format!("printf '%s\\n' \"${PASSWORD_SHELL_VAR}\" | ")));
         let full = with_password_prelude(&cmd);
-        assert!(full.starts_with(&format!("IFS= read -r {PASSWORD_SHELL_VAR}; ")));
+        assert!(full.starts_with(PASSWORD_STDIN_PRELUDE));
+        assert!(full.contains(&format!("IFS= read -r {PASSWORD_SHELL_VAR}; ")));
+    }
+
+    /// What: An inherited exported `__pacsea_pw` never carries the password to children.
+    ///
+    /// Inputs:
+    /// - `bash -c` with `__pacsea_pw` already exported in its environment, running the
+    ///   prelude and a child shell that prints the variable; the password on stdin.
+    ///
+    /// Output:
+    /// - The child sees an empty variable.
+    ///
+    /// Details:
+    /// - `read` keeps an existing export attribute, so the prelude must drop it first
+    ///   (Sol review of A.2).
+    #[test]
+    fn password_prelude_drops_inherited_export() {
+        use std::io::Write;
+        let script = with_password_prelude(r#"bash -c 'echo "CHILD=[${__pacsea_pw-}]"'"#);
+        let mut child = std::process::Command::new("bash")
+            .args(["-c", &script])
+            .env(PASSWORD_SHELL_VAR, "inherited")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn bash");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(b"secret-pw\n")
+            .expect("write password");
+        let output = child.wait_with_output().expect("wait bash");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(stdout.trim(), "CHILD=[]", "child saw: {stdout}");
     }
 
     #[test]
