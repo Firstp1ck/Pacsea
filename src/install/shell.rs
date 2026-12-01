@@ -546,6 +546,45 @@ pub fn spawn_shell_commands_in_terminal_with_hold(cmds: &[String], hold: bool) {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
+/// What: Whether a supported terminal emulator is on `PATH`.
+///
+/// Inputs: None.
+///
+/// Output:
+/// - `true` when `spawn_shell_commands_in_terminal` would find a terminal to launch.
+///
+/// Details:
+/// - Callers that discard queued work after launching (downgrade) check this first: without a
+///   terminal nothing runs (A.11), so the queue must stay.
+#[must_use]
+pub fn terminal_emulator_available() -> bool {
+    // Matches `spawn_shell_commands_in_terminal`, which is a no-op in tests without
+    // `PACSEA_TEST_OUT`; tests must not depend on the host having a terminal.
+    #[cfg(test)]
+    if std::env::var("PACSEA_TEST_OUT").is_err() {
+        return true;
+    }
+    let desktop_env = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let is_gnome = desktop_env.to_uppercase().contains("GNOME");
+    choose_terminal_index_prefer_path(&build_terminal_candidates(is_gnome)).is_some()
+}
+
+#[cfg(target_os = "windows")]
+/// What: Whether a terminal is available for spawned commands.
+///
+/// Inputs: None.
+///
+/// Output:
+/// - Always `true`; Windows opens `cmd` or `PowerShell` windows.
+///
+/// Details:
+/// - Mirrors the Unix check so callers need no platform branches.
+#[must_use]
+pub const fn terminal_emulator_available() -> bool {
+    true
+}
+
 #[cfg(all(test, not(target_os = "windows")))]
 mod tests {
     #[test]

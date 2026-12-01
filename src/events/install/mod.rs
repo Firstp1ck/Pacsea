@@ -622,6 +622,9 @@ fn handle_enter_key(app: &mut AppState) {
                     "if (command -v downgrade >/dev/null 2>&1) || {bin} pacman -Qi downgrade >/dev/null 2>&1; then {bin} downgrade {joined}; else echo 'downgrade tool not found. Install \"downgrade\" package.'; fi"
                 )
             };
+            if crate::events::utils::refuse_without_terminal(app) {
+                return;
+            }
             crate::install::spawn_shell_commands_in_terminal(&[cmd]);
             app.downgrade_list.clear();
             app.downgrade_list_names.clear();

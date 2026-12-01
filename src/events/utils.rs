@@ -596,6 +596,27 @@ pub fn refresh_downgrade_details(
     }
 }
 
+/// What: Refuse a terminal-only action when no terminal emulator is installed.
+///
+/// Inputs:
+/// - `app`: Application state for the toast.
+///
+/// Output:
+/// - `true` (with the "no terminal" toast shown) when the caller must stop and keep its
+///   queued packages; `false` when a terminal is available.
+///
+/// Details:
+/// - Without a terminal nothing runs (A.11), so clearing the queue would lose the user's
+///   selection (Sol review of A.11).
+pub fn refuse_without_terminal(app: &mut AppState) -> bool {
+    if crate::install::terminal_emulator_available() {
+        return false;
+    }
+    app.toast_message = Some(crate::i18n::t(app, "app.toasts.no_terminal_found"));
+    app.toast_expires_at = Some(Instant::now() + std::time::Duration::from_secs(8));
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
