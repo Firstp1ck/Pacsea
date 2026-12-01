@@ -383,6 +383,28 @@ fn handle_escape(app: &mut AppState) -> Option<bool> {
     }
 }
 
+/// What: Show the operation window hidden while its operation ran (B.4).
+///
+/// Inputs:
+/// - `app`: Mutable application state (no modal is shown).
+///
+/// Output:
+/// - `false` (never exits).
+///
+/// Details:
+/// - Moves `app.hidden_operation_modal` back into `app.modal`: the progress window with its
+///   full buffered log, or the follow-up dialog its completion opened.
+/// - With nothing hidden, a short toast says so instead of doing nothing silently.
+fn handle_show_hidden_operation(app: &mut AppState) -> bool {
+    if let Some(hidden) = app.hidden_operation_modal.take() {
+        app.modal = hidden;
+    } else {
+        app.toast_message = Some(crate::i18n::t(app, "app.toasts.no_hidden_operation"));
+        app.toast_expires_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
+    }
+    false
+}
+
 /// What: Handle help overlay keybind.
 ///
 /// Inputs:
@@ -986,6 +1008,11 @@ fn handle_global_keybinds(
         && matches_keybind(ke, &km.help_overlay)
     {
         return Some(handle_help_overlay(app));
+    }
+
+    // Reopen the hidden operation window (only with no modal, so it never covers another one)
+    if matches!(app.modal, crate::state::Modal::None) && matches_keybind(ke, &km.show_operation) {
+        return Some(handle_show_hidden_operation(app));
     }
 
     // Configuration reload (only if no modal is active - modals should handle their own keys)

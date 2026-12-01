@@ -36,10 +36,13 @@ use crate::sources::VoteAction;
 /// - When `PreflightExec` shows success, items are empty (system update), and pending AUR command
 ///   is set, queues the AUR command and updates the modal log. Called from tick to avoid borrow
 ///   conflict in `event_loop`.
+/// - Also continues when the progress window is hidden (B.4).
 fn maybe_queue_aur_after_system_update_success(app: &mut AppState) {
     let (success_is_true, items_empty) =
-        if let crate::state::Modal::PreflightExec { success, items, .. } = &app.modal {
-            (success == &Some(true), items.is_empty())
+        if let Some(crate::state::Modal::PreflightExec { success, items, .. }) =
+            app.operation_exec_modal_mut()
+        {
+            (*success == Some(true), items.is_empty())
         } else {
             (false, false)
         };
@@ -54,9 +57,9 @@ fn maybe_queue_aur_after_system_update_success(app: &mut AppState) {
             password: Some(password),
             dry_run: app.dry_run,
         });
-        if let crate::state::Modal::PreflightExec {
+        if let Some(crate::state::Modal::PreflightExec {
             log_lines, success, ..
-        } = &mut app.modal
+        }) = app.operation_exec_modal_mut()
         {
             log_lines.push(String::new());
             log_lines.push("Running AUR update...".to_string());
@@ -1115,15 +1118,19 @@ pub fn handle_status(app: &mut AppState, txt: &str, color: ArchStatusColor) {
 /// - None; sets `executor_running` when the request is sent.
 ///
 /// Details:
-/// - Waits until the `PreflightExec` modal is shown, so output has somewhere to go.
+/// - Waits until a `PreflightExec` modal exists, shown or hidden (B.4), so output has
+///   somewhere to go; a hidden one covers a follow-up step such as the AUR update.
 /// - Refuses a second request while one is still running: the first one holds the pacman
 ///   lock, and its output would land in the new modal. The user sees an alert that names
 ///   Pacsea's own operation instead of "another package manager" (A.17).
+/// - A request sent from a shown window starts a new operation, so the hidden window of the
+///   previous one is dropped.
 fn send_pending_executor_request(
     app: &mut AppState,
     executor_req_tx: &mpsc::UnboundedSender<crate::install::ExecutorRequest>,
 ) {
-    if !matches!(app.modal, crate::state::Modal::PreflightExec { .. }) {
+    let exec_shown = matches!(app.modal, crate::state::Modal::PreflightExec { .. });
+    if app.operation_exec_modal_mut().is_none() {
         return;
     }
     let Some(request) = app.pending_executor_request.take() else {
@@ -1142,6 +1149,9 @@ fn send_pending_executor_request(
             app.executor_running = true;
             app.exit_confirm_deadline = None;
             app.executor_install_sync_retry_eligible = sync_retry_eligible;
+            if exec_shown {
+                app.hidden_operation_modal = None;
+            }
         }
         Err(e) => tracing::error!("Failed to send executor request: {:?}", e),
     }
@@ -3165,5 +3175,121 @@ mod tests {
             assert!(rx.try_recv().is_ok());
             assert_eq!(app.executor_install_sync_retry_eligible, expected);
         }
+    }
+
+    /// What: Build a `PreflightExec` modal for the B.4 dispatch tests.
+    ///
+    /// Inputs:
+    /// - `success`: Completion state stored in the modal.
+    ///
+    /// Output:
+    /// - A system-update style modal (no items).
+    ///
+    /// Details:
+    /// - Only the variant and `success` matter to the dispatch logic.
+    fn exec_modal(success: Option<bool>) -> Modal {
+        Modal::PreflightExec {
+            verbose: false,
+            log_lines: Vec::new(),
+            abortable: false,
+            items: Vec::new(),
+            action: PreflightAction::Install,
+            tab: PreflightTab::Summary,
+            success,
+            header_chips: crate::state::modal::PreflightHeaderChips::default(),
+        }
+    }
+
+    #[test]
+    /// What: A request queued for a hidden progress window is still sent.
+    ///
+    /// Inputs:
+    /// - No modal shown, a hidden `PreflightExec`, a queued request, executor idle.
+    ///
+    /// Output:
+    /// - The request reaches the executor; the hidden window stays hidden.
+    ///
+    /// Details:
+    /// - B.4: covers follow-up steps such as the AUR update after a hidden system update.
+    fn pending_request_sent_while_window_hidden() {
+        let mut app = AppState {
+            hidden_operation_modal: Some(exec_modal(Some(true))),
+            pending_executor_request: Some(ExecutorRequest::CustomCommand {
+                command: "true".to_string(),
+                password: None,
+                dry_run: true,
+            }),
+            ..AppState::default()
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        send_pending_executor_request(&mut app, &tx);
+        assert!(rx.try_recv().is_ok(), "request was not sent");
+        assert!(app.executor_running);
+        assert!(app.hidden_operation_modal.is_some());
+        assert!(matches!(app.modal, Modal::None));
+    }
+
+    #[test]
+    /// What: Starting a new operation drops the previous operation's hidden window.
+    ///
+    /// Inputs:
+    /// - A shown `PreflightExec` with a queued request and an older finished, hidden window.
+    ///
+    /// Output:
+    /// - The request is sent and the old hidden window is gone.
+    ///
+    /// Details:
+    /// - B.4: the reopen key must show the current operation, not a stale one.
+    fn new_operation_drops_previous_hidden_window() {
+        let mut app = AppState {
+            modal: exec_modal(None),
+            hidden_operation_modal: Some(exec_modal(Some(true))),
+            pending_executor_request: Some(ExecutorRequest::CustomCommand {
+                command: "true".to_string(),
+                password: None,
+                dry_run: true,
+            }),
+            ..AppState::default()
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        send_pending_executor_request(&mut app, &tx);
+        assert!(rx.try_recv().is_ok(), "request was not sent");
+        assert!(app.hidden_operation_modal.is_none());
+    }
+
+    #[test]
+    /// What: A hidden system update that succeeds still queues the pending AUR update.
+    ///
+    /// Inputs:
+    /// - Hidden successful system-update window, a pending AUR command and stored password.
+    ///
+    /// Output:
+    /// - An `Update` request is queued and the hidden log notes the AUR step.
+    ///
+    /// Details:
+    /// - B.4: this chain used to need the window to be shown.
+    fn hidden_system_update_success_queues_aur_update() {
+        let mut app = AppState {
+            hidden_operation_modal: Some(exec_modal(Some(true))),
+            pending_aur_update_command: Some("paru -Sua".to_string()),
+            pending_executor_password: Some("pw".to_string().into()),
+            ..AppState::default()
+        };
+        maybe_queue_aur_after_system_update_success(&mut app);
+        assert!(matches!(
+            app.pending_executor_request,
+            Some(ExecutorRequest::Update { .. })
+        ));
+        let Some(Modal::PreflightExec {
+            log_lines, success, ..
+        }) = &app.hidden_operation_modal
+        else {
+            panic!("hidden window should stay a PreflightExec");
+        };
+        assert_eq!(*success, None);
+        assert_eq!(
+            log_lines.last().map(String::as_str),
+            Some("Running AUR update...")
+        );
     }
 }

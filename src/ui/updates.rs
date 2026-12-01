@@ -82,19 +82,39 @@ fn package_updates_top_bar_label(app: &AppState) -> String {
     pi_status.map_or_else(|| updates.clone(), |status| format!("{updates} · {status}"))
 }
 
-/// What: Whether an executor operation runs while its progress window is hidden.
+/// What: Top-bar text for an operation whose progress window is not shown.
 ///
 /// Inputs:
 /// - `app`: Application state.
 ///
 /// Output:
-/// - `true` when the executor is busy and the `PreflightExec` modal is not shown.
+/// - `Some(text)` while the executor is busy and the `PreflightExec` modal is not shown, or
+///   while a finished operation's window is still hidden; otherwise `None`.
 ///
 /// Details:
-/// - Esc hides the progress window without stopping pacman; this drives the top-bar
-///   indicator so the user can still see that work is running (A.17).
-const fn hidden_operation_running(app: &AppState) -> bool {
-    app.executor_running && !matches!(app.modal, crate::state::Modal::PreflightExec { .. })
+/// - Esc hides the progress window without stopping pacman (A.17). The text names the
+///   `keybind_show_operation` key that shows the window again (B.4); without a binding the
+///   running text has no key and a finished hidden window is not announced.
+fn hidden_operation_text(app: &AppState) -> Option<String> {
+    if matches!(app.modal, crate::state::Modal::PreflightExec { .. }) {
+        return None;
+    }
+    let key = app
+        .keymap
+        .show_operation
+        .first()
+        .map(crate::theme::KeyChord::label);
+    if app.executor_running {
+        return Some(key.map_or_else(
+            || i18n::t(app, "app.updates_button.operation_running"),
+            |key| i18n::t_fmt1(app, "app.updates_button.operation_running_with_key", key),
+        ));
+    }
+    if app.hidden_operation_modal.is_some() {
+        return key
+            .map(|key| i18n::t_fmt1(app, "app.updates_button.operation_finished_with_key", key));
+    }
+    None
 }
 
 /// Build the compact app-wide unattended Pi scan preference indicator.
@@ -311,8 +331,7 @@ pub fn render_updates_button(f: &mut Frame, app: &mut AppState, area: Rect) {
         return;
     }
 
-    let running_text =
-        hidden_operation_running(app).then(|| i18n::t(app, "app.updates_button.operation_running"));
+    let running_text = hidden_operation_text(app);
     // Check if lockout status should be displayed
     let lockout_text: Option<String> = if app.faillock_locked {
         app.faillock_remaining_minutes.map_or_else(
@@ -682,5 +701,44 @@ mod tests {
         };
         let shown = render_row(160, &mut app);
         assert!(!shown.contains("Operation running"), "{shown:?}");
+    }
+
+    #[test]
+    /// What: The running indicator names the key that reopens the hidden progress window.
+    ///
+    /// Inputs:
+    /// - Default keymap, no modal shown: executor running; then finished with a hidden window;
+    ///   then nothing hidden.
+    ///
+    /// Output:
+    /// - Running: "⏳ Operation running — Ctrl+O: show". Finished but still hidden:
+    ///   "Operation finished — Ctrl+O: show". Dismissed: no indicator.
+    ///
+    /// Details:
+    /// - B.4: the indicator used to give no way back to the hidden window.
+    fn hidden_operation_indicator_names_reopen_key() {
+        let mut app = ready_app();
+        app.app_mode = AppMode::Package;
+        app.keymap = crate::theme::KeyMap::default();
+        app.executor_running = true;
+        // The emoji fills two cells, so the buffer text has a padding cell after it.
+        let running = render_row(200, &mut app);
+        assert!(running.contains('⏳'), "{running:?}");
+        assert!(
+            running.contains("Operation running — Ctrl+O: show"),
+            "{running:?}"
+        );
+
+        app.executor_running = false;
+        app.hidden_operation_modal = Some(crate::state::Modal::None);
+        let finished = render_row(200, &mut app);
+        assert!(
+            finished.contains("Operation finished — Ctrl+O: show"),
+            "{finished:?}"
+        );
+
+        app.hidden_operation_modal = None;
+        let dismissed = render_row(200, &mut app);
+        assert!(!dismissed.contains("Operation"), "{dismissed:?}");
     }
 }

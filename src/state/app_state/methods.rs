@@ -1,5 +1,6 @@
 //! Implementation methods for `AppState`.
 
+use crate::state::Modal;
 use crate::state::app_state::{AppState, recent_capacity};
 use crate::state::types::{
     NewsBookmark, NewsFeedItem, NewsReadFilter, NewsSortMode, severity_rank,
@@ -7,6 +8,43 @@ use crate::state::types::{
 use jiff::{civil::Date, tz::TimeZone};
 
 impl AppState {
+    /// What: Whether an executor operation is queued or running.
+    ///
+    /// Inputs:
+    /// - `self`: Application state.
+    ///
+    /// Output:
+    /// - `true` while a request is queued for, or running in, the executor.
+    ///
+    /// Details:
+    /// - The `PreflightExec` modal's own `abortable` flag is not a reliable "finished" signal:
+    ///   most callers open the modal with `abortable: false` (A.17).
+    #[must_use]
+    pub const fn operation_in_progress(&self) -> bool {
+        self.executor_running || self.pending_executor_request.is_some()
+    }
+
+    /// What: The operation's `PreflightExec` progress modal, whether shown or hidden.
+    ///
+    /// Inputs:
+    /// - `self`: Application state.
+    ///
+    /// Output:
+    /// - The shown `PreflightExec` modal, else the hidden one (B.4), else `None`.
+    ///
+    /// Details:
+    /// - Lets follow-up steps (for example the AUR update after a system update) continue while
+    ///   the user hid the window.
+    pub const fn operation_exec_modal_mut(&mut self) -> Option<&mut Modal> {
+        if matches!(self.modal, Modal::PreflightExec { .. }) {
+            return Some(&mut self.modal);
+        }
+        match &mut self.hidden_operation_modal {
+            Some(hidden @ Modal::PreflightExec { .. }) => Some(hidden),
+            _ => None,
+        }
+    }
+
     /// What: Return recent searches in most-recent-first order.
     ///
     /// Inputs:

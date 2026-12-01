@@ -73,6 +73,8 @@ pub(super) fn handle_alert_modal(ke: KeyEvent, app: &mut AppState, modal: &Modal
 /// - Returns `true` when modal is closed/transitioned to stop key propagation
 /// - Defers Enter to post-summary when a repository overlap check is pending but the executor has
 ///   not yet set `success`, so the overlap step can still run after completion
+/// - Leaving the window while the operation is still in progress parks it in
+///   `app.hidden_operation_modal` (B.4); leaving it after the operation ended dismisses it
 pub(super) fn handle_preflight_exec_modal(
     ke: KeyEvent,
     app: &mut AppState,
@@ -106,26 +108,33 @@ pub(super) fn handle_preflight_exec_modal(
             app.modal = modal;
             return true;
         }
+        let was_in_progress = app.operation_in_progress();
         // Pass success to the handler since app.modal is taken during dispatch
         let should_stop =
             super::common::handle_preflight_exec(ke, app, verbose, *abortable, items, *success);
+        let current = Modal::PreflightExec {
+            verbose: *verbose,
+            log_lines: log_lines.clone(),
+            abortable: *abortable,
+            items: items.clone(),
+            action: *action,
+            tab: *tab,
+            success: *success,
+            header_chips: header_chips.clone(),
+        };
         if should_stop {
+            // B.4: a window left while its operation runs is hidden, not dropped, so executor
+            // output keeps reaching it and `keybind_show_operation` can show it again.
+            if was_in_progress && !matches!(app.modal, Modal::PreflightExec { .. }) {
+                app.hidden_operation_modal = Some(current);
+            }
             return true; // Modal was closed or transitioned, stop propagation
         }
         restore::restore_if_not_closed_with_excluded_keys(
             app,
             &ke,
             &[KeyCode::Esc, KeyCode::Char('q')],
-            Modal::PreflightExec {
-                verbose: *verbose,
-                log_lines: log_lines.clone(),
-                abortable: *abortable,
-                items: items.clone(),
-                action: *action,
-                tab: *tab,
-                success: *success,
-                header_chips: header_chips.clone(),
-            },
+            current,
         );
     }
     false

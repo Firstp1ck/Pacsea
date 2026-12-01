@@ -288,22 +288,6 @@ fn render_log_panel(
         .block(block)
 }
 
-/// What: Whether the executor operation shown in this modal is still in progress.
-///
-/// Inputs:
-/// - `app`: Application state.
-///
-/// Output:
-/// - `true` while a request is queued for, or running in, the executor.
-///
-/// Details:
-/// - The modal's own `abortable` flag is not a reliable "finished" signal: most callers open the
-///   modal with `abortable: false`, so the close hint used to show while pacman was still
-///   running (A.17).
-const fn operation_in_progress(app: &crate::state::AppState) -> bool {
-    app.executor_running || app.pending_executor_request.is_some()
-}
-
 /// What: Render header chips as a compact horizontal line of metrics.
 ///
 /// Inputs:
@@ -418,7 +402,7 @@ pub fn render_preflight_exec(
     let sidebar = render_sidebar(items, action, tab, header_chips, border_color, bg_color);
     f.render_widget(sidebar, cols[0]);
 
-    let footer_key = if operation_in_progress(app) {
+    let footer_key = if app.operation_in_progress() {
         "app.modals.preflight_exec.footer_running"
     } else {
         "app.modals.preflight_exec.footer_done"

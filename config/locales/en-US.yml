@@ -676,6 +676,7 @@ en-US:
       results_updating: "Results are still updating for the new search. Press Enter again in a moment."
       no_terminal_found: "No terminal emulator found, so nothing was run. Install one (for example alacritty, kitty or xterm) or set preferred_terminal in settings.conf."
       operation_already_running: "Pacsea is still running another operation. Wait for it to finish, then try again."
+      no_hidden_operation: "No hidden operation window to show."
       config_dir_read_only: "Cannot write to {}: lists, settings and logs will not be saved."
       settings_unreadable: "{} could not be read (not valid text): using default settings. See pacsea.log for details."
       theme_invalid: "{} is not a valid theme: using default colours. See pacsea.log for details."
@@ -708,6 +709,8 @@ en-US:
       locked: "🔒 Locked"
       locked_with_time: "🔒 Locked: {} min"
       operation_running: "⏳ Operation running"
+      operation_running_with_key: "⏳ Operation running — {}: show"
+      operation_finished_with_key: "Operation finished — {}: show"
     news_button:
       ready: "News Ready"
       none: "No News available"
@@ -1293,6 +1296,8 @@ en-US:
             label: "Run PKGBUILD checks"
           keybind_cycle_pkgbuild_sections:
             label: "Cycle PKGBUILD sections"
+          keybind_show_operation:
+            label: "Show running operation"
           keybind_change_sort:
             label: "Change sort mode"
           keybind_pane_next:
@@ -1703,6 +1708,7 @@ en-US:
           show_pkgbuild: "Show PKGBUILD"
           show_comments: "Show Comments"
           cycle_pkgbuild_sections: "Cycle PKGBUILD sections"
+          show_operation: "Show hidden operation window"
           change_sorting: "Change sorting"
           move: "  Move"
           page: "  Page"

@@ -679,6 +679,7 @@ hu-HU:
       results_updating: "Results are still updating for the new search. Press Enter again in a moment."
       no_terminal_found: "No terminal emulator found, so nothing was run. Install one (for example alacritty, kitty or xterm) or set preferred_terminal in settings.conf."
       operation_already_running: "Pacsea is still running another operation. Wait for it to finish, then try again."
+      no_hidden_operation: "No hidden operation window to show."
       config_dir_read_only: "Cannot write to {}: lists, settings and logs will not be saved."
       settings_unreadable: "{} could not be read (not valid text): using default settings. See pacsea.log for details."
       theme_invalid: "{} is not a valid theme: using default colours. See pacsea.log for details."
@@ -711,6 +712,8 @@ hu-HU:
       locked: "🔒 Zárolt"
       locked_with_time: "🔒 Zárolás {} perc múlva"
       operation_running: "⏳ Operation running"
+      operation_running_with_key: "⏳ Operation running — {}: show"
+      operation_finished_with_key: "Operation finished — {}: show"
     news_button:
       ready: "Hírek kész"
       none: "Nincsenek elérhető hírek"
@@ -1296,6 +1299,8 @@ hu-HU:
             label: "Run PKGBUILD checks" # TODO: translate to Hungarian
           keybind_cycle_pkgbuild_sections:
             label: "Cycle PKGBUILD sections" # TODO: translate to Hungarian
+          keybind_show_operation:
+            label: "Show running operation"
           keybind_change_sort:
             label: "Change sort mode" # TODO: translate to Hungarian
           keybind_pane_next:
@@ -1706,6 +1711,7 @@ hu-HU:
           show_pkgbuild: "PKGBUILD megjelenítése"
           show_comments: "Megjegyzések megjelenítése"
           cycle_pkgbuild_sections: "Váltás a PKGBUILD szakaszok között"
+          show_operation: "Show hidden operation window"
           change_sorting: "Rendezési szempont módosítása"
           move: "  Mozgás"
           page: "  Lapozás"

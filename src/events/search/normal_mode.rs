@@ -876,7 +876,7 @@ fn is_bound_in_normal_mode(ke: &KeyEvent, app: &AppState) -> bool {
         return true;
     }
     let km = &app.keymap;
-    let lists: [&[crate::theme::KeyChord]; 36] = [
+    let lists: [&[crate::theme::KeyChord]; 37] = [
         &km.help_overlay,
         &km.reload_config,
         &km.config_editor_pi_scan_setup,
@@ -885,6 +885,7 @@ fn is_bound_in_normal_mode(ke: &KeyEvent, app: &AppState) -> bool {
         &km.comments_toggle,
         &km.run_pkgbuild_checks,
         &km.cycle_pkgbuild_sections,
+        &km.show_operation,
         &km.change_sort,
         &km.pane_next,
         &km.pane_left,

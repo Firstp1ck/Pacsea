@@ -104,6 +104,10 @@ fn apply_global_keybind(key: &str, chord: Option<KeyChord>, settings: &mut Setti
             assign_keybind(chord, &mut settings.keymap.cycle_pkgbuild_sections);
             true
         }
+        "keybind_show_operation" | "keybind_reopen_operation" => {
+            assign_keybind(chord, &mut settings.keymap.show_operation);
+            true
+        }
         "keybind_change_sort" | "keybind_sort" => {
             assign_keybind(chord, &mut settings.keymap.change_sort);
             true
@@ -970,6 +974,33 @@ keybind_news_mark_all_read = CTRL+R
             settings.keymap.run_pkgbuild_checks[0].label(),
             "Ctrl+K".to_string()
         );
+    }
+
+    #[test]
+    /// What: The reopen-operation key defaults to Ctrl+O and is configurable under both names.
+    ///
+    /// Inputs:
+    /// - Default settings; `keybind_show_operation = F9`; alias `keybind_reopen_operation = Alt+O`.
+    ///
+    /// Output:
+    /// - Labels `Ctrl+O`, then `F9`, then `Alt+O`.
+    ///
+    /// Details:
+    /// - B.4: the key reopens the hidden `PreflightExec` window.
+    fn test_parse_show_operation_keybind() {
+        assert_eq!(
+            Settings::default().keymap.show_operation[0].label(),
+            "Ctrl+O"
+        );
+        for (content, label) in [
+            ("keybind_show_operation = F9", "F9"),
+            ("keybind_reopen_operation = Alt+O", "Alt+O"),
+        ] {
+            let mut settings = Settings::default();
+            parse_keybinds(content, &mut settings);
+            assert_eq!(settings.keymap.show_operation.len(), 1, "{content}");
+            assert_eq!(settings.keymap.show_operation[0].label(), label);
+        }
     }
 
     #[test]

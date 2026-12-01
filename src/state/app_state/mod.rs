@@ -531,6 +531,11 @@ pub struct AppState {
     /// the PTY executor. Set when the request is sent; cleared on `Finished` or `Error`,
     /// even while the progress modal is hidden.
     pub executor_running: bool,
+    /// Operation window hidden while its operation ran (B.4): the `PreflightExec` progress modal,
+    /// or the follow-up dialog its completion opened while another modal was shown. Executor
+    /// output keeps updating it; `keybind_show_operation` shows it again. Cleared when that
+    /// window is dismissed after the operation ended or a new operation starts.
+    pub hidden_operation_modal: Option<Modal>,
     /// Deadline for a second exit chord that quits while an operation is running (A.7).
     pub exit_confirm_deadline: Option<Instant>,
     /// Deadline for a second proceed press that installs despite known package conflicts (B.14).

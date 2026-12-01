@@ -286,6 +286,13 @@ fn build_global_bindings(
         lines,
         app,
         th,
+        km.show_operation.first().copied(),
+        "app.modals.help.key_labels.show_operation",
+    );
+    add_binding_if_some(
+        lines,
+        app,
+        th,
         km.change_sort.first().copied(),
         "app.modals.help.key_labels.change_sorting",
     );

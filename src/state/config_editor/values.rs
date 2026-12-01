@@ -267,6 +267,7 @@ pub fn keybind_chords_for_key<'a>(key: &str, keymap: &'a KeyMap) -> &'a [KeyChor
         "keybind_comments_toggle" => &keymap.comments_toggle,
         "keybind_run_pkgbuild_checks" => &keymap.run_pkgbuild_checks,
         "keybind_cycle_pkgbuild_sections" => &keymap.cycle_pkgbuild_sections,
+        "keybind_show_operation" => &keymap.show_operation,
         "keybind_change_sort" => &keymap.change_sort,
         "keybind_pane_next" => &keymap.pane_next,
         "keybind_pane_left" => &keymap.pane_left,

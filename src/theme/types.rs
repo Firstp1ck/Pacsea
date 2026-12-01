@@ -745,6 +745,8 @@ pub struct KeyMap {
     pub run_pkgbuild_checks: Vec<KeyChord>,
     /// Global: Cycle PKGBUILD pane between body, `ShellCheck`, and `Namcap` sections.
     pub cycle_pkgbuild_sections: Vec<KeyChord>,
+    /// Global: Reopen the hidden operation progress window (or its unread result).
+    pub show_operation: Vec<KeyChord>,
     /// Global: Change results sorting mode
     pub change_sort: Vec<KeyChord>,
     /// Key chords to move to next pane.
@@ -1363,6 +1365,10 @@ fn build_default_keymap() -> KeyMap {
         run_pkgbuild_checks: global.5,
         cycle_pkgbuild_sections: vec![KeyChord {
             code: KeyCode::Char('d'),
+            mods: ctrl,
+        }],
+        show_operation: vec![KeyChord {
+            code: KeyCode::Char('o'),
             mods: ctrl,
         }],
         change_sort: global.6,
