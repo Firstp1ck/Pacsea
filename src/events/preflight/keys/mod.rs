@@ -47,6 +47,27 @@ pub fn handle_proceed_install(
     command_keys::handle_proceed_install(app, packages, header_chips)
 }
 
+/// What: Authorize an install and start it, for callers outside the command-keys submodule.
+///
+/// Inputs:
+/// - `app`: Mutable application state
+/// - `packages`: Packages to install
+/// - `header_chips`: Header chip metrics for the execution modal
+///
+/// Output:
+/// - `false` so the TUI event loop keeps running.
+///
+/// Details:
+/// - Thin delegate to [`command_keys::request_install_authorization`]; skips the preflight
+///   reinstall and batch-update checks (used by the `-Sy` retry, A.6).
+pub fn request_install_authorization(
+    app: &mut AppState,
+    packages: Vec<PackageItem>,
+    header_chips: crate::state::modal::PreflightHeaderChips,
+) -> bool {
+    command_keys::request_install_authorization(app, packages, header_chips)
+}
+
 /// What: Handle keys that need access to app fields outside of modal.
 ///
 /// Inputs:

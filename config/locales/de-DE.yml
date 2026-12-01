@@ -1588,6 +1588,14 @@ de-DE:
         line2: "Helfer können das Repository bevorzugen, wenn nicht auf AUR erzwungen wird; späteres pacman -Syu kann die AUR-Installation ersetzen."
         names_heading: "Betroffene Paketnamen:"
         hint: "Enter: AUR-Installation fortsetzen  •  Esc/q: abbrechen"
+      sync_retry:
+        title: " Installation fehlgeschlagen: Paketdatenbank veraltet "
+        heading: "pacman -S konnte die ausgewählten Pakete nicht installieren."
+        pacman_error: "pacman meldete: {}"
+        why_failed: "Grund: Die lokale Paketdatenbank ist veraltet, daher hat pacman beim Mirror eine Paketversion angefragt, die es dort nicht mehr gibt."
+        why_sy: "Warum -Sy helfen könnte: -Sy aktualisiert zuerst die Paketdatenbank, sodass pacman die aktuelle Version anfragt."
+        partial_upgrade_warning: "Warnung: -Sy ohne Aktualisierung des restlichen Systems ist ein Teil-Upgrade. Arch Linux unterstützt das nicht, und es kann dein System beschädigen. Empfohlen: zuerst ein vollständiges Systemupdate (-Syu) ausführen und dann erneut installieren."
+        keys: "[u/Enter] Vollständiges Systemupdate (empfohlen)   [r] Mit -Sy wiederholen   [Esc] Abbrechen"
       confirm_aur_update:
         title: " AUR-Update fortsetzen? "
         pacman_failed: "Pacman-Update fehlgeschlagen (Exit-Code: {})."

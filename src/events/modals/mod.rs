@@ -91,6 +91,9 @@ pub(super) fn handle_modal_key(
         Modal::ConfirmAurUpdate { .. } => {
             handlers::handle_confirm_aur_update_modal(ke, app, &modal)
         }
+        Modal::ConfirmSyncRetry { .. } => {
+            handlers::handle_confirm_sync_retry_modal(ke, app, &modal)
+        }
         Modal::ConfirmAurVote { .. } => handlers::handle_confirm_aur_vote_modal(ke, app, &modal),
         Modal::ConfirmPiScanContinuation { .. } => {
             handlers::handle_confirm_pi_scan_continuation_modal(ke, app, &modal)

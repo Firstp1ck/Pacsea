@@ -657,6 +657,18 @@ impl ModalRenderer for Modal {
                 let ctx = ConfirmAurUpdateContext { message };
                 render_confirm_aur_update_modal(f, app, area, ctx)
             }
+            Self::ConfirmSyncRetry {
+                items,
+                header_chips,
+                message,
+            } => {
+                confirm::render_confirm_sync_retry(f, app, area, &message);
+                Self::ConfirmSyncRetry {
+                    items,
+                    header_chips,
+                    message,
+                }
+            }
             Self::ConfirmAurVote {
                 pkgbase,
                 action,

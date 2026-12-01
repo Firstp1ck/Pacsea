@@ -131,7 +131,7 @@ fn aur_item() -> PackageItem {
 /// - The path override remains active through shell completion, then is dropped immediately.
 fn run_aur_plan(bin_dir: &Path, marker: &Path, dry_run: bool) -> Output {
     let path_guard = PathGuard::new(bin_dir);
-    let command = build_install_command_for_executor(&[aur_item()], None, dry_run)
+    let command = build_install_command_for_executor(&[aur_item()], None, dry_run, false)
         .expect("AUR command should build");
     let output = Command::new("/bin/sh")
         .arg("-c")

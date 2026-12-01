@@ -325,6 +325,28 @@ pub(super) fn handle_proceed_install(
         return false; // Don't close modal yet, wait for confirmation
     }
 
+    request_install_authorization(app, packages, header_chips)
+}
+
+/// What: Authorize an install and start it, or open the password prompt.
+///
+/// Inputs:
+/// - `app`: Mutable application state
+/// - `packages`: Packages to install
+/// - `header_chips`: Header chip metrics
+///
+/// Output: `false` to keep TUI open.
+///
+/// Details:
+/// - Shows the faillock alert when the account is locked; otherwise uses the interactive
+///   handoff, passwordless execution, or the password prompt, as configured.
+/// - Skips the reinstall and batch-update checks of [`handle_proceed_install`]; used directly
+///   by the `-Sy` retry (A.6), whose targets already passed them.
+pub(super) fn request_install_authorization(
+    app: &mut AppState,
+    packages: Vec<PackageItem>,
+    header_chips: crate::state::modal::PreflightHeaderChips,
+) -> bool {
     // Check faillock status before proceeding
     let username = std::env::var("USER").unwrap_or_else(|_| "user".to_string());
     if let Some(lockout_msg) = crate::logic::faillock::get_lockout_message_if_locked(&username, app)

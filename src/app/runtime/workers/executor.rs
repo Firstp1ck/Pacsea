@@ -16,6 +16,7 @@ use crate::install::{
 /// - `items`: Packages to install
 /// - `password`: Optional sudo password
 /// - `dry_run`: Whether to run in dry-run mode
+/// - `refresh_sync_db`: Run `pacman -Sy` before the official install (approved retry only)
 /// - `res_tx`: Channel sender for output
 ///
 /// Details:
@@ -28,6 +29,7 @@ fn handle_install_request(
     items: Vec<crate::state::PackageItem>,
     password: Option<crate::state::SecureString>,
     dry_run: bool,
+    refresh_sync_db: bool,
     res_tx: mpsc::UnboundedSender<ExecutorOutput>,
 ) {
     use crate::state::Source;
@@ -45,9 +47,9 @@ fn handle_install_request(
     // Official packages: sudo reads the password from the shell variable filled from stdin.
     // AUR packages: warm up the sudo timestamp first so paru/yay don't re-prompt.
     let cmd = match if has_aur {
-        build_install_command_for_executor(&items, None, dry_run)
+        build_install_command_for_executor(&items, None, dry_run, refresh_sync_db)
     } else {
-        build_install_command_for_executor(&items, password.as_deref(), dry_run)
+        build_install_command_for_executor(&items, password.as_deref(), dry_run, refresh_sync_db)
     } {
         Ok(c) => c,
         Err(err) => {
@@ -320,7 +322,8 @@ pub fn spawn_executor_worker(
                     items,
                     password,
                     dry_run,
-                } => handle_install_request(items, password, dry_run, res_tx),
+                    refresh_sync_db,
+                } => handle_install_request(items, password, dry_run, refresh_sync_db, res_tx),
                 ExecutorRequest::Remove {
                     names,
                     password,

@@ -854,6 +854,16 @@ pub enum Modal {
         /// Whether this is a dry-run operation.
         dry_run: bool,
     },
+    /// Choice offered after `pacman -S` failed on a stale sync database (A.6): full system
+    /// update, `pacman -Sy` retry, or cancel.
+    ConfirmSyncRetry {
+        /// Packages of the failed install.
+        items: Vec<PackageItem>,
+        /// Preflight header chips reused by the retry.
+        header_chips: PreflightHeaderChips,
+        /// Explanation with the pacman error line, the partial-upgrade warning and keys.
+        message: String,
+    },
     /// Confirmation dialog for continuing AUR update after pacman failed.
     ConfirmAurUpdate {
         /// Message explaining the situation.

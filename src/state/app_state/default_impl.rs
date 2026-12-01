@@ -609,6 +609,8 @@ impl Default for AppState {
             displayed_query_id: 0,
             exit_confirm_deadline: None,
             preflight_conflict_confirm_deadline: None,
+            executor_install_sync_retry_eligible: false,
+            pending_install_sync_refresh: None,
             layout_left_pct,
             layout_center_pct,
             layout_right_pct,

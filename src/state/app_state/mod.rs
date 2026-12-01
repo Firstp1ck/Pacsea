@@ -535,6 +535,12 @@ pub struct AppState {
     pub exit_confirm_deadline: Option<Instant>,
     /// Deadline for a second proceed press that installs despite known package conflicts (B.14).
     pub preflight_conflict_confirm_deadline: Option<Instant>,
+    /// Whether the executor request in flight may be retried with `pacman -Sy` if it fails
+    /// on a stale sync database (A.6). Set when the request is sent.
+    pub executor_install_sync_retry_eligible: bool,
+    /// Install targets for which the user approved a `pacman -Sy` retry (A.6). Taken by the
+    /// next install start; applies only when that install has exactly these targets.
+    pub pending_install_sync_refresh: Option<Vec<String>>,
 
     // User settings loaded at startup
     /// Left pane width percentage.

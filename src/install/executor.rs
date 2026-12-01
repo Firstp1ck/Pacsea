@@ -23,6 +23,9 @@ pub enum ExecutorRequest {
         password: Option<SecureString>,
         /// Whether to run in dry-run mode.
         dry_run: bool,
+        /// Refresh the sync databases (`pacman -Sy`) before installing official packages.
+        /// Only set after a plain `pacman -S` failed and the user chose the retry (A.6).
+        refresh_sync_db: bool,
     },
     /// Remove packages.
     Remove {
@@ -118,12 +121,16 @@ pub enum ExecutorOutput {
 /// - `items`: Packages to install.
 /// - `password`: Optional sudo password; only signals that the executor supplies it on stdin.
 /// - `dry_run`: Whether to run in dry-run mode.
+/// - `refresh_sync_db`: Run `pacman -Sy` before the official install (user-approved retry only).
 ///
 /// Output:
 /// - Command string ready for `PTY` execution (no hold tail).
 ///
 /// Details:
 /// - Groups official and `AUR` packages separately; mixed installs run `pacman` then `paru`/`yay` with `--aur` on **AUR-only** names.
+/// - Official packages install with plain `pacman -S` against the current sync databases, so
+///   the install never becomes a partial upgrade on its own (A.6). `refresh_sync_db` is set
+///   only when the user accepted the `-Sy` retry after a failed `-S`.
 /// - Uses `--noconfirm` for non-interactive execution.
 /// - Uses `sudo -S` for official packages; the password is read from stdin, never embedded.
 /// - Removes hold tail since we're not spawning a terminal.
@@ -135,6 +142,7 @@ pub fn build_install_command_for_executor(
     items: &[PackageItem],
     password: Option<&str>,
     dry_run: bool,
+    refresh_sync_db: bool,
 ) -> Result<String, String> {
     use crate::state::Source;
 
@@ -162,12 +170,14 @@ pub fn build_install_command_for_executor(
     )?;
 
     let official_command = match official_plan {
-        Some(plan) if dry_run => Some(privilege_command(&plan, None)?),
-        Some(plan) => {
-            let sync = privilege_command("pacman -Sy", password)?;
-            let install = privilege_command(&plan, password)?;
+        Some(plan) if refresh_sync_db => {
+            let sync_password = if dry_run { None } else { password };
+            let sync = privilege_command(SYNC_DB_REFRESH_COMMAND, sync_password)?;
+            let install = privilege_command(&plan, sync_password)?;
             Some(format!("{sync} && {install}"))
         }
+        Some(plan) if dry_run => Some(privilege_command(&plan, None)?),
+        Some(plan) => Some(privilege_command(&plan, password)?),
         None => None,
     };
     let body = match (official_command, aur_plan) {
@@ -185,6 +195,10 @@ pub fn build_install_command_for_executor(
         Ok(body)
     }
 }
+
+/// Sync database refresh run before an official install only after the user approved the
+/// `-Sy` retry (A.6).
+pub(super) const SYNC_DB_REFRESH_COMMAND: &str = "pacman -Sy";
 
 /// What: Apply Pacsea privilege and optional password policy to a neutral toolkit command.
 ///
@@ -544,9 +558,13 @@ mod tests {
             &installed_set,
             &provided_set,
         );
-        let cmd1 =
-            build_install_command_for_executor(std::slice::from_ref(&official_pkg), None, false)
-                .expect("build install");
+        let cmd1 = build_install_command_for_executor(
+            std::slice::from_ref(&official_pkg),
+            None,
+            false,
+            false,
+        )
+        .expect("build install");
         if is_installed {
             assert!(
                 cmd1.contains("pacman -S --noconfirm -- ripgrep"),
@@ -565,6 +583,7 @@ mod tests {
         let cmd2 = build_install_command_for_executor(
             std::slice::from_ref(&official_pkg),
             Some("pass"),
+            false,
             false,
         )
         .expect("build install");
@@ -589,15 +608,16 @@ mod tests {
         }
 
         // AUR package
-        let cmd3 = build_install_command_for_executor(std::slice::from_ref(&aur_pkg), None, false)
-            .expect("build install");
+        let cmd3 =
+            build_install_command_for_executor(std::slice::from_ref(&aur_pkg), None, false, false)
+                .expect("build install");
         assert!(cmd3.contains("command -v paru"));
         assert!(cmd3.contains("paru -S --aur"));
         assert!(!cmd3.contains("Press any key to close"));
 
         // Dry run
-        let cmd4 =
-            build_install_command_for_executor(&[official_pkg], None, true).expect("build install");
+        let cmd4 = build_install_command_for_executor(&[official_pkg], None, true, false)
+            .expect("build install");
         assert!(cmd4.starts_with("echo DRY RUN:"));
     }
 
@@ -625,7 +645,7 @@ mod tests {
         );
         let aur_pkg = create_test_package("yay-bin", Source::Aur);
 
-        let cmd = build_install_command_for_executor(&[official_pkg, aur_pkg], None, false)
+        let cmd = build_install_command_for_executor(&[official_pkg, aur_pkg], None, false, false)
             .expect("build install");
         assert!(
             cmd.contains(&format!("{bin} pacman")),
@@ -657,7 +677,8 @@ mod tests {
     /// Details:
     /// - Empty list should produce a safe no-op command.
     fn executor_build_empty_list() {
-        let cmd = build_install_command_for_executor(&[], None, false).expect("build install");
+        let cmd =
+            build_install_command_for_executor(&[], None, false, false).expect("build install");
         assert!(cmd.contains("nothing to install") || cmd.is_empty());
     }
 
@@ -702,8 +723,8 @@ mod tests {
         );
         let has_reinstall = ripgrep_installed || fd_installed;
 
-        let cmd =
-            build_install_command_for_executor(&[pkg1, pkg2], None, false).expect("build install");
+        let cmd = build_install_command_for_executor(&[pkg1, pkg2], None, false, false)
+            .expect("build install");
         assert!(cmd.contains("ripgrep"));
         assert!(cmd.contains("fd"));
         let bin = crate::logic::privilege::active_tool()
@@ -743,7 +764,8 @@ mod tests {
             },
         );
 
-        let cmd = build_install_command_for_executor(&[pkg], None, true).expect("build install");
+        let cmd =
+            build_install_command_for_executor(&[pkg], None, true, false).expect("build install");
         assert!(cmd.starts_with("echo DRY RUN:"));
         // In dry-run mode, the command is wrapped in echo, so it may contain the original command text
         // The important thing is that it starts with "echo DRY RUN:" which prevents execution
@@ -771,7 +793,7 @@ mod tests {
         );
 
         let password = "pass'word\"with$special";
-        let cmd = build_install_command_for_executor(&[pkg], Some(password), false)
+        let cmd = build_install_command_for_executor(&[pkg], Some(password), false, false)
             .expect("build install");
         if tool.capabilities().supports_stdin_password {
             assert!(cmd.contains("printf"), "expected printf in: {cmd}");
@@ -795,6 +817,45 @@ mod tests {
     }
 
     #[test]
+    /// What: Official installs use plain `pacman -S`; `-Sy` only for the approved retry (A.6).
+    ///
+    /// Inputs:
+    /// - One official package, built for a real run without and with `refresh_sync_db`, and
+    ///   for a dry run with `refresh_sync_db`.
+    ///
+    /// Output:
+    /// - Without the flag no `pacman -Sy` appears; with it the refresh runs first and the
+    ///   install follows only if the refresh succeeds; the dry run echoes both.
+    ///
+    /// Details:
+    /// - Only builds strings; nothing is executed.
+    fn executor_install_refreshes_sync_db_only_on_retry() {
+        let pkg = create_test_package(
+            "ripgrep",
+            Source::Official {
+                repo: "extra".into(),
+                arch: "x86_64".into(),
+            },
+        );
+        let plain =
+            build_install_command_for_executor(std::slice::from_ref(&pkg), None, false, false)
+                .expect("build install");
+        assert!(!plain.contains("pacman -Sy"), "partial upgrade in: {plain}");
+        assert!(plain.contains("pacman -S "), "{plain}");
+
+        let retry =
+            build_install_command_for_executor(std::slice::from_ref(&pkg), None, false, true)
+                .expect("build retry");
+        let sync_at = retry.find("pacman -Sy &&").expect("refresh first");
+        let install_at = retry.find("pacman -S ").expect("install after refresh");
+        assert!(sync_at < install_at, "{retry}");
+
+        let dry = build_install_command_for_executor(&[pkg], None, true, true).expect("build dry");
+        assert!(dry.starts_with("echo DRY RUN:"), "{dry}");
+        assert!(dry.contains("pacman -Sy"), "{dry}");
+    }
+
+    #[test]
     /// What: Verify executor command strings never contain the password (A.2).
     ///
     /// Inputs:
@@ -815,8 +876,15 @@ mod tests {
                 arch: "x86_64".into(),
             },
         );
-        let install = build_install_command_for_executor(&[pkg], Some(password), false)
-            .expect("build install");
+        let install = build_install_command_for_executor(
+            std::slice::from_ref(&pkg),
+            Some(password),
+            false,
+            false,
+        )
+        .expect("build install");
+        let retry = build_install_command_for_executor(&[pkg], Some(password), false, true)
+            .expect("build install retry");
         let remove = build_remove_command_for_executor(
             &["ripgrep".to_string()],
             Some(password),
@@ -831,7 +899,7 @@ mod tests {
             false,
         )
         .expect("build update");
-        for cmd in [install, remove, update] {
+        for cmd in [install, retry, remove, update] {
             assert!(
                 !cmd.contains(password),
                 "password leaked into command: {cmd}"

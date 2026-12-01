@@ -1136,10 +1136,12 @@ fn send_pending_executor_request(
         };
         return;
     }
+    let sync_retry_eligible = crate::install::sync_retry::is_sync_retry_candidate(&request);
     match executor_req_tx.send(request) {
         Ok(()) => {
             app.executor_running = true;
             app.exit_confirm_deadline = None;
+            app.executor_install_sync_retry_eligible = sync_retry_eligible;
         }
         Err(e) => tracing::error!("Failed to send executor request: {:?}", e),
     }
@@ -3112,5 +3114,56 @@ mod tests {
         );
         assert!(app.pending_executor_request.is_none());
         assert!(matches!(app.modal, Modal::Alert { .. }));
+    }
+
+    #[test]
+    /// What: Sending a plain official install marks it eligible for the `-Sy` retry (A.6).
+    ///
+    /// Inputs:
+    /// - A real install of one official package, then a dry-run install, each sent with the
+    ///   `PreflightExec` modal open.
+    ///
+    /// Output:
+    /// - Eligibility is `true` for the real install and `false` for the dry run.
+    ///
+    /// Details:
+    /// - The request only goes into a test channel; no executor worker runs.
+    fn sent_install_records_sync_retry_eligibility() {
+        for (dry_run, expected) in [(false, true), (true, false)] {
+            let mut app = AppState {
+                pending_executor_request: Some(ExecutorRequest::Install {
+                    items: vec![crate::state::PackageItem {
+                        name: "bat".to_string(),
+                        version: String::new(),
+                        description: String::new(),
+                        source: crate::state::Source::Official {
+                            repo: "extra".to_string(),
+                            arch: "x86_64".to_string(),
+                        },
+                        popularity: None,
+                        out_of_date: None,
+                        orphaned: false,
+                    }],
+                    password: None,
+                    dry_run,
+                    refresh_sync_db: false,
+                }),
+                modal: Modal::PreflightExec {
+                    verbose: false,
+                    log_lines: Vec::new(),
+                    abortable: false,
+                    items: Vec::new(),
+                    action: PreflightAction::Install,
+                    tab: PreflightTab::Summary,
+                    success: None,
+                    header_chips: crate::state::modal::PreflightHeaderChips::default(),
+                },
+                ..AppState::default()
+            };
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            send_pending_executor_request(&mut app, &tx);
+            assert!(rx.try_recv().is_ok());
+            assert_eq!(app.executor_install_sync_retry_eligible, expected);
+        }
     }
 }

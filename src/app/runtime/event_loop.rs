@@ -3339,13 +3339,20 @@ fn handle_executor_output(app: &mut AppState, output: crate::install::ExecutorOu
     }
     // Clear before the modal check: output arriving while the progress modal is hidden must
     // still end the "operation running" state that gates quitting (A.7).
-    if matches!(
+    let sync_retry_eligible = if matches!(
         output,
         crate::install::ExecutorOutput::Finished { .. } | crate::install::ExecutorOutput::Error(_)
     ) {
         app.executor_running = false;
         app.exit_confirm_deadline = None;
-    }
+        std::mem::take(&mut app.executor_install_sync_retry_eligible)
+    } else {
+        false
+    };
+    let failed = matches!(
+        output,
+        crate::install::ExecutorOutput::Finished { success: false, .. }
+    );
 
     if let crate::state::Modal::PreflightExec {
         ref mut log_lines,
@@ -3508,6 +3515,51 @@ fn handle_executor_output(app: &mut AppState, output: crate::install::ExecutorOu
             std::mem::discriminant(&app.modal)
         );
     }
+    if failed && sync_retry_eligible {
+        offer_sync_retry(app);
+    }
+}
+
+/// What: Replace a failed install's progress modal with the `-Sy` retry choice (A.6).
+///
+/// Inputs:
+/// - `app`: Application state whose modal shows the failed install.
+///
+/// Output:
+/// - Opens `Modal::ConfirmSyncRetry` when the output shows a stale sync database; otherwise
+///   leaves the progress modal with its failure line unchanged.
+///
+/// Details:
+/// - Callers only invoke this for a failed, retry-eligible install request.
+/// - Other failures (for example a declined conflict removal) cannot be fixed by `-Sy`, so
+///   they get no retry offer.
+fn offer_sync_retry(app: &mut AppState) {
+    let crate::state::Modal::PreflightExec {
+        items,
+        action: crate::state::PreflightAction::Install,
+        log_lines,
+        header_chips,
+        ..
+    } = &app.modal
+    else {
+        return;
+    };
+    let Some(failure_line) = crate::install::sync_retry::stale_sync_db_failure_line(log_lines)
+    else {
+        return;
+    };
+    let items = items.clone();
+    let header_chips = header_chips.clone();
+    tracing::info!(
+        item_count = items.len(),
+        "[EventLoop] Install failed on a stale sync database; offering -Sy retry"
+    );
+    let message = crate::install::sync_retry::sync_retry_message(app, &failure_line);
+    app.modal = crate::state::Modal::ConfirmSyncRetry {
+        items,
+        header_chips,
+        message,
+    };
 }
 
 /// What: Trigger startup news fetch using current startup news settings.
@@ -6841,6 +6893,103 @@ mod tests {
             assert!(!app.executor_running);
             assert!(app.exit_confirm_deadline.is_none());
         }
+    }
+
+    /// What: Build a running install `PreflightExec` modal for one official package.
+    ///
+    /// Inputs:
+    /// - `log_lines`: pacman output already shown in the modal.
+    ///
+    /// Output:
+    /// - `AppState` with en-US texts, the modal, the running flag and the `-Sy` retry
+    ///   eligibility set.
+    ///
+    /// Details:
+    /// - Mirrors the state after `send_pending_executor_request` sent a plain `-S` install.
+    fn failing_install_app(log_lines: Vec<String>) -> AppState {
+        let item = crate::state::PackageItem {
+            name: "bat".into(),
+            version: "0.26.1-3".into(),
+            description: String::new(),
+            source: crate::state::Source::Official {
+                repo: "extra".into(),
+                arch: "x86_64".into(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        };
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let translations = crate::i18n::load_locale_file("en-US", &dir).expect("en-US loads");
+        AppState {
+            translations: translations.clone(),
+            translations_fallback: translations,
+            modal: crate::state::Modal::PreflightExec {
+                items: vec![item],
+                action: crate::state::PreflightAction::Install,
+                tab: crate::state::PreflightTab::Summary,
+                verbose: false,
+                log_lines,
+                abortable: false,
+                header_chips: crate::state::modal::PreflightHeaderChips::default(),
+                success: None,
+            },
+            executor_running: true,
+            executor_install_sync_retry_eligible: true,
+            ..AppState::default()
+        }
+    }
+
+    /// What: A plain `-S` install that failed on a stale database offers the `-Sy` retry (A.6).
+    ///
+    /// Inputs:
+    /// - Failing install whose output has a 404 download error; the same with a conflict
+    ///   error; the 404 case with retry eligibility off.
+    ///
+    /// Output:
+    /// - Only the first opens `ConfirmSyncRetry` carrying the package and the pacman error line.
+    ///
+    /// Details:
+    /// - Eligibility is cleared after every completion so a later failure cannot reuse it.
+    #[test]
+    fn stale_db_install_failure_offers_sync_retry() {
+        let failed = || crate::install::ExecutorOutput::Finished {
+            success: false,
+            exit_code: Some(1),
+            failed_command: None,
+        };
+        let error_404 = "error: failed retrieving file 'bat-0.26.1-3-x86_64.pkg.tar.zst' from \
+                         mirror : The requested URL returned error: 404";
+
+        let mut app = failing_install_app(vec![error_404.to_string()]);
+        handle_executor_output(&mut app, failed());
+        let crate::state::Modal::ConfirmSyncRetry { items, message, .. } = &app.modal else {
+            panic!(
+                "expected ConfirmSyncRetry, got {:?}",
+                std::mem::discriminant(&app.modal)
+            );
+        };
+        assert_eq!(items.first().map(|item| item.name.as_str()), Some("bat"));
+        assert!(message.contains(error_404), "{message}");
+        assert!(!app.executor_install_sync_retry_eligible);
+
+        let mut conflict = failing_install_app(vec![
+            "error: unresolvable package conflicts detected".to_string(),
+        ]);
+        handle_executor_output(&mut conflict, failed());
+        assert!(matches!(
+            conflict.modal,
+            crate::state::Modal::PreflightExec { .. }
+        ));
+        assert!(!conflict.executor_install_sync_retry_eligible);
+
+        let mut ineligible = failing_install_app(vec![error_404.to_string()]);
+        ineligible.executor_install_sync_retry_eligible = false;
+        handle_executor_output(&mut ineligible, failed());
+        assert!(matches!(
+            ineligible.modal,
+            crate::state::Modal::PreflightExec { .. }
+        ));
     }
 
     /// What: An AUR search error is a toast, other network errors stay alerts.

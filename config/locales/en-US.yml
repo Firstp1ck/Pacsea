@@ -1588,6 +1588,14 @@ en-US:
         line2: "Helpers may prefer the repository unless forced to AUR; future pacman -Syu may replace the AUR install."
         names_heading: "Affected package names:"
         hint: "Enter: continue AUR install  •  Esc/q: cancel"
+      sync_retry:
+        title: " Install failed: package database out of date "
+        heading: "pacman -S could not install the selected packages."
+        pacman_error: "pacman reported: {}"
+        why_failed: "Why: the local package database is out of date, so pacman asked the mirror for a package version it no longer has."
+        why_sy: "Why -Sy could work: -Sy refreshes the package database first, so pacman asks for the current version."
+        partial_upgrade_warning: "Warning: -Sy without upgrading the rest of the system is a partial upgrade. Arch Linux does not support it and it can break your system. Recommended: run a full system update (-Syu) first, then install again."
+        keys: "[u/Enter] Full system update (recommended)   [r] Retry with -Sy   [Esc] Cancel"
       confirm_aur_update:
         title: " Continue AUR Update? "
         pacman_failed: "Pacman update failed (exit code: {})."

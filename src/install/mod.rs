@@ -20,6 +20,8 @@ mod scan;
 mod shell;
 /// Single package installation.
 mod single;
+/// `pacman -Sy` retry offer after a stale-database install failure.
+pub mod sync_retry;
 /// Utility functions for install operations.
 mod utils;
 

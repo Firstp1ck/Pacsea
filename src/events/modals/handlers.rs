@@ -436,6 +436,57 @@ pub(super) fn handle_confirm_aur_update_modal(
     false
 }
 
+/// What: Handle key events for `ConfirmSyncRetry` after a stale-database install failure (A.6).
+///
+/// Inputs:
+/// - `ke`: Key event
+/// - `app`: Mutable application state
+/// - `modal`: `ConfirmSyncRetry` modal variant (taken from `app.modal`)
+///
+/// Output:
+/// - `true`; the dialog consumes every key.
+///
+/// Details:
+/// - `u`/Enter opens the System Update dialog (the recommended `-Syu` route).
+/// - `r` approves `pacman -Sy` for exactly these targets and starts authorization; the retry
+///   skips the preflight checks the targets already passed.
+/// - Esc/q/c/n cancels. Other keys keep the dialog open.
+pub(super) fn handle_confirm_sync_retry_modal(
+    ke: KeyEvent,
+    app: &mut AppState,
+    modal: &Modal,
+) -> bool {
+    let Modal::ConfirmSyncRetry {
+        items,
+        header_chips,
+        ..
+    } = modal
+    else {
+        return false;
+    };
+    match ke.code {
+        KeyCode::Esc | KeyCode::Char('q' | 'Q' | 'c' | 'C' | 'n' | 'N') => {
+            app.modal = Modal::None;
+        }
+        KeyCode::Enter | KeyCode::Char('\n' | '\r' | 'u' | 'U') => {
+            app.modal = Modal::None;
+            crate::events::global::handle_options_system_update(app);
+        }
+        KeyCode::Char('r' | 'R') => {
+            app.modal = Modal::None;
+            app.pending_install_sync_refresh =
+                Some(items.iter().map(|item| item.name.clone()).collect());
+            crate::events::preflight::keys::request_install_authorization(
+                app,
+                items.clone(),
+                header_chips.clone(),
+            );
+        }
+        _ => app.modal = modal.clone(),
+    }
+    true
+}
+
 /// What: Handle keys for `WarnAurRepoDuplicate`, restoring modal when the key is not consumed.
 ///
 /// Inputs:

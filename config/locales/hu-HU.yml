@@ -1591,6 +1591,14 @@ hu-HU:
         line2: "A segédprogramok a tárolót részesíthetik előnyben, hacsak nem kényszeríti az AUR-t; a jövőbeli pacman -Syu lecserélheti az AUR-ból származó telepítést."
         names_heading: "Érintett csomagok nevei:"
         hint: "Enter: AUR-ból származó csomag telepítésének folytatása • Esc/q: megszakítás"
+      sync_retry:
+        title: " Install failed: package database out of date "
+        heading: "pacman -S could not install the selected packages."
+        pacman_error: "pacman reported: {}"
+        why_failed: "Why: the local package database is out of date, so pacman asked the mirror for a package version it no longer has."
+        why_sy: "Why -Sy could work: -Sy refreshes the package database first, so pacman asks for the current version."
+        partial_upgrade_warning: "Warning: -Sy without upgrading the rest of the system is a partial upgrade. Arch Linux does not support it and it can break your system. Recommended: run a full system update (-Syu) first, then install again."
+        keys: "[u/Enter] Full system update (recommended)   [r] Retry with -Sy   [Esc] Cancel"
       confirm_aur_update:
         title: "  - Folytatja az AUR-frissítést? "
         pacman_failed: "Nem sikerült frissíteni a csomagokat a pacman paranccsal (kilépési kód: {})."

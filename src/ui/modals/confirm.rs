@@ -320,6 +320,55 @@ pub fn render_confirm_aur_update(f: &mut Frame, app: &AppState, area: Rect, mess
     f.render_widget(paragraph, rect);
 }
 
+/// What: Render the choice offered after `pacman -S` failed on a stale sync database (A.6).
+///
+/// Inputs:
+/// - `f`: Frame to render into
+/// - `app`: Application state for the title translation
+/// - `area`: Full screen area used to center the modal
+/// - `message`: Explanation built by `install::sync_retry::sync_retry_message`
+///
+/// Output:
+/// - Draws the dialog with the pacman error, the partial-upgrade warning and the keys.
+///
+/// Details:
+/// - Red border: the `-Sy` option is a partial upgrade, so the dialog must not look routine.
+#[allow(clippy::many_single_char_names)]
+pub fn render_confirm_sync_retry(f: &mut Frame, app: &AppState, area: Rect, message: &str) {
+    let th = theme();
+    let w = area.width.saturating_sub(6).min(90);
+    let h = area.height.saturating_sub(6).min(22);
+    let x = area.x + (area.width.saturating_sub(w)) / 2;
+    let y = area.y + (area.height.saturating_sub(h)) / 2;
+    let rect = Rect {
+        x,
+        y,
+        width: w,
+        height: h,
+    };
+
+    f.render_widget(Clear, rect);
+
+    let lines: Vec<Line> = message
+        .lines()
+        .map(|l| Line::from(Span::styled(l, Style::default().fg(th.text))))
+        .collect();
+
+    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
+        Block::default()
+            .title(Span::styled(
+                i18n::t(app, "app.modals.sync_retry.title"),
+                Style::default().fg(th.red).add_modifier(Modifier::BOLD),
+            ))
+            .borders(Borders::ALL)
+            .border_type(BorderType::Double)
+            .border_style(Style::default().fg(th.red))
+            .style(Style::default().bg(th.mantle)),
+    );
+
+    f.render_widget(paragraph, rect);
+}
+
 /// What: Render the confirmation modal for AUR vote/unvote actions.
 ///
 /// Inputs:

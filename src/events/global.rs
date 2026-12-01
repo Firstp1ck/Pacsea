@@ -172,7 +172,7 @@ pub(in crate::events) fn handle_options_installed_only_toggle(
 ///
 /// Details:
 /// - Opens `SystemUpdate` modal with default settings.
-fn handle_options_system_update(app: &mut AppState) {
+pub(super) fn handle_options_system_update(app: &mut AppState) {
     let countries = vec![
         "Worldwide".to_string(),
         "Germany".to_string(),

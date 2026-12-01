@@ -217,12 +217,19 @@ pub fn start_execution(
         success: None,
     };
 
+    // An approved `-Sy` retry applies only to the install it was approved for (A.6).
+    let refresh_sync_db = app
+        .pending_install_sync_refresh
+        .take()
+        .is_some_and(|names| crate::state::modal::same_target_names(&names, items));
+
     // Store executor request for processing in tick handler
     app.pending_executor_request = Some(match action {
         crate::state::PreflightAction::Install => ExecutorRequest::Install {
             items: items.to_vec(),
             password,
             dry_run: app.dry_run,
+            refresh_sync_db,
         },
         crate::state::PreflightAction::Remove => {
             let names: Vec<String> = items.iter().map(|p| p.name.clone()).collect();

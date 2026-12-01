@@ -1515,3 +1515,44 @@ fn proceed_with_conflict_second_press_is_allowed() {
     );
     assert!(!conflict_confirmation_pending(&mut no_conflict));
 }
+
+#[test]
+/// What: An approved `-Sy` retry reaches only the install it was approved for (A.6).
+///
+/// Inputs:
+/// - Approval for `target`, then `start_execution` for `target`; approval for `other`, then
+///   `start_execution` for `target`; no approval.
+///
+/// Output:
+/// - `refresh_sync_db` is `true` only in the first case; every start consumes the approval.
+///
+/// Details:
+/// - Dry run, so the executor request is only staged and the db-lock guard is skipped.
+fn start_execution_applies_sync_refresh_only_to_approved_targets() {
+    use crate::install::ExecutorRequest;
+
+    let refresh_of = |approved: Option<Vec<String>>| {
+        let mut app = AppState {
+            dry_run: true,
+            pending_install_sync_refresh: approved,
+            ..AppState::default()
+        };
+        super::start_execution(
+            &mut app,
+            &[pkg("target")],
+            PreflightAction::Install,
+            crate::state::modal::PreflightHeaderChips::default(),
+            None,
+        );
+        assert!(app.pending_install_sync_refresh.is_none());
+        match app.pending_executor_request {
+            Some(ExecutorRequest::Install {
+                refresh_sync_db, ..
+            }) => refresh_sync_db,
+            _ => panic!("expected an install request"),
+        }
+    };
+    assert!(refresh_of(Some(vec!["target".to_string()])));
+    assert!(!refresh_of(Some(vec!["other".to_string()])));
+    assert!(!refresh_of(None));
+}

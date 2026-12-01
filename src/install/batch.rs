@@ -14,7 +14,6 @@ use super::utils::{choose_terminal_index_prefer_path, command_on_path, shell_sin
 /// What: Build the shell command string for batch package installation.
 ///
 /// Input:
-/// - `items`: Packages to install
 /// - `official`: Names of official packages
 /// - `aur`: Names of AUR packages
 /// - `dry_run`: When `true`, prints commands instead of executing
@@ -27,11 +26,11 @@ use super::utils::{choose_terminal_index_prefer_path, command_on_path, shell_sin
 /// Returns `Err` when the configured privilege tool cannot be resolved for official paths.
 ///
 /// Details:
-/// - Official packages are grouped into a single `pacman` invocation
+/// - Official packages are grouped into a single `pacman -S` invocation, never preceded by
+///   `pacman -Sy` (a partial upgrade, A.6)
 /// - AUR packages are installed via `paru`/`yay` with `--aur` on **AUR-only** targets (mixed installs chain `pacman` then the helper)
 /// - Appends a "hold" tail so the terminal remains open after command completion
 fn build_batch_install_command(
-    items: &[PackageItem],
     official: &[String],
     aur: &[String],
     dry_run: bool,
@@ -52,27 +51,16 @@ fn build_batch_install_command(
         aur_reinstall,
     )?;
 
-    let official_command = if let Some(plan) = official_plan {
-        let tool = crate::logic::privilege::active_tool()?;
-        let has_versioned_reinstall = items.iter().any(|item| {
-            matches!(item.source, Source::Official { .. })
-                && !item.version.is_empty()
-                && crate::index::is_installed(&item.name)
-        });
-        if has_versioned_reinstall && !dry_run {
-            let sync = force_sync_before_install(&plan);
-            Some(format!(
-                "{} bash -c {}",
-                tool.binary_name(),
-                shell_single_quote(&sync)
-            ))
-        } else {
+    // No `pacman -Sy` here: refreshing without upgrading is a partial upgrade (A.6). A stale
+    // sync database shows pacman's own error in the terminal.
+    let official_command = match official_plan {
+        Some(plan) => {
+            let tool = crate::logic::privilege::active_tool()?;
             Some(crate::logic::privilege::build_privilege_command(
                 tool, &plan,
             ))
         }
-    } else {
-        None
+        None => None,
     };
 
     let body = match (official_command, aur_plan) {
@@ -87,21 +75,6 @@ fn build_batch_install_command(
     } else {
         Ok(with_hold)
     }
-}
-
-#[cfg(not(target_os = "windows"))]
-/// What: Prepend a forced database refresh to a validated toolkit install plan.
-///
-/// Inputs:
-/// - `plan`: Shell-safe install plan produced by arch-toolkit.
-///
-/// Output:
-/// - Chained refresh and install command body.
-///
-/// Details:
-/// - Reuses the validated plan verbatim instead of reconstructing package operands.
-fn force_sync_before_install(plan: &str) -> String {
-    format!("pacman -Sy --noconfirm && {plan}")
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -189,7 +162,7 @@ pub fn spawn_install_all(items: &[PackageItem], dry_run: bool) {
         "spawning install"
     );
 
-    let cmd_str = match build_batch_install_command(items, &official, &aur, dry_run) {
+    let cmd_str = match build_batch_install_command(&official, &aur, dry_run) {
         Ok(s) => s,
         Err(err) => {
             tracing::error!(error = %err, "privilege tool resolution failed for batch install");
@@ -280,25 +253,6 @@ pub fn spawn_install_all(items: &[PackageItem], dry_run: bool) {
 
 #[cfg(all(test, not(target_os = "windows")))]
 mod tests {
-    #[test]
-    /// What: Verify forced refresh composition preserves the validated toolkit plan verbatim.
-    ///
-    /// Inputs:
-    /// - A toolkit-style pacman install plan with an operand terminator.
-    ///
-    /// Output:
-    /// - Refresh command chained to the unchanged install plan.
-    ///
-    /// Details:
-    /// - Prevents regression to rebuilding shell operands from raw package names.
-    fn forced_sync_reuses_validated_install_plan() {
-        let plan = "pacman -S --noconfirm -- ripgrep fd";
-        assert_eq!(
-            super::force_sync_before_install(plan),
-            "pacman -Sy --noconfirm && pacman -S --noconfirm -- ripgrep fd"
-        );
-    }
-
     #[test]
     /// What: Confirm batch installs launch gnome-terminal with the expected separator arguments.
     ///

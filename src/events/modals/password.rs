@@ -27,6 +27,8 @@ pub(super) fn handle_password_prompt(
     match ke.code {
         KeyCode::Esc => {
             app.modal = crate::state::Modal::None;
+            // A cancelled prompt also cancels an approved `-Sy` retry (A.6).
+            app.pending_install_sync_refresh = None;
             false
         }
         KeyCode::Enter | KeyCode::Char('\n' | '\r') => {
