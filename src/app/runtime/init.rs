@@ -989,6 +989,7 @@ mod tests {
         assert!(app.translations_fallback.is_empty() || !app.translations_fallback.is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     /// What: A read-only config directory produces one warning toast.
     ///
