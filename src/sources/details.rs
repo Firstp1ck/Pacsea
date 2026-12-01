@@ -23,6 +23,30 @@ fn split_ws_or_none(s: Option<&String>) -> Vec<String> {
     }
 }
 
+/// What: Split a pacman list field whose items may contain single spaces.
+///
+/// Inputs:
+/// - `s`: Optional string field from `pacman -Si` output.
+///
+/// Output:
+/// - One entry per list item; empty when the field is missing or "None".
+///
+/// Details:
+/// - pacman separates list items with two spaces, while an SPDX expression such as
+///   `MIT OR Unlicense` uses single spaces inside one item, so splitting on any whitespace
+///   showed "MIT, OR, Unlicense" (A.20).
+fn split_list_or_none(s: Option<&String>) -> Vec<String> {
+    match s {
+        Some(v) if v != "None" => v
+            .split("  ")
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(ToString::to_string)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Process a continuation line (indented line) for a given key in the map.
 ///
 /// Inputs:
@@ -153,7 +177,7 @@ struct ParsedFields {
 /// - Handles multiple field name variants (e.g., "Licenses" vs "License").
 /// - Parses optional dependencies with special formatting.
 fn extract_fields(map: &std::collections::BTreeMap<String, String>) -> ParsedFields {
-    let licenses = split_ws_or_none(map.get("Licenses").or_else(|| map.get("License")));
+    let licenses = split_list_or_none(map.get("Licenses").or_else(|| map.get("License")));
     let groups = split_ws_or_none(map.get("Groups"));
     let provides = split_ws_or_none(map.get("Provides"));
     let depends = split_ws_or_none(map.get("Depends On"));
@@ -322,6 +346,36 @@ fn parse_size_bytes(s: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod size_tests {
+    #[test]
+    /// What: SPDX license expressions stay whole; separate licenses stay separate.
+    ///
+    /// Inputs:
+    /// - `pacman -Si` text for ripgrep (`MIT OR Unlicense`) and a two-license package.
+    ///
+    /// Output:
+    /// - `["MIT OR Unlicense"]` and `["GPL-2.0-or-later", "LGPL-2.1-or-later"]`.
+    ///
+    /// Details:
+    /// - Regression test for A.20; pacman separates list items with two spaces.
+    fn licenses_keep_spdx_expressions() {
+        let one = super::parse_pacman_output(
+            "Name            : ripgrep\nLicenses        : MIT OR Unlicense\n",
+        );
+        assert_eq!(
+            super::extract_fields(&one).licenses,
+            vec!["MIT OR Unlicense"]
+        );
+        let two = super::parse_pacman_output(
+            "Name            : x\nLicenses        : GPL-2.0-or-later  LGPL-2.1-or-later\n",
+        );
+        assert_eq!(
+            super::extract_fields(&two).licenses,
+            vec!["GPL-2.0-or-later", "LGPL-2.1-or-later"]
+        );
+        let none = super::parse_pacman_output("Licenses        : None\n");
+        assert_eq!(super::extract_fields(&none).licenses, Vec::<String>::new());
+    }
+
     #[test]
     /// What: Ensure `parse_size_bytes` converts human-readable sizes into raw bytes.
     ///
