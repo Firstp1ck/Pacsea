@@ -17,10 +17,19 @@ use super::ToolkitContext;
 /// Details:
 /// - Empty queries are rejected before client access, empty package names are filtered, and
 ///   toolkit models do not cross this boundary.
+/// - Queries the AUR RPC always rejects (see [`aur_accepts_query`]) return no AUR rows without
+///   a request, so a short query shows official results only instead of an error (A.18).
 pub async fn search(context: &ToolkitContext, query: &str) -> Result<Vec<PackageItem>, String> {
     let query = query.trim();
     if query.is_empty() {
         return Err("AUR search query is empty; enter a package name and retry".to_string());
+    }
+    if !aur_accepts_query(query) {
+        tracing::debug!(
+            bytes = query.len(),
+            "skipping AUR search: query length outside the RPC limits"
+        );
+        return Ok(Vec::new());
     }
     context
         .aur_client()
@@ -35,6 +44,26 @@ pub async fn search(context: &ToolkitContext, query: &str) -> Result<Vec<Package
                 .collect()
         })
         .map_err(|error| search_error_message(&error))
+}
+
+/// Shortest query, in characters, the AUR RPC search accepts ("Query arg too small").
+const AUR_MIN_QUERY_CHARS: usize = 2;
+
+/// Longest query, in bytes, the AUR RPC search accepts.
+const AUR_MAX_QUERY_BYTES: usize = 256;
+
+/// What: Whether the AUR RPC search accepts a query of this length.
+///
+/// Inputs:
+/// - `query`: Trimmed, non-empty query.
+///
+/// Output:
+/// - `true` when the query has at least 2 characters and at most 256 bytes.
+///
+/// Details:
+/// - The RPC rejects anything outside these limits, so sending it only produces an error.
+fn aur_accepts_query(query: &str) -> bool {
+    query.chars().count() >= AUR_MIN_QUERY_CHARS && query.len() <= AUR_MAX_QUERY_BYTES
 }
 
 /// What: Build the user-facing message for a failed AUR request.
@@ -268,6 +297,31 @@ fn comment(comment: arch_toolkit::AurComment) -> AurComment {
 #[cfg(test)]
 mod tests {
     use crate::state::{PackageItem, Source};
+
+    /// What: Queries outside the AUR RPC length limits give no AUR rows and no error.
+    ///
+    /// Inputs:
+    /// - One-character queries (`r`, a multi-byte `é`) and a 257-byte query.
+    ///
+    /// Output:
+    /// - `Ok` with no rows for each, without a network request.
+    ///
+    /// Details:
+    /// - Regression test for A.18: a one-character query used to report the RPC's
+    ///   "Query arg too small" as a connection problem.
+    #[tokio::test]
+    async fn search_skips_queries_the_aur_rejects() {
+        let context = super::super::ToolkitContext::new().expect("toolkit context");
+        for query in ["r", "é", &"a".repeat(257)] {
+            let rows = super::search(&context, query).await;
+            assert!(
+                matches!(&rows, Ok(rows) if rows.is_empty()),
+                "{query:?}: {rows:?}"
+            );
+        }
+        assert!(super::aur_accepts_query("ab"));
+        assert!(super::aur_accepts_query(&"a".repeat(256)));
+    }
 
     /// What: AUR RPC rejections show the server text instead of a network hint.
     ///
