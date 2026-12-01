@@ -1,6 +1,19 @@
 //! Faillock status checking and configuration parsing.
 
 use std::process::Command;
+use std::time::{Duration, SystemTime};
+
+/// Path of the `pam_faillock` configuration file.
+const FAILLOCK_CONF_PATH: &str = "/etc/security/faillock.conf";
+
+/// `faillock.conf(5)` default for `deny`.
+const DEFAULT_DENY: u32 = 3;
+
+/// `faillock.conf(5)` default for `fail_interval`, in seconds.
+const DEFAULT_FAIL_INTERVAL_SECS: u64 = 900;
+
+/// `faillock.conf(5)` default for `unlock_time`, in seconds.
+const DEFAULT_UNLOCK_TIME_SECS: u64 = 600;
 
 /// What: Faillock status information for a user.
 ///
@@ -9,20 +22,21 @@ use std::process::Command;
 /// Output: Status information about failed login attempts.
 ///
 /// Details:
-/// - Contains the number of failed attempts, maximum allowed attempts,
-/// - whether the account is locked, and the lockout duration in minutes.
+/// - `attempts_used` counts only failures inside the `fail_interval` window,
+///   as `pam_faillock` does.
+/// - `unlock_time_secs` is `None` when the lock lasts until an admin reset.
 #[derive(Debug, Clone)]
 pub struct FaillockStatus {
-    /// Number of failed attempts currently recorded.
+    /// Number of failed attempts inside the current `fail_interval` window.
     pub attempts_used: u32,
     /// Maximum number of failed attempts before lockout.
     pub max_attempts: u32,
     /// Whether the account is currently locked.
     pub is_locked: bool,
-    /// Lockout duration in minutes.
-    pub lockout_duration_minutes: u32,
-    /// Timestamp of the last failed attempt (if any).
-    pub last_failed_timestamp: Option<std::time::SystemTime>,
+    /// Lock length in seconds (`unlock_time`); `None` means locked until reset.
+    pub unlock_time_secs: Option<u64>,
+    /// Timestamp of the most recent counted failed attempt (if any).
+    pub last_failed_timestamp: Option<SystemTime>,
 }
 
 impl FaillockStatus {
@@ -44,6 +58,26 @@ impl FaillockStatus {
         }
         Some(self.max_attempts.saturating_sub(self.attempts_used))
     }
+
+    /// What: Instant at which the current lock ends.
+    ///
+    /// Inputs:
+    /// - `self`: Status returned by [`check_faillock_status`].
+    ///
+    /// Output:
+    /// - `Some(instant)` while a timed lock is active; `None` when unlocked,
+    ///   when the lock lasts until reset, or when no failure timestamp exists.
+    ///
+    /// Details:
+    /// - `pam_faillock` unlocks `unlock_time` seconds after the latest failure.
+    #[must_use]
+    pub fn lockout_until(&self) -> Option<SystemTime> {
+        if !self.is_locked {
+            return None;
+        }
+        let unlock = Duration::from_secs(self.unlock_time_secs?);
+        self.last_failed_timestamp?.checked_add(unlock)
+    }
 }
 
 /// What: Faillock configuration values.
@@ -53,13 +87,34 @@ impl FaillockStatus {
 /// Output: Configuration values for faillock behavior.
 ///
 /// Details:
-/// - Contains the deny count (max attempts) and fail interval (lockout duration).
-#[derive(Debug, Clone)]
+/// - Field meanings follow `faillock.conf(5)`; both durations are seconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FaillockConfig {
-    /// Maximum number of failed attempts before lockout (deny setting).
+    /// Maximum number of failed attempts before lockout (`deny`; `0` disables).
     pub deny: u32,
-    /// Lockout duration in minutes (`fail_interval` setting).
-    pub fail_interval: u32,
+    /// Window in seconds in which consecutive failures are counted (`fail_interval`).
+    pub fail_interval_secs: u64,
+    /// Lock length in seconds (`unlock_time`); `None` for `0`/`never` (until reset).
+    pub unlock_time_secs: Option<u64>,
+}
+
+impl Default for FaillockConfig {
+    /// What: `pam_faillock` defaults used when the config is missing or silent.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - `deny = 3`, `fail_interval = 900`, `unlock_time = 600`.
+    ///
+    /// Details:
+    /// - Values come from `faillock.conf(5)`.
+    fn default() -> Self {
+        Self {
+            deny: DEFAULT_DENY,
+            fail_interval_secs: DEFAULT_FAIL_INTERVAL_SECS,
+            unlock_time_secs: Some(DEFAULT_UNLOCK_TIME_SECS),
+        }
+    }
 }
 
 /// What: Decide whether the recorded failure count triggers a lockout.
@@ -92,18 +147,11 @@ const fn lockout_triggered(attempts: u32, deny: u32) -> bool {
 /// - Returns `Err` if the `faillock` command cannot be executed.
 ///
 /// Details:
-/// - Executes `faillock --user <username>` command.
-/// - Parses output to count lines with "V" (valid attempts).
-/// - Compares with max attempts from config to determine if locked.
-/// - Returns status with attempt count, max attempts, lock status, and lockout duration.
+/// - Executes `faillock --user <username>` and evaluates the failures against
+///   `/etc/security/faillock.conf` at the current time.
 pub fn check_faillock_status(username: &str) -> Result<FaillockStatus, String> {
-    // Get config first to determine max attempts and lockout duration
-    let config = parse_faillock_config().unwrap_or(FaillockConfig {
-        deny: 3,
-        fail_interval: 15,
-    });
+    let config = parse_faillock_config().unwrap_or_default();
 
-    // Execute faillock command
     let output = Command::new("faillock")
         .args(["--user", username])
         .output()
@@ -111,98 +159,108 @@ pub fn check_faillock_status(username: &str) -> Result<FaillockStatus, String> {
 
     if !output.status.success() {
         // If command fails, assume no lockout (might not be configured)
-        return Ok(FaillockStatus {
-            attempts_used: 0,
-            max_attempts: config.deny,
-            is_locked: false,
-            lockout_duration_minutes: config.fail_interval,
-            last_failed_timestamp: None,
-        });
+        return Ok(evaluate_faillock_status(&[], &config, SystemTime::now()));
     }
 
     let output_str = String::from_utf8_lossy(&output.stdout);
-    let lines: Vec<&str> = output_str.lines().collect();
+    let failures = parse_failure_timestamps(&output_str, username, &jiff::tz::TimeZone::system());
+    Ok(evaluate_faillock_status(
+        &failures,
+        &config,
+        SystemTime::now(),
+    ))
+}
 
-    // Count lines with "V" (valid attempts) - skip header line
-    // Also track the most recent failed attempt timestamp (the one that triggered lockout)
-    let mut attempts_used = 0u32;
+/// What: Extract the valid failure timestamps for one user from `faillock` output.
+///
+/// Inputs:
+/// - `output`: Stdout of `faillock --user <username>`.
+/// - `username`: User whose section is read.
+/// - `zone`: Local time zone used by faillock timestamps.
+///
+/// Output:
+/// - Timestamps of every record marked valid (`V`) in the user's section.
+///
+/// Details:
+/// - Skips the `When Type Source Valid` header and lines that do not start
+///   with a date; unparsable timestamps are dropped.
+fn parse_failure_timestamps(
+    output: &str,
+    username: &str,
+    zone: &jiff::tz::TimeZone,
+) -> Vec<SystemTime> {
+    let mut failures = Vec::new();
     let mut in_user_section = false;
-    let mut seen_header = false;
-    let mut most_recent_timestamp: Option<std::time::SystemTime> = None;
-
-    for line in lines {
+    for line in output.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-
-        // Check if this is the username header line (format: "username:")
-        if trimmed.ends_with(':') && trimmed.trim_end_matches(':') == username {
-            in_user_section = true;
-            seen_header = false; // Reset header flag for this user section
+        if let Some(name) = trimmed.strip_suffix(':') {
+            in_user_section = name == username;
             continue;
         }
-
-        // If we're in the user section, look for lines with "V"
-        if in_user_section {
-            // Skip the header line that contains "When", "Type", "Source", "Valid"
-            // This line also contains "V" but is not an attempt
-            if !seen_header
-                && trimmed.contains("When")
-                && trimmed.contains("Type")
-                && trimmed.contains("Source")
-                && trimmed.contains("Valid")
-            {
-                seen_header = true;
-                continue;
-            }
-
-            // Check if line contains "V" (valid attempt marker)
-            // Format is typically: "YYYY-MM-DD HH:MM:SS TTY /dev/pts/X V"
-            // Must be a date-like line (starts with YYYY-MM-DD format)
-            if (trimmed.contains(" V") || trimmed.ends_with('V'))
-                && trimmed.chars().take(4).all(|c| c.is_ascii_digit())
-            {
-                attempts_used += 1;
-                // Parse timestamp from the line (format: "YYYY-MM-DD HH:MM:SS")
-                // Extract first 19 characters which should be "YYYY-MM-DD HH:MM:SS"
-                if trimmed.len() >= 19 {
-                    let timestamp_str = &trimmed[0..19];
-                    if let Some(timestamp) =
-                        parse_faillock_timestamp(timestamp_str, &jiff::tz::TimeZone::system())
-                    {
-                        most_recent_timestamp = Some(timestamp);
-                    }
-                }
-            }
+        let is_valid_record = (trimmed.contains(" V") || trimmed.ends_with('V'))
+            && trimmed.chars().take(4).all(|c| c.is_ascii_digit());
+        if !in_user_section || !is_valid_record {
+            continue;
+        }
+        if let Some(timestamp) = trimmed
+            .get(0..19)
+            .and_then(|value| parse_faillock_timestamp(value, zone))
+        {
+            failures.push(timestamp);
         }
     }
+    failures
+}
 
-    // Check if user should be locked based on attempts
-    let should_be_locked = lockout_triggered(attempts_used, config.deny);
-
-    // If locked, check if lockout has expired based on timestamp
-    let is_locked = if should_be_locked {
-        most_recent_timestamp.map_or(should_be_locked, |last_timestamp| {
-            // Check if lockout duration has passed since last failed attempt
-            let now = std::time::SystemTime::now();
-            now.duration_since(last_timestamp).map_or(true, |elapsed| {
-                let lockout_seconds = u64::from(config.fail_interval) * 60;
-                // If elapsed time is less than lockout duration, user is still locked
-                elapsed.as_secs() < lockout_seconds
-            })
+/// What: Evaluate failure records against the faillock configuration.
+///
+/// Inputs:
+/// - `failures`: Timestamps of valid failure records.
+/// - `config`: Parsed faillock configuration.
+/// - `now`: Current time.
+///
+/// Output:
+/// - The resulting [`FaillockStatus`].
+///
+/// Details:
+/// - Like `pam_faillock`, only failures within `fail_interval` seconds of `now`
+///   count toward `deny`; future-dated records (clock skew) also count.
+/// - A triggered lock ends `unlock_time` seconds after the latest counted
+///   failure, or never when `unlock_time` is `0`/`never`.
+#[must_use]
+fn evaluate_faillock_status(
+    failures: &[SystemTime],
+    config: &FaillockConfig,
+    now: SystemTime,
+) -> FaillockStatus {
+    let window = Duration::from_secs(config.fail_interval_secs);
+    let recent: Vec<SystemTime> = failures
+        .iter()
+        .copied()
+        .filter(|failure| {
+            now.duration_since(*failure)
+                .map_or(true, |age| age < window)
         })
-    } else {
-        false
-    };
-
-    Ok(FaillockStatus {
+        .collect();
+    let attempts_used = u32::try_from(recent.len()).unwrap_or(u32::MAX);
+    let last_failed_timestamp = recent.iter().max().copied();
+    let is_locked = lockout_triggered(attempts_used, config.deny)
+        && match (config.unlock_time_secs, last_failed_timestamp) {
+            (Some(unlock), Some(last)) => last
+                .checked_add(Duration::from_secs(unlock))
+                .is_none_or(|until| now < until),
+            _ => true,
+        };
+    FaillockStatus {
         attempts_used,
         max_attempts: config.deny,
         is_locked,
-        lockout_duration_minutes: config.fail_interval,
-        last_failed_timestamp: most_recent_timestamp,
-    })
+        unlock_time_secs: config.unlock_time_secs,
+        last_failed_timestamp,
+    }
 }
 
 /// What: Convert a faillock wall-clock timestamp to a system instant.
@@ -216,10 +274,7 @@ pub fn check_faillock_status(username: &str) -> Result<FaillockStatus, String> {
 ///
 /// Details:
 /// - Keeps the existing UTC fallback for ambiguous and nonexistent local times.
-fn parse_faillock_timestamp(
-    value: &str,
-    zone: &jiff::tz::TimeZone,
-) -> Option<std::time::SystemTime> {
+fn parse_faillock_timestamp(value: &str, zone: &jiff::tz::TimeZone) -> Option<SystemTime> {
     let dt = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", value).ok()?;
     let timestamp = zone
         .to_ambiguous_timestamp(dt)
@@ -230,7 +285,7 @@ fn parse_faillock_timestamp(
         })
         .ok()?;
     let seconds = u64::try_from(timestamp.as_second()).ok()?;
-    std::time::SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(seconds))
+    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
 }
 
 /// What: Parse faillock configuration from `/etc/security/faillock.conf`.
@@ -242,64 +297,60 @@ fn parse_faillock_timestamp(
 ///
 /// # Errors
 ///
-/// - Returns `Err` if the config file cannot be read (though defaults are used in practice).
+/// - Never in practice: an unreadable file yields the `pam_faillock` defaults.
 ///
 /// Details:
-/// - Reads `/etc/security/faillock.conf`.
-/// - Parses `deny` setting (default 3 if commented out).
-/// - Parses `fail_interval` setting (default 15 minutes if commented out).
-/// - Handles comments (lines starting with `#`) and whitespace.
+/// - Delegates parsing to [`parse_faillock_config_str`].
 pub fn parse_faillock_config() -> Result<FaillockConfig, String> {
-    use std::fs;
-
-    let config_path = "/etc/security/faillock.conf";
-    let Ok(contents) = fs::read_to_string(config_path) else {
-        // File doesn't exist or can't be read, use defaults
-        return Ok(FaillockConfig {
-            deny: 3,
-            fail_interval: 15,
-        });
+    let Ok(contents) = std::fs::read_to_string(FAILLOCK_CONF_PATH) else {
+        return Ok(FaillockConfig::default());
     };
+    Ok(parse_faillock_config_str(&contents))
+}
 
-    let mut deny = 3u32; // Default
-    let mut fail_interval = 15u32; // Default in minutes
-
+/// What: Parse `faillock.conf` contents.
+///
+/// Inputs:
+/// - `contents`: Text of a `faillock.conf(5)` file.
+///
+/// Output:
+/// - Parsed configuration, with defaults for missing or invalid keys.
+///
+/// Details:
+/// - Reads `deny`, `fail_interval` and `unlock_time` (all seconds).
+/// - `unlock_time = 0` or `unlock_time = never` means locked until reset.
+/// - Ignores full-line and inline `#` comments and unknown keys.
+#[must_use]
+pub fn parse_faillock_config_str(contents: &str) -> FaillockConfig {
+    let mut config = FaillockConfig::default();
     for line in contents.lines() {
-        let trimmed = line.trim();
-
-        // Skip empty lines and full-line comments
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let Some((key, value)) = line.split_once('=') else {
             continue;
-        }
-
-        // Handle inline comments
-        let line_without_comment = trimmed.split('#').next().unwrap_or("").trim();
-
-        // Parse deny setting
-        if line_without_comment.starts_with("deny")
-            && let Some(value_str) = line_without_comment.split('=').nth(1)
-        {
-            let value_trimmed = value_str.trim();
-            if let Ok(value) = value_trimmed.parse::<u32>() {
-                deny = value;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "deny" => {
+                if let Ok(deny) = value.parse() {
+                    config.deny = deny;
+                }
             }
-        }
-
-        // Parse fail_interval setting
-        if line_without_comment.starts_with("fail_interval")
-            && let Some(value_str) = line_without_comment.split('=').nth(1)
-        {
-            let value_trimmed = value_str.trim();
-            if let Ok(value) = value_trimmed.parse::<u32>() {
-                fail_interval = value;
+            "fail_interval" => {
+                if let Ok(secs) = value.parse() {
+                    config.fail_interval_secs = secs;
+                }
             }
+            "unlock_time" => {
+                if value == "never" {
+                    config.unlock_time_secs = None;
+                } else if let Ok(secs) = value.parse::<u64>() {
+                    config.unlock_time_secs = (secs > 0).then_some(secs);
+                }
+            }
+            _ => {}
         }
     }
-
-    Ok(FaillockConfig {
-        deny,
-        fail_interval,
-    })
+    config
 }
 
 /// What: Check if user is locked out and return lockout message if so.
@@ -312,59 +363,51 @@ pub fn parse_faillock_config() -> Result<FaillockConfig, String> {
 /// - `Some(message)` if user is locked out, `None` otherwise.
 ///
 /// Details:
-/// - Checks faillock status and returns formatted lockout message if locked.
+/// - Shows the remaining lock time when the lock is timed, otherwise the
+///   reset instructions only.
 /// - Returns `None` if not locked or if check fails.
-/// - Uses translations from `AppState`.
 #[must_use]
 pub fn get_lockout_message_if_locked(
     username: &str,
     app: &crate::state::AppState,
 ) -> Option<String> {
-    if let Ok(status) = check_faillock_status(username)
-        && status.is_locked
-    {
-        return Some(crate::i18n::t_fmt(
-            app,
-            "app.modals.alert.account_locked_with_time",
-            &[
-                &username as &dyn std::fmt::Display,
-                &status.lockout_duration_minutes,
-            ],
-        ));
+    let status = check_faillock_status(username).ok()?;
+    if !status.is_locked {
+        return None;
     }
-    None
+    let remaining = status
+        .lockout_until()
+        .and_then(|until| remaining_lockout_minutes(until, SystemTime::now()));
+    Some(remaining.map_or_else(
+        || crate::i18n::t_fmt1(app, "app.modals.alert.account_locked", username),
+        |minutes| {
+            crate::i18n::t_fmt(
+                app,
+                "app.modals.alert.account_locked_with_time",
+                &[&username as &dyn std::fmt::Display, &minutes],
+            )
+        },
+    ))
 }
 
-/// What: Calculate remaining lockout time in minutes based on last failed attempt timestamp.
+/// What: Whole minutes left until a lock ends, rounded up.
 ///
 /// Inputs:
-/// - `last_timestamp`: Timestamp of the last failed attempt.
-/// - `lockout_duration_minutes`: Total lockout duration in minutes.
+/// - `lockout_until`: Instant at which the lock ends.
+/// - `now`: Current time.
 ///
 /// Output:
-/// - `Some(minutes)` if still locked out, `None` if lockout has expired.
+/// - `Some(minutes)` (at least 1) while the lock is active, `None` once it ended.
 ///
 /// Details:
-/// - Calculates time elapsed since last failed attempt.
-/// - Returns remaining minutes if lockout is still active, `None` if expired.
+/// - Rounds up so the display never shows `0 min` for an active lock.
 #[must_use]
-pub fn calculate_remaining_lockout_minutes(
-    last_timestamp: &std::time::SystemTime,
-    lockout_duration_minutes: u32,
-) -> Option<u32> {
-    let now = std::time::SystemTime::now();
-    now.duration_since(*last_timestamp)
-        .map_or(Some(lockout_duration_minutes), |elapsed| {
-            let lockout_seconds = u64::from(lockout_duration_minutes) * 60;
-            if elapsed.as_secs() < lockout_seconds {
-                let remaining_seconds = lockout_seconds - elapsed.as_secs();
-                let remaining_minutes =
-                    (remaining_seconds / 60) + u64::from(remaining_seconds % 60 > 0);
-                Some(u32::try_from(remaining_minutes.min(u64::from(u32::MAX))).unwrap_or(u32::MAX))
-            } else {
-                None // Lockout expired
-            }
-        })
+pub fn remaining_lockout_minutes(lockout_until: SystemTime, now: SystemTime) -> Option<u32> {
+    let remaining = lockout_until.duration_since(now).ok()?.as_secs();
+    if remaining == 0 {
+        return None;
+    }
+    Some(u32::try_from(remaining.div_ceil(60)).unwrap_or(u32::MAX))
 }
 
 /// What: Check faillock status and calculate lockout information for display.
@@ -376,29 +419,19 @@ pub fn calculate_remaining_lockout_minutes(
 /// - Tuple of `(is_locked, lockout_until, remaining_minutes)`.
 ///
 /// Details:
-/// - Checks faillock status and calculates remaining lockout time if locked.
-/// - Returns lockout information for UI display.
+/// - A lock without an end (`unlock_time = 0`/`never`, or no timestamp)
+///   returns `(true, None, None)`.
 #[must_use]
-pub fn get_lockout_info(username: &str) -> (bool, Option<std::time::SystemTime>, Option<u32>) {
-    if let Ok(status) = check_faillock_status(username)
-        && status.is_locked
-    {
-        if let Some(last_timestamp) = status.last_failed_timestamp {
-            let remaining = calculate_remaining_lockout_minutes(
-                &last_timestamp,
-                status.lockout_duration_minutes,
-            );
-            // Calculate lockout_until timestamp
-            let lockout_until = last_timestamp
-                + std::time::Duration::from_secs(u64::from(status.lockout_duration_minutes) * 60);
-            // Return remaining time - if None, it means lockout expired, show 0
-            // But if timestamp is in future (timezone issue), remaining should be Some
-            return (true, Some(lockout_until), remaining);
-        }
-        // Locked but no timestamp - still show as locked but no time remaining
-        return (true, None, Some(0));
+pub fn get_lockout_info(username: &str) -> (bool, Option<SystemTime>, Option<u32>) {
+    let Ok(status) = check_faillock_status(username) else {
+        return (false, None, None);
+    };
+    if !status.is_locked {
+        return (false, None, None);
     }
-    (false, None, None)
+    let until = status.lockout_until();
+    let remaining = until.and_then(|until| remaining_lockout_minutes(until, SystemTime::now()));
+    (true, until, remaining)
 }
 
 #[cfg(test)]
@@ -436,66 +469,205 @@ mod tests {
         assert_eq!(parse_faillock_timestamp("1969-01-01 00:00:00", &zone), None);
     }
 
-    use std::fs;
-    use std::io::Write;
-
     #[test]
-    /// What: Test parsing faillock config with defaults.
+    /// What: Config parsing reads `unlock_time` and treats durations as seconds.
     ///
     /// Inputs:
-    /// - Config file that doesn't exist or has commented settings.
+    /// - A config with only `fail_interval = 900`, and one with every key set.
     ///
     /// Output:
-    /// - Returns default values (deny=3, `fail_interval=15`).
+    /// - The `unlock_time` default of 600 s, and the explicit values.
     ///
     /// Details:
-    /// - Verifies default values are used when config is missing or commented.
-    fn test_parse_faillock_config_defaults() {
-        // This test may fail if the file exists, but that's okay
-        // The function should handle missing files gracefully
-        let _config = parse_faillock_config();
-        // Just verify it doesn't panic
+    /// - Regression test for A.5: the old parser ignored `unlock_time` and
+    ///   used `fail_interval` (minutes) as the lock length.
+    fn parse_config_reads_unlock_time_in_seconds() {
+        let config = parse_faillock_config_str("fail_interval = 900\n");
+        assert_eq!(
+            config,
+            FaillockConfig {
+                deny: 3,
+                fail_interval_secs: 900,
+                unlock_time_secs: Some(600),
+            }
+        );
+        let config = parse_faillock_config_str(
+            "# comment\ndeny = 5 # inline\nfail_interval=120\nunlock_time = 30\neven_deny_root\n",
+        );
+        assert_eq!(
+            config,
+            FaillockConfig {
+                deny: 5,
+                fail_interval_secs: 120,
+                unlock_time_secs: Some(30),
+            }
+        );
     }
 
     #[test]
-    /// What: Test parsing faillock config with custom values.
+    /// What: `unlock_time = 0` and `never` mean locked until reset.
     ///
     /// Inputs:
-    /// - Temporary config file with custom deny and `fail_interval` values.
+    /// - Configs with `unlock_time = 0`, `never`, and a commented-out value.
     ///
     /// Output:
-    /// - Returns parsed values from config file.
+    /// - `None` for the first two, the 600 s default for the commented one.
     ///
     /// Details:
-    /// - Creates a temporary config file and verifies parsing works correctly.
-    fn test_parse_faillock_config_custom_values() {
-        use std::env::temp_dir;
-        let temp_file = temp_dir().join("test_faillock.conf");
-        let content = "deny = 5\nfail_interval = 30\n";
-        if let Ok(mut file) = fs::File::create(&temp_file) {
-            let _ = file.write_all(content.as_bytes());
-            // Note: We can't easily test this without mocking file reading
-            // Just verify the function doesn't panic
-            let _config = parse_faillock_config();
-            let _ = fs::remove_file(&temp_file);
-        }
+    /// - Matches `faillock.conf(5)`.
+    fn parse_config_unlock_time_never() {
+        assert_eq!(
+            parse_faillock_config_str("unlock_time = 0").unlock_time_secs,
+            None
+        );
+        assert_eq!(
+            parse_faillock_config_str("unlock_time = never").unlock_time_secs,
+            None
+        );
+        assert_eq!(
+            parse_faillock_config_str("# unlock_time = 0").unlock_time_secs,
+            Some(600)
+        );
+    }
+
+    /// What: Build failure timestamps a number of seconds before `now`.
+    ///
+    /// Inputs:
+    /// - `now`: Reference time.
+    /// - `ages`: Seconds before `now` for each failure.
+    ///
+    /// Output:
+    /// - One timestamp per age.
+    ///
+    /// Details:
+    /// - Keeps the status tests independent of the host clock.
+    fn failures_ago(now: SystemTime, ages: &[u64]) -> Vec<SystemTime> {
+        ages.iter()
+            .map(|age| now - Duration::from_secs(*age))
+            .collect()
     }
 
     #[test]
-    /// What: Test parsing faillock config with comments.
+    /// What: The lock ends `unlock_time` seconds after the last failure.
     ///
     /// Inputs:
-    /// - Config file with commented lines and inline comments.
+    /// - Three failures, the latest 60 s ago, with the default config.
+    /// - The same failures with the latest 601 s ago.
     ///
     /// Output:
-    /// - Parses values correctly, ignoring comments.
+    /// - Locked with 9 minutes left, then unlocked.
     ///
     /// Details:
-    /// - Verifies that comments (both full-line and inline) are handled correctly.
-    fn test_parse_faillock_config_with_comments() {
-        // The function should handle comments correctly
-        // Since we can't easily mock file reading, just verify it doesn't panic
-        let _config = parse_faillock_config();
+    /// - Reproduces the A.5 report: the old code showed a 15-minute lock and
+    ///   kept counting down after `sudo` already worked again.
+    fn lock_uses_unlock_time_from_last_failure() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let config = FaillockConfig::default();
+
+        let status = evaluate_faillock_status(&failures_ago(now, &[80, 70, 60]), &config, now);
+        assert!(status.is_locked);
+        let until = status.lockout_until().expect("timed lock");
+        assert_eq!(until, now + Duration::from_secs(540));
+        assert_eq!(remaining_lockout_minutes(until, now), Some(9));
+
+        let status = evaluate_faillock_status(&failures_ago(now, &[621, 611, 601]), &config, now);
+        assert!(!status.is_locked);
+        assert_eq!(status.lockout_until(), None);
+    }
+
+    #[test]
+    /// What: Only failures inside `fail_interval` count toward `deny`.
+    ///
+    /// Inputs:
+    /// - Two old failures (1000 s ago) and one recent failure, default config.
+    ///
+    /// Output:
+    /// - One attempt used, not locked.
+    ///
+    /// Details:
+    /// - `pam_faillock` ignores failures older than `fail_interval` (900 s).
+    fn failures_outside_fail_interval_do_not_count() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let status = evaluate_faillock_status(
+            &failures_ago(now, &[1000, 1000, 10]),
+            &FaillockConfig::default(),
+            now,
+        );
+        assert_eq!(status.attempts_used, 1);
+        assert_eq!(status.remaining_attempts(), Some(2));
+        assert!(!status.is_locked);
+    }
+
+    #[test]
+    /// What: `unlock_time = never` keeps the account locked with no end time.
+    ///
+    /// Inputs:
+    /// - Three failures 800 s ago with `unlock_time` unset to `None`.
+    ///
+    /// Output:
+    /// - Locked, with no `lockout_until`.
+    ///
+    /// Details:
+    /// - The UI then shows the reset instructions without a countdown.
+    fn never_unlock_has_no_end_time() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let config = FaillockConfig {
+            unlock_time_secs: None,
+            ..FaillockConfig::default()
+        };
+        let status = evaluate_faillock_status(&failures_ago(now, &[800, 800, 800]), &config, now);
+        assert!(status.is_locked);
+        assert_eq!(status.lockout_until(), None);
+    }
+
+    #[test]
+    /// What: Remaining minutes round up and stop at the lock end.
+    ///
+    /// Inputs:
+    /// - Lock ends 61 s, 60 s, 0 s and -5 s from `now`.
+    ///
+    /// Output:
+    /// - `Some(2)`, `Some(1)`, `None`, `None`.
+    ///
+    /// Details:
+    /// - An active lock never displays as `0 min`.
+    fn remaining_minutes_round_up() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        assert_eq!(
+            remaining_lockout_minutes(now + Duration::from_secs(61), now),
+            Some(2)
+        );
+        assert_eq!(
+            remaining_lockout_minutes(now + Duration::from_secs(60), now),
+            Some(1)
+        );
+        assert_eq!(remaining_lockout_minutes(now, now), None);
+        assert_eq!(
+            remaining_lockout_minutes(now - Duration::from_secs(5), now),
+            None
+        );
+    }
+
+    #[test]
+    /// What: Parse failure records for one user from `faillock` output.
+    ///
+    /// Inputs:
+    /// - Output with two users, a header line, a valid and an invalid record.
+    ///
+    /// Output:
+    /// - Only the valid record of the requested user.
+    ///
+    /// Details:
+    /// - Uses UTC so the expected instant is host-independent.
+    fn parse_failure_timestamps_reads_only_valid_user_records() {
+        let output = "alice:\nWhen                Type  Source                                           Valid\n2024-03-01 12:00:00 TTY   /dev/pts/1                                           V\n2024-03-01 12:00:05 TTY   /dev/pts/1                                           I\nbob:\nWhen                Type  Source                                           Valid\n2024-03-01 13:00:00 TTY   /dev/pts/2                                           V\n";
+        let failures = parse_failure_timestamps(output, "alice", &jiff::tz::TimeZone::UTC);
+        let expected: SystemTime = "2024-03-01T12:00:00Z"
+            .parse::<jiff::Timestamp>()
+            .expect("instant")
+            .try_into()
+            .expect("system timestamp");
+        assert_eq!(failures, vec![expected]);
     }
 
     #[test]
@@ -515,7 +687,7 @@ mod tests {
         // Should return Ok or handle errors gracefully
         if let Ok(status) = result {
             // `max_attempts` may legitimately be 0 (`deny = 0` disables lockout).
-            assert!(status.lockout_duration_minutes > 0);
+            assert!(status.unlock_time_secs.is_none_or(|secs| secs > 0));
         } else {
             // Error is acceptable (e.g., faillock not configured)
         }
@@ -539,7 +711,7 @@ mod tests {
             let _ = status.attempts_used;
             let _ = status.max_attempts;
             let _ = status.is_locked;
-            let _ = status.lockout_duration_minutes;
+            let _ = status.unlock_time_secs;
             // Just verify the struct can be accessed
         }
     }
@@ -593,7 +765,7 @@ mod tests {
             attempts_used,
             max_attempts,
             is_locked: false,
-            lockout_duration_minutes: 15,
+            unlock_time_secs: Some(600),
             last_failed_timestamp: None,
         }
     }
