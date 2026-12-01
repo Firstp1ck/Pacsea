@@ -226,10 +226,11 @@ fn parse_failure_timestamps(
 /// - The resulting [`FaillockStatus`].
 ///
 /// Details:
-/// - Like `pam_faillock`, only failures within `fail_interval` seconds of `now`
-///   count toward `deny`; future-dated records (clock skew) also count.
-/// - A triggered lock ends `unlock_time` seconds after the latest counted
-///   failure, or never when `unlock_time` is `0`/`never`.
+/// - Lock state follows `pam_faillock`'s `check_tally`: failures within
+///   `fail_interval` of the *latest* failure count toward `deny`, and a timed lock
+///   ends `unlock_time` seconds after that latest failure (never for `0`/`never`).
+/// - While unlocked, `attempts_used` counts failures within `fail_interval` of
+///   `now`, because the next failure makes `pam_faillock` drop older records.
 #[must_use]
 fn evaluate_faillock_status(
     failures: &[SystemTime],
@@ -237,29 +238,37 @@ fn evaluate_faillock_status(
     now: SystemTime,
 ) -> FaillockStatus {
     let window = Duration::from_secs(config.fail_interval_secs);
-    let recent: Vec<SystemTime> = failures
-        .iter()
-        .copied()
-        .filter(|failure| {
-            now.duration_since(*failure)
-                .map_or(true, |age| age < window)
-        })
-        .collect();
-    let attempts_used = u32::try_from(recent.len()).unwrap_or(u32::MAX);
-    let last_failed_timestamp = recent.iter().max().copied();
-    let is_locked = lockout_triggered(attempts_used, config.deny)
-        && match (config.unlock_time_secs, last_failed_timestamp) {
+    let count_within = |anchor: SystemTime| {
+        let n = failures
+            .iter()
+            .filter(|failure| {
+                anchor
+                    .duration_since(**failure)
+                    .map_or(true, |age| age < window)
+            })
+            .count();
+        u32::try_from(n).unwrap_or(u32::MAX)
+    };
+    let latest = failures.iter().max().copied();
+    let lock_count = latest.map_or(0, count_within);
+    let is_locked = lockout_triggered(lock_count, config.deny)
+        && match (config.unlock_time_secs, latest) {
             (Some(unlock), Some(last)) => last
                 .checked_add(Duration::from_secs(unlock))
-                .is_none_or(|until| now < until),
+                .is_none_or(|until| now <= until),
             _ => true,
         };
+    let attempts_used = if is_locked {
+        lock_count
+    } else {
+        count_within(now)
+    };
     FaillockStatus {
         attempts_used,
         max_attempts: config.deny,
         is_locked,
         unlock_time_secs: config.unlock_time_secs,
-        last_failed_timestamp,
+        last_failed_timestamp: latest,
     }
 }
 
@@ -599,10 +608,34 @@ mod tests {
     }
 
     #[test]
+    /// What: The lock count is anchored to the latest failure, like `pam_faillock`.
+    ///
+    /// Inputs:
+    /// - Failures at 0 s, 400 s and 800 s; evaluated at 901 s with defaults.
+    ///
+    /// Output:
+    /// - Still locked until 1400 s (latest failure + `unlock_time`).
+    ///
+    /// Details:
+    /// - Regression test for the Sol review of A.5: counting relative to `now`
+    ///   dropped the first failure and reported the account unlocked.
+    fn lock_window_anchored_to_latest_failure() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let status = evaluate_faillock_status(
+            &failures_ago(now, &[901, 501, 101]),
+            &FaillockConfig::default(),
+            now,
+        );
+        assert!(status.is_locked);
+        assert_eq!(status.lockout_until(), Some(now + Duration::from_secs(499)));
+        assert_eq!(status.remaining_attempts(), Some(0));
+    }
+
+    #[test]
     /// What: `unlock_time = never` keeps the account locked with no end time.
     ///
     /// Inputs:
-    /// - Three failures 800 s ago with `unlock_time` unset to `None`.
+    /// - Three failures 800 s and 5000 s ago with `unlock_time` set to `None`.
     ///
     /// Output:
     /// - Locked, with no `lockout_until`.
@@ -615,9 +648,11 @@ mod tests {
             unlock_time_secs: None,
             ..FaillockConfig::default()
         };
-        let status = evaluate_faillock_status(&failures_ago(now, &[800, 800, 800]), &config, now);
-        assert!(status.is_locked);
-        assert_eq!(status.lockout_until(), None);
+        for age in [800, 5000] {
+            let status = evaluate_faillock_status(&failures_ago(now, &[age; 3]), &config, now);
+            assert!(status.is_locked, "age {age}");
+            assert_eq!(status.lockout_until(), None);
+        }
     }
 
     #[test]
