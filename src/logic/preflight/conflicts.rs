@@ -128,8 +128,8 @@ fn same_target_pair(a: &ConflictOutcome, b: &ConflictOutcome) -> bool {
 /// - One sentence per conflict outcome; empty when there is no conflict.
 ///
 /// Details:
-/// - Example: "jq conflicts with installed jq-git: pacman will most likely ask to remove
-///   jq-git, or the install will fail if you decline."
+/// - Example: "jq conflicts with installed jq-git: Pacsea runs pacman without prompts, so
+///   the install will most likely fail. Remove jq-git first, then install again."
 #[must_use]
 pub fn conflict_warnings(
     app: &crate::state::AppState,
@@ -252,8 +252,8 @@ mod tests {
         assert_eq!(
             conflict_warnings(&app, &items, &deps),
             vec![
-                "jq conflicts with installed jq-git: pacman will most likely ask to remove \
-                 jq-git, or the install will fail if you decline."
+                "jq conflicts with installed jq-git: Pacsea runs pacman without prompts, \
+                 so the install will most likely fail. Remove jq-git first, then install again."
                     .to_string(),
                 "a and b conflict with each other: pacman cannot install both, so the install \
                  will most likely fail. Remove one of them from the list."

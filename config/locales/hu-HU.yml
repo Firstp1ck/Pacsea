@@ -1929,7 +1929,7 @@ hu-HU:
           summary_label: "Összegzés: {}"
           summary_no_conflicts: "Összegzés: Nincsenek ütközések, és nincs szükség frissítésre."
           conflict_singular: "{} ütközés"
-          conflict_replaces_installed: "{} conflicts with installed {}: pacman will most likely ask to remove {}, or the install will fail if you decline."
+          conflict_replaces_installed: "{} conflicts with installed {}: Pacsea runs pacman without prompts, so the install will most likely fail. Remove {} first, then install again."
           conflict_between_targets: "{} and {} conflict with each other: pacman cannot install both, so the install will most likely fail. Remove one of them from the list."
           conflict_unresolvable: "{}: {}. pacman will most likely refuse the install."
           conflict_confirm_proceed: "Press p or Enter again to install anyway."

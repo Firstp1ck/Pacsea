@@ -1925,7 +1925,7 @@ de-DE:
           summary_label: "Zusammenfassung: {}"
           summary_no_conflicts: "Zusammenfassung: Keine Konflikte oder Upgrades erforderlich."
           conflict_singular: "{} Konflikt(e)"
-          conflict_replaces_installed: "{} steht in Konflikt mit dem installierten {}: pacman fragt sehr wahrscheinlich, ob {} entfernt werden soll; lehnst du ab, schlägt die Installation fehl."
+          conflict_replaces_installed: "{} steht in Konflikt mit dem installierten {}: Pacsea führt pacman ohne Rückfragen aus, daher schlägt die Installation sehr wahrscheinlich fehl. Entferne zuerst {} und installiere dann erneut."
           conflict_between_targets: "{} und {} stehen miteinander in Konflikt: pacman kann nicht beide installieren, daher schlägt die Installation sehr wahrscheinlich fehl. Entferne eines davon aus der Liste."
           conflict_unresolvable: "{}: {}. pacman verweigert die Installation sehr wahrscheinlich."
           conflict_confirm_proceed: "Drücke erneut p oder Enter, um trotzdem zu installieren."

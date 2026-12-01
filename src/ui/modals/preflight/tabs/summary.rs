@@ -1597,8 +1597,8 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        let warning = "jq conflicts with installed jq-git: pacman will most likely ask to remove \
-                       jq-git, or the install will fail if you decline.";
+        let warning = "jq conflicts with installed jq-git: Pacsea runs pacman without prompts, \
+                       so the install will most likely fail. Remove jq-git first, then install again.";
         let confirm = "Press p or Enter again to install anyway.";
 
         let unarmed = text(&app);
