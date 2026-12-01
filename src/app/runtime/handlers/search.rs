@@ -2,6 +2,27 @@ use tokio::sync::mpsc;
 
 use crate::state::{AppState, PackageDetails, PackageItem, SearchResults, Source};
 
+/// What: Whether two package sources are the same repository (or both AUR).
+///
+/// Inputs:
+/// - `a`, `b`: Sources to compare.
+///
+/// Output:
+/// - `true` for the same official repository and architecture, or both AUR.
+///
+/// Details:
+/// - A query can get two result messages (official first, then merged with AUR). Restoring
+///   the selection by name alone moved it from `extra/foo` to `core/foo` between them.
+fn same_source(a: &Source, b: &Source) -> bool {
+    match (a, b) {
+        (Source::Official { repo: ra, arch: aa }, Source::Official { repo: rb, arch: ab }) => {
+            ra == rb && aa == ab
+        }
+        (Source::Aur, Source::Aur) => true,
+        _ => false,
+    }
+}
+
 /// What: Handle search results update event.
 ///
 /// Inputs:
@@ -30,7 +51,7 @@ pub fn handle_search_results(
     // Startup index refresh can produce newer non-empty data for the same empty query.
     let query_text = app.input.trim().to_string();
 
-    let prev_selected_name = app.results.get(app.selected).map(|p| p.name.clone());
+    let prev_selected = app.results.get(app.selected).cloned();
     // Respect installed-only mode: keep results restricted to explicit installs
     let mut incoming = new_results.items;
     if app.installed_only_mode {
@@ -73,8 +94,13 @@ pub fn handle_search_results(
     }
     app.all_results = incoming;
     crate::logic::apply_filters_and_sort_preserve_selection(app);
-    let new_sel = prev_selected_name
-        .and_then(|name| app.results.iter().position(|p| p.name == name))
+    let new_sel = prev_selected
+        .and_then(|prev| {
+            app.results
+                .iter()
+                .position(|p| p.name == prev.name && same_source(&p.source, &prev.source))
+                .or_else(|| app.results.iter().position(|p| p.name == prev.name))
+        })
         .unwrap_or(0);
     app.selected = new_sel.min(app.results.len().saturating_sub(1));
     app.list_state.select(if app.results.is_empty() {
@@ -328,6 +354,77 @@ mod tests {
         // Cache should be updated
         assert_eq!(app.search_cache_query.as_deref(), Some("hello"));
         assert_eq!(app.search_cache_results.as_ref().map(Vec::len), Some(1));
+    }
+
+    #[tokio::test]
+    /// What: A second result message for the same query keeps the selected repository.
+    ///
+    /// Inputs:
+    /// - `foo` in `core` and `extra`, with the `extra` row selected; then the merged reply
+    ///   (same rows plus an AUR row) for the same query id.
+    ///
+    /// Output:
+    /// - The selection stays on `extra/foo`.
+    ///
+    /// Details:
+    /// - Regression test for the Sol review of A.15: selection was restored by name only.
+    // Current-thread runtime with no `.await`: the spawned enrichment task never runs, so no
+    // pacman query starts.
+    async fn second_reply_keeps_selected_repository() {
+        let row = |repo: &str| PackageItem {
+            name: "foo".to_string(),
+            version: "1".to_string(),
+            description: String::new(),
+            source: Source::Official {
+                repo: repo.to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        };
+        let mut app = new_app();
+        app.latest_query_id = 1;
+        app.input = "foo".to_string();
+        let (details_tx, _details_rx) = mpsc::unbounded_channel();
+        let (index_tx, _index_rx) = mpsc::unbounded_channel();
+        let official = vec![row("core"), row("extra")];
+        handle_search_results(
+            &mut app,
+            SearchResults {
+                id: 1,
+                items: official.clone(),
+            },
+            &details_tx,
+            &index_tx,
+        );
+        let extra = app
+            .results
+            .iter()
+            .position(|p| matches!(&p.source, Source::Official { repo, .. } if repo == "extra"))
+            .expect("extra row");
+        app.selected = extra;
+
+        let mut merged = official;
+        merged.push(PackageItem {
+            source: Source::Aur,
+            name: "foo-git".to_string(),
+            ..row("aur")
+        });
+        handle_search_results(
+            &mut app,
+            SearchResults {
+                id: 1,
+                items: merged,
+            },
+            &details_tx,
+            &index_tx,
+        );
+        assert!(
+            matches!(&app.results[app.selected].source, Source::Official { repo, .. } if repo == "extra"),
+            "selection moved to {:?}",
+            app.results[app.selected].source
+        );
     }
 
     #[tokio::test]
