@@ -1371,3 +1371,57 @@ fn test_keys_return_false_on_all_tabs() {
         );
     }
 }
+
+#[test]
+/// What: `s` does not open an AUR scan from a removal preflight.
+///
+/// Inputs:
+///   - Remove preflight holding one AUR package; `s` pressed.
+///
+/// Output:
+///   - No scan configuration modal opens.
+///
+/// Details:
+///   - Regression test for A.22: removals offered and ran "scan AUR".
+fn remove_preflight_ignores_scan_key() {
+    let mut app = AppState::default();
+    let mut item = pkg("yay-bin");
+    item.source = Source::Aur;
+    app.modal = Modal::Preflight {
+        items: vec![item],
+        action: PreflightAction::Remove,
+        tab: PreflightTab::Summary,
+        summary: None,
+        summary_scroll: 0,
+        header_chips: crate::state::modal::PreflightHeaderChips::default(),
+        dependency_info: Vec::new(),
+        dep_selected: 0,
+        dep_tree_expanded: HashSet::new(),
+        deps_error: None,
+        file_info: Vec::new(),
+        file_selected: 0,
+        file_tree_expanded: HashSet::new(),
+        files_error: None,
+        service_info: Vec::new(),
+        service_selected: 0,
+        services_loaded: false,
+        services_error: None,
+        sandbox_info: Vec::new(),
+        sandbox_selected: 0,
+        sandbox_tree_expanded: HashSet::new(),
+        sandbox_loaded: false,
+        sandbox_error: None,
+        selected_optdepends: std::collections::HashMap::new(),
+        cascade_mode: CascadeMode::Basic,
+        cached_reverse_deps_report: None,
+    };
+    let _ = handle_preflight_key(
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::empty()),
+        &mut app,
+    );
+    assert!(
+        !matches!(app.modal, Modal::ScanConfig { .. }),
+        "scan opened from a removal"
+    );
+    assert!(app.pending_install_names.is_none());
+}

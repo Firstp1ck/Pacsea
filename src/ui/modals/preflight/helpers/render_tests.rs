@@ -26,7 +26,7 @@ fn test_render_header_chips_minimal() {
         risk_level: RiskLevel::Low,
         risk_score: 0,
     };
-    let line = render_header_chips(&app, &chips);
+    let line = render_header_chips(&app, &chips, crate::state::PreflightAction::Install);
     assert_ne!(line.spans, [] as [ratatui::prelude::Span<'_>; 0]);
 }
 
@@ -52,7 +52,7 @@ fn test_render_header_chips_with_aur() {
         risk_level: RiskLevel::Medium,
         risk_score: 5,
     };
-    let line = render_header_chips(&app, &chips);
+    let line = render_header_chips(&app, &chips, crate::state::PreflightAction::Install);
     assert_ne!(line.spans, [] as [ratatui::prelude::Span<'_>; 0]);
     // Verify AUR count is mentioned in the output
     let line_text: String = line
@@ -86,7 +86,7 @@ fn test_render_header_chips_positive_delta() {
         risk_level: RiskLevel::Low,
         risk_score: 1,
     };
-    let line = render_header_chips(&app, &chips);
+    let line = render_header_chips(&app, &chips, crate::state::PreflightAction::Install);
     assert_ne!(line.spans, [] as [ratatui::prelude::Span<'_>; 0]);
 }
 
@@ -112,7 +112,7 @@ fn test_render_header_chips_negative_delta() {
         risk_level: RiskLevel::Low,
         risk_score: 1,
     };
-    let line = render_header_chips(&app, &chips);
+    let line = render_header_chips(&app, &chips, crate::state::PreflightAction::Install);
     assert_ne!(line.spans, [] as [ratatui::prelude::Span<'_>; 0]);
 }
 
@@ -138,7 +138,7 @@ fn test_render_header_chips_zero_delta() {
         risk_level: RiskLevel::Low,
         risk_score: 1,
     };
-    let line = render_header_chips(&app, &chips);
+    let line = render_header_chips(&app, &chips, crate::state::PreflightAction::Install);
     assert_ne!(line.spans, [] as [ratatui::prelude::Span<'_>; 0]);
 }
 
@@ -166,7 +166,7 @@ fn test_render_header_chips_risk_levels() {
         risk_level: RiskLevel::Low,
         risk_score: 1,
     };
-    let line_low = render_header_chips(&app, &chips_low);
+    let line_low = render_header_chips(&app, &chips_low, crate::state::PreflightAction::Install);
     assert_ne!(line_low.spans, [] as [ratatui::prelude::Span<'_>; 0]);
 
     // Test Medium risk
@@ -178,7 +178,8 @@ fn test_render_header_chips_risk_levels() {
         risk_level: RiskLevel::Medium,
         risk_score: 5,
     };
-    let line_medium = render_header_chips(&app, &chips_medium);
+    let line_medium =
+        render_header_chips(&app, &chips_medium, crate::state::PreflightAction::Install);
     assert_ne!(line_medium.spans, [] as [ratatui::prelude::Span<'_>; 0]);
 
     // Test High risk
@@ -190,6 +191,40 @@ fn test_render_header_chips_risk_levels() {
         risk_level: RiskLevel::High,
         risk_score: 10,
     };
-    let line_high = render_header_chips(&app, &chips_high);
+    let line_high = render_header_chips(&app, &chips_high, crate::state::PreflightAction::Install);
     assert_ne!(line_high.spans, [] as [ratatui::prelude::Span<'_>; 0]);
+}
+
+/// What: A removal shows no download chip; an install does.
+///
+/// Inputs:
+/// - Chips with 2 MiB of download bytes, rendered for Remove and for Install.
+///
+/// Output:
+/// - "DL" appears only for the install.
+///
+/// Details:
+/// - Regression test for A.22 ("[DL: 1.2 MiB]" on a removal).
+#[test]
+fn test_render_header_chips_remove_has_no_download() {
+    let mut app = AppState::default();
+    let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+    app.translations = crate::i18n::load_locale_file("en-US", &locales).expect("English locale");
+    let chips = PreflightHeaderChips {
+        package_count: 1,
+        aur_count: 0,
+        download_bytes: 2_097_152,
+        install_delta_bytes: -1_048_576,
+        risk_level: RiskLevel::Low,
+        risk_score: 0,
+    };
+    let text = |action| -> String {
+        render_header_chips(&app, &chips, action)
+            .spans
+            .iter()
+            .map(|span| span.content.to_string())
+            .collect()
+    };
+    assert!(!text(crate::state::PreflightAction::Remove).contains("2.0 MiB"));
+    assert!(text(crate::state::PreflightAction::Install).contains("2.0 MiB"));
 }

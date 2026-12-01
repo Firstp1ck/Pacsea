@@ -83,6 +83,7 @@ fn build_preflight_content_lines(
         content_rect,
         current_tab: *fields.tab,
         header_chips: fields.header_chips,
+        action: *fields.action,
         items: fields.items,
         summary: fields.summary.as_ref().map(AsRef::as_ref),
         file_info: fields.file_info,

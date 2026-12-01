@@ -93,7 +93,11 @@ pub(super) fn handle_f_key(app: &mut AppState) -> bool {
 /// - Always returns `false`.
 pub(super) fn handle_s_key(app: &mut AppState) -> bool {
     // Build AUR package name list to scan
-    let names = if let crate::state::Modal::Preflight { items, .. } = &app.modal {
+    let names = if let crate::state::Modal::Preflight { items, action, .. } = &app.modal {
+        // Scans inspect sources before an install; a removal has nothing to scan (A.22).
+        if matches!(action, crate::state::PreflightAction::Remove) {
+            return false;
+        }
         items
             .iter()
             .filter(|p| matches!(p.source, crate::state::Source::Aur))
