@@ -1529,6 +1529,7 @@ hu-HU:
         package_label_singular: "Csomag:"
         package_label_plural: "Csomagok:"
         password_label: "[sudo] adja meg a jelszavát:"
+        submit_hint: "Enter: submit · Esc: cancel"
         and_more: "… és további {}"
         incorrect_password: "Helytelen jelszó. Próbálja újra."
         incorrect_password_attempts: "Helytelen jelszó. {} próbálkozás maradt."

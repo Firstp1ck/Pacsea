@@ -1526,6 +1526,7 @@ de-DE:
         package_label_singular: "Paket:"
         package_label_plural: "Pakete:"
         password_label: "Geben Sie Ihr sudo-Passwort ein:"
+        submit_hint: "Enter: bestätigen · Esc: abbrechen"
         and_more: "... und {} weitere"
         incorrect_password: "Falsches Passwort. Bitte versuchen Sie es erneut."
         incorrect_password_attempts: "Falsches Passwort. {} Versuche verbleibend."

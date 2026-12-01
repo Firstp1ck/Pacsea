@@ -158,9 +158,9 @@ pub fn render_password_prompt(
         lines.push(Line::from(""));
     }
 
-    // Instructions
+    // Instructions: Enter submits here, so the shared "Enter or Esc to close" hint misled (B.9).
     lines.push(Line::from(Span::styled(
-        crate::i18n::t(app, "app.modals.common.close_hint"),
+        crate::i18n::t(app, "app.modals.password_prompt.submit_hint"),
         Style::default().fg(th.overlay1),
     )));
 
@@ -179,4 +179,47 @@ pub fn render_password_prompt(
                 .style(Style::default().bg(th.mantle)),
         );
     f.render_widget(boxw, rect);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    /// What: The password prompt says that Enter submits.
+    ///
+    /// Inputs:
+    /// - Install password prompt rendered at 100x30 with the shipped English locale.
+    ///
+    /// Output:
+    /// - The hint reads `Enter: submit` and no longer says Enter closes the prompt.
+    ///
+    /// Details:
+    /// - Regression test for B.9: the shared "Press Enter or Esc to close" hint hid that
+    ///   Enter sends the password.
+    fn hint_says_enter_submits() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut app = AppState::default();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let translations = crate::i18n::load_locale_file("en-US", &dir).expect("load en-US locale");
+        app.translations = translations.clone();
+        app.translations_fallback = translations;
+        let mut term = Terminal::new(TestBackend::new(100, 30)).expect("test terminal");
+        term.draw(|f| {
+            render_password_prompt(f, &app, f.area(), PasswordPurpose::Install, &[], "", None);
+        })
+        .expect("draw password prompt");
+        let buffer = term.backend().buffer();
+        let screen = (0..buffer.area.height)
+            .map(|row| {
+                (0..buffer.area.width)
+                    .map(|col| buffer[(col, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(screen.contains("Enter: submit"), "{screen}");
+        assert!(!screen.contains("Press Enter or Esc to close"), "{screen}");
+    }
 }

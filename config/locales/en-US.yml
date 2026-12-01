@@ -1526,6 +1526,7 @@ en-US:
         package_label_singular: "Package:"
         package_label_plural: "Packages:"
         password_label: "Enter your sudo password:"
+        submit_hint: "Enter: submit · Esc: cancel"
         and_more: "... and {} more"
         incorrect_password: "Incorrect password. Please try again."
         incorrect_password_attempts: "Incorrect password. {} attempts remaining."
