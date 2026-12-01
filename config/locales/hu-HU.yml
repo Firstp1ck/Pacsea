@@ -673,6 +673,7 @@ hu-HU:
       downgrade_started: "Visszafejlesztési eszköz megnyitva a terminálban"
       theme_reloaded: "Téma újratöltve"
       config_reloaded: "Konfiguráció újratöltve"
+      exit_while_running: "An operation is still running. Press the quit key again within 5 s to quit anyway; this interrupts it."
       installing_skipped: "Telepítés (előzetes ellenőrzés kihagyva)"
       preflight_opened: "Előzetes ellenőrzés megnyitva"
       no_new_news: "Ma nincsenek új hírek"

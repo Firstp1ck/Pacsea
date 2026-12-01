@@ -850,9 +850,14 @@ pub fn handle_tick(
     // Send pending executor request if PreflightExec modal is active
     if let Some(request) = app.pending_executor_request.take()
         && matches!(app.modal, crate::state::Modal::PreflightExec { .. })
-        && let Err(e) = executor_req_tx.send(request)
     {
-        tracing::error!("Failed to send executor request: {:?}", e);
+        match executor_req_tx.send(request) {
+            Ok(()) => {
+                app.executor_running = true;
+                app.exit_confirm_deadline = None;
+            }
+            Err(e) => tracing::error!("Failed to send executor request: {:?}", e),
+        }
     }
 
     // Send pending post-summary request if Loading modal is active

@@ -270,7 +270,9 @@ pub fn handle_insert_mode(
     }
 
     match (ke.code, ke.modifiers) {
-        (KeyCode::Char('c'), KeyModifiers::CONTROL) => return true,
+        (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
+            return crate::events::global::request_exit(app);
+        }
         (c, m)
             if {
                 let km = &app.keymap;

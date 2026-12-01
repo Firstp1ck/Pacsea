@@ -603,6 +603,8 @@ impl Default for AppState {
             comments_dates,
             toast_message,
             toast_expires_at,
+            executor_running: false,
+            exit_confirm_deadline: None,
             layout_left_pct,
             layout_center_pct,
             layout_right_pct,

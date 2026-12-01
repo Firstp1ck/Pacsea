@@ -468,18 +468,37 @@ fn handle_reload_config(
     false
 }
 
-/// What: Handle exit keybind.
+/// How long a second exit chord confirms quitting while an operation runs.
+const EXIT_CONFIRM_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What: Decide whether an exit request quits now or needs confirmation.
 ///
 /// Inputs:
-/// - None (uses closure pattern)
+/// - `app`: Mutable application state.
 ///
 /// Output:
-/// - `true` to signal exit
+/// - `true` to quit; `false` when a running operation requires a second press.
 ///
 /// Details:
-/// - Returns exit signal when exit keybind is pressed.
-const fn handle_exit() -> bool {
-    true
+/// - While the PTY executor runs (install, remove, update), quitting closes its
+///   terminal and interrupts pacman (A.7). The first press shows a warning toast;
+///   a second press within [`EXIT_CONFIRM_WINDOW`] quits anyway.
+pub fn request_exit(app: &mut AppState) -> bool {
+    if !app.executor_running {
+        return true;
+    }
+    let now = std::time::Instant::now();
+    if app
+        .exit_confirm_deadline
+        .is_some_and(|deadline| now <= deadline)
+    {
+        return true;
+    }
+    let deadline = now + EXIT_CONFIRM_WINDOW;
+    app.exit_confirm_deadline = Some(deadline);
+    app.toast_message = Some(crate::i18n::t(app, "app.toasts.exit_while_running"));
+    app.toast_expires_at = Some(deadline);
+    false
 }
 
 /// What: Handle PKGBUILD viewer toggle keybind.
@@ -920,7 +939,7 @@ fn handle_global_keybinds(
 
     // Exit should always work, even in modals (Ctrl+C to quit the app)
     if matches_keybind(ke, &km.exit) {
-        return Some(handle_exit());
+        return Some(request_exit(app));
     }
 
     // When a modal is open, block most global keybinds to let the modal handle keys
@@ -966,7 +985,7 @@ fn handle_global_keybinds(
 
     // Exit (always works, even in modals)
     if matches_keybind(ke, &km.exit) {
-        return Some(handle_exit());
+        return Some(request_exit(app));
     }
 
     // PKGBUILD toggle (only if no modal is active - modals should handle their own keys)
@@ -1292,6 +1311,49 @@ mod tests {
         );
 
         assert_eq!(exit, Some(true));
+    }
+
+    /// What: The exit chord asks for confirmation while an operation is running.
+    ///
+    /// Inputs:
+    /// - `executor_running = true`; Ctrl+C pressed twice, with and without a modal open.
+    ///
+    /// Output:
+    /// - First press: no exit, warning toast shown. Second press: exit.
+    ///
+    /// Details:
+    /// - Regression test for A.7: Ctrl+C quit immediately and interrupted pacman.
+    #[test]
+    fn exit_chord_needs_confirmation_while_operation_runs() {
+        for modal_open in [false, true] {
+            let mut app = new_app();
+            app.executor_running = true;
+            if modal_open {
+                app.modal = crate::state::Modal::Alert {
+                    message: "x".into(),
+                };
+            }
+            let (details_tx, _details_rx) = mpsc::unbounded_channel::<PackageItem>();
+            let (pkgb_tx, _pkgb_rx) = mpsc::unbounded_channel::<PackageItem>();
+            let (comments_tx, _comments_rx) = mpsc::unbounded_channel::<String>();
+            let (query_tx, _query_rx) = mpsc::unbounded_channel::<crate::state::QueryInput>();
+            let (pkgb_check_tx, _pkgb_check_rx) =
+                mpsc::unbounded_channel::<crate::state::PkgbuildCheckRequest>();
+            let press = |app: &mut AppState| {
+                handle_global_key(
+                    KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+                    app,
+                    &details_tx,
+                    &pkgb_tx,
+                    &comments_tx,
+                    &query_tx,
+                    &pkgb_check_tx,
+                )
+            };
+            assert_eq!(press(&mut app), Some(false), "modal_open={modal_open}");
+            assert!(app.toast_message.is_some());
+            assert_eq!(press(&mut app), Some(true), "modal_open={modal_open}");
+        }
     }
 
     #[test]

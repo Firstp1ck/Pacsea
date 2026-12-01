@@ -670,6 +670,7 @@ de-DE:
       downgrade_started: "Downgrade-Tool im Terminal geöffnet"
       theme_reloaded: "Theme neu geladen"
       config_reloaded: "Konfiguration neu geladen"
+      exit_while_running: "Ein Vorgang läuft noch. Zum Beenden innerhalb von 5 s erneut die Beenden-Taste drücken; der Vorgang wird dabei abgebrochen."
       installing_skipped: "Installiere (Preflight übersprungen)"
       preflight_opened: "Preflight geöffnet"
       no_new_news: "Keine neuen Neuigkeiten heute"

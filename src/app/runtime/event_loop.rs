@@ -3350,6 +3350,15 @@ fn handle_executor_output(app: &mut AppState, output: crate::install::ExecutorOu
             tracing::warn!("[EventLoop] Received executor Error: {}", err);
         }
     }
+    // Clear before the modal check: output arriving while the progress modal is hidden must
+    // still end the "operation running" state that gates quitting (A.7).
+    if matches!(
+        output,
+        crate::install::ExecutorOutput::Finished { .. } | crate::install::ExecutorOutput::Error(_)
+    ) {
+        app.executor_running = false;
+        app.exit_confirm_deadline = None;
+    }
 
     if let crate::state::Modal::PreflightExec {
         ref mut log_lines,
@@ -6766,5 +6775,36 @@ mod tests {
         assert_eq!(log_lines.len(), super::PREFLIGHT_EXEC_LOG_LINE_LIMIT);
         assert_eq!(log_lines.first().map(String::as_str), Some("line 1"));
         assert_eq!(log_lines.last().map(String::as_str), Some("line 1000"));
+    }
+
+    /// What: Executor completion clears the running flag even with the modal hidden.
+    ///
+    /// Inputs:
+    /// - `executor_running = true`, no modal; `Finished` and `Error` outputs.
+    ///
+    /// Output:
+    /// - The flag and any pending exit confirmation are cleared.
+    ///
+    /// Details:
+    /// - Otherwise quitting would keep asking for confirmation after the operation ended (A.7).
+    #[test]
+    fn executor_completion_clears_running_flag_without_modal() {
+        for output in [
+            crate::install::ExecutorOutput::Finished {
+                success: true,
+                exit_code: Some(0),
+                failed_command: None,
+            },
+            crate::install::ExecutorOutput::Error("boom".into()),
+        ] {
+            let mut app = AppState {
+                executor_running: true,
+                exit_confirm_deadline: Some(std::time::Instant::now()),
+                ..AppState::default()
+            };
+            handle_executor_output(&mut app, output);
+            assert!(!app.executor_running);
+            assert!(app.exit_confirm_deadline.is_none());
+        }
     }
 }

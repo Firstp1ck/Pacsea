@@ -519,6 +519,12 @@ pub struct AppState {
     pub toast_message: Option<String>,
     /// Deadline (Instant) after which the toast is automatically hidden.
     pub toast_expires_at: Option<Instant>,
+    /// Whether a privileged operation (install, remove, update, custom command) is running in
+    /// the PTY executor. Set when the request is sent; cleared on `Finished` or `Error`,
+    /// even while the progress modal is hidden.
+    pub executor_running: bool,
+    /// Deadline for a second exit chord that quits while an operation is running (A.7).
+    pub exit_confirm_deadline: Option<Instant>,
 
     // User settings loaded at startup
     /// Left pane width percentage.
