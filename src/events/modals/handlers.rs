@@ -1649,36 +1649,17 @@ pub(super) fn handle_password_prompt_modal(
                         return true;
                     }
                 };
+                // The interactive downgrade tool runs in an external terminal, where sudo prompts
+                // itself. The password is not embedded: the command is written to a temporary
+                // script and passed in argv (A.2).
+                let downgrade_cmd = crate::logic::privilege::build_privilege_command(
+                    tool,
+                    &format!("downgrade {joined}"),
+                );
                 let cmd = if app.dry_run {
-                    let downgrade_cmd = crate::logic::privilege::build_privilege_command(
-                        tool,
-                        &format!("downgrade {joined}"),
-                    );
                     let quoted = crate::install::shell_single_quote(&downgrade_cmd);
                     format!("echo DRY RUN: {quoted}")
                 } else {
-                    let downgrade_cmd = password.as_ref().map_or_else(
-                        || {
-                            crate::logic::privilege::build_privilege_command(
-                                tool,
-                                &format!("downgrade {joined}"),
-                            )
-                        },
-                        |pass| {
-                            crate::logic::privilege::build_password_pipe(
-                                tool,
-                                pass,
-                                &format!("downgrade {joined}"),
-                            )
-                            .unwrap_or_else(|| {
-                                crate::logic::privilege::build_privilege_command(
-                                    tool,
-                                    &format!("downgrade {joined}"),
-                                )
-                            })
-                        },
-                    );
-
                     format!(
                         "if (command -v downgrade >/dev/null 2>&1) || pacman -Qi downgrade >/dev/null 2>&1; then {downgrade_cmd}; else echo 'downgrade tool not found. Install \"downgrade\" package.'; fi"
                     )

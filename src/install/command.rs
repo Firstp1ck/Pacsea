@@ -11,7 +11,8 @@ const HOLD_TAIL: &str = "; echo; echo 'Finished.'; echo 'Press any key to close.
 ///
 /// Inputs:
 /// - `item`: Package to install.
-/// - `password`: Optional privilege password for Pacsea's existing sudo session policy.
+/// - `_password`: Ignored. The command runs in an external terminal, where sudo prompts itself;
+///   embedding the password would expose it in argv and in the temporary script (A.2).
 /// - `dry_run`: Whether to display rather than execute the plan.
 ///
 /// Output:
@@ -27,7 +28,7 @@ const HOLD_TAIL: &str = "; echo; echo 'Finished.'; echo 'Press any key to close.
 ///   PTY, hold-tail, and execution ownership. AUR helpers are never privilege-wrapped.
 pub fn build_install_command(
     item: &PackageItem,
-    password: Option<&str>,
+    _password: Option<&str>,
     dry_run: bool,
 ) -> Result<(String, bool), String> {
     let reinstall = crate::index::is_installed(&item.name);
@@ -35,15 +36,7 @@ pub fn build_install_command(
     match item.source {
         Source::Official { .. } => {
             let tool = crate::logic::privilege::active_tool()?;
-            let privileged = password.filter(|value| !value.is_empty()).map_or_else(
-                || crate::logic::privilege::build_privilege_command(tool, &neutral),
-                |value| {
-                    crate::logic::privilege::build_password_pipe(tool, value, &neutral)
-                        .unwrap_or_else(|| {
-                            crate::logic::privilege::build_privilege_command(tool, &neutral)
-                        })
-                },
-            );
+            let privileged = crate::logic::privilege::build_privilege_command(tool, &neutral);
             Ok((render_terminal_command(&privileged, dry_run), true))
         }
         Source::Aur => Ok((render_terminal_command(&neutral, dry_run), false)),

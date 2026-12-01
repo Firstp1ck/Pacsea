@@ -116,7 +116,7 @@ pub enum ExecutorOutput {
 ///
 /// Inputs:
 /// - `items`: Packages to install.
-/// - `_password`: Optional sudo password (unused - password is written to PTY stdin when sudo prompts).
+/// - `password`: Optional sudo password; only signals that the executor supplies it on stdin.
 /// - `dry_run`: Whether to run in dry-run mode.
 ///
 /// Output:
@@ -125,7 +125,7 @@ pub enum ExecutorOutput {
 /// Details:
 /// - Groups official and `AUR` packages separately; mixed installs run `pacman` then `paru`/`yay` with `--aur` on **AUR-only** names.
 /// - Uses `--noconfirm` for non-interactive execution.
-/// - Always uses `sudo -S` for official packages (password written to PTY stdin when sudo prompts).
+/// - Uses `sudo -S` for official packages; the password is read from stdin, never embedded.
 /// - Removes hold tail since we're not spawning a terminal.
 ///
 /// # Errors
@@ -197,14 +197,17 @@ pub fn build_install_command_for_executor(
 ///
 /// Details:
 /// - arch-toolkit never handles credentials; password ownership and redaction remain in Pacsea.
+/// - The password is only used as a flag: the executor writes it to the child's stdin and the
+///   command reads it from a shell variable, so it never appears in the command string (A.2).
 fn privilege_command(command: &str, password: Option<&str>) -> Result<String, String> {
     let tool = crate::logic::privilege::active_tool()?;
-    Ok(password.filter(|value| !value.is_empty()).map_or_else(
-        || crate::logic::privilege::build_privilege_command(tool, command),
-        |value| {
-            crate::logic::privilege::build_password_pipe(tool, value, command)
-                .unwrap_or_else(|| crate::logic::privilege::build_privilege_command(tool, command))
-        },
+    if password.is_some_and(|value| !value.is_empty())
+        && let Some(piped) = crate::logic::privilege::build_password_pipe(tool, command)
+    {
+        return Ok(piped);
+    }
+    Ok(crate::logic::privilege::build_privilege_command(
+        tool, command,
     ))
 }
 
@@ -212,7 +215,7 @@ fn privilege_command(command: &str, password: Option<&str>) -> Result<String, St
 ///
 /// Inputs:
 /// - `names`: Package names to remove.
-/// - `password`: Optional sudo password (password is written to PTY stdin when sudo prompts).
+/// - `password`: Optional sudo password; only signals that the executor supplies it on stdin.
 /// - `cascade`: Cascade removal mode.
 /// - `dry_run`: Whether to run in dry-run mode.
 ///
@@ -222,7 +225,7 @@ fn privilege_command(command: &str, password: Option<&str>) -> Result<String, St
 /// Details:
 /// - Uses `-R`, `-Rs`, or `-Rns` based on cascade mode.
 /// - Uses `--noconfirm` for non-interactive execution.
-/// - Always uses `sudo -S` for remove operations (password written to PTY stdin when sudo prompts).
+/// - Uses `sudo -S` for remove operations; the password is read from stdin, never embedded.
 /// - Removes hold tail since we're not spawning a terminal.
 ///
 /// # Errors
@@ -317,7 +320,7 @@ pub fn build_downgrade_command_for_executor(
 ///
 /// Details:
 /// - Chains commands with `&&` so execution stops on first failure.
-/// - For commands starting with `sudo`, pipes password if provided.
+/// - For commands starting with `sudo`, pipes the stdin-supplied password if provided.
 /// - In dry-run mode, wraps each command in `echo DRY RUN:`.
 /// - Removes hold tail since we're not spawning a terminal.
 ///
@@ -376,11 +379,11 @@ pub fn build_update_command_for_executor(
             .map(|cmd| {
                 password.map_or_else(
                     || cmd.clone(),
-                    |pass| {
+                    |_| {
                         cmd.strip_prefix(&prefix).map_or_else(
                             || cmd.clone(),
                             |base_cmd| {
-                                crate::logic::privilege::build_password_pipe(tool, pass, base_cmd)
+                                crate::logic::privilege::build_password_pipe(tool, base_cmd)
                                     .unwrap_or_else(|| cmd.clone())
                             },
                         )
@@ -393,9 +396,9 @@ pub fn build_update_command_for_executor(
     let joined = processed_commands.join(" && ");
 
     // Warm up privilege credentials so internal sudo/doas calls don't re-prompt.
-    if let Some(pass) = password {
+    if password.is_some() {
         let tool = crate::logic::privilege::active_tool()?;
-        if let Some(warmup) = crate::logic::privilege::build_credential_warmup(tool, pass) {
+        if let Some(warmup) = crate::logic::privilege::build_credential_warmup(tool) {
             return Ok(format!("{warmup} ; {joined}"));
         }
     }
@@ -792,6 +795,51 @@ mod tests {
     }
 
     #[test]
+    /// What: Verify executor command strings never contain the password (A.2).
+    ///
+    /// Inputs:
+    /// - Install, remove and update builders called with a recognizable password.
+    ///
+    /// Output:
+    /// - No built command string contains the password text.
+    ///
+    /// Details:
+    /// - The command string becomes `bash -c` argv, which `/proc/<pid>/cmdline` exposes to every
+    ///   local user; the password must reach sudo through the child's stdin instead.
+    fn executor_commands_never_embed_password() {
+        let password = "Pw0rd-Secret-123";
+        let pkg = create_test_package(
+            "ripgrep",
+            Source::Official {
+                repo: "extra".into(),
+                arch: "x86_64".into(),
+            },
+        );
+        let install = build_install_command_for_executor(&[pkg], Some(password), false)
+            .expect("build install");
+        let remove = build_remove_command_for_executor(
+            &["ripgrep".to_string()],
+            Some(password),
+            CascadeMode::Basic,
+            false,
+        )
+        .expect("build remove");
+        let tool = crate::logic::privilege::active_tool().expect("privilege tool");
+        let update = build_update_command_for_executor(
+            &[format!("{} pacman -Syu --noconfirm", tool.binary_name())],
+            Some(password),
+            false,
+        )
+        .expect("build update");
+        for cmd in [install, remove, update] {
+            assert!(
+                !cmd.contains(password),
+                "password leaked into command: {cmd}"
+            );
+        }
+    }
+
+    #[test]
     /// What: Verify remove command builder creates correct commands without hold tail.
     ///
     /// Inputs:
@@ -827,8 +875,8 @@ mod tests {
         if tool.capabilities().supports_stdin_password {
             assert!(cmd2.contains("printf "), "expected printf in: {cmd2}");
             assert!(
-                cmd2.contains(&format!("{bin} -S pacman -Rs --noconfirm")),
-                "expected '{bin} -S pacman -Rs --noconfirm' in: {cmd2}"
+                cmd2.contains(&format!("{bin} -S -p '' pacman -Rs --noconfirm")),
+                "expected '{bin} -S -p '' pacman -Rs --noconfirm' in: {cmd2}"
             );
         } else {
             assert!(
