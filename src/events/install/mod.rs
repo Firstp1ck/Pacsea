@@ -24,44 +24,6 @@ pub use preflight::{
     remove_installed_package_from_results,
 };
 
-/// What: Handle `pane_next` navigation (cycles through panes).
-fn handle_pane_next_navigation(
-    app: &mut AppState,
-    details_tx: &mpsc::UnboundedSender<PackageItem>,
-    preview_tx: &mpsc::UnboundedSender<PackageItem>,
-) {
-    // Desired cycle: Search -> Downgrade -> Remove -> Recent -> Search
-    if app.installed_only_mode {
-        match app.right_pane_focus {
-            crate::state::RightPaneFocus::Downgrade => {
-                // Downgrade -> Remove (stay in Install)
-                app.right_pane_focus = crate::state::RightPaneFocus::Remove;
-                if app.remove_state.selected().is_none() && !app.remove_list.is_empty() {
-                    app.remove_state.select(Some(0));
-                }
-                refresh_remove_details(app, details_tx);
-                return;
-            }
-            crate::state::RightPaneFocus::Remove => {
-                // Remove -> Recent
-                if app.history_state.selected().is_none() && !app.recent.is_empty() {
-                    app.history_state.select(Some(0));
-                }
-                app.focus = crate::state::Focus::Recent;
-                crate::ui::helpers::trigger_recent_preview(app, preview_tx);
-                return;
-            }
-            crate::state::RightPaneFocus::Install => {}
-        }
-    }
-    // Not in installed-only: Install -> Recent
-    if app.history_state.selected().is_none() && !app.recent.is_empty() {
-        app.history_state.select(Some(0));
-    }
-    app.focus = crate::state::Focus::Recent;
-    crate::ui::helpers::trigger_recent_preview(app, preview_tx);
-}
-
 /// What: Handle Left arrow navigation (moves focus left).
 fn handle_left_arrow_navigation(
     app: &mut AppState,
@@ -288,6 +250,7 @@ fn handle_right_arrow_navigation(
 ///   - Installed-only: selection moves in Downgrade/Remove/Install subpane depending on focus.
 /// - Pane cycling: Configured `pane_next` chord cycles focus across panes. In installed-only mode
 ///   it cycles Search → Downgrade → Remove → Recent → Search; otherwise Search → Install → Recent.
+///   Empty panes are skipped (Search never is).
 /// - Arrow focus: Left/Right move focus between Search/Install/Recent (and subpanes when installed-only).
 /// - Deletion: `Delete` (or configured `install_remove`) removes the selected entry from the active
 ///   list (Install/Remove/Downgrade) and updates selection and details.
@@ -368,7 +331,7 @@ pub fn handle_install_key(
                 // Bookmarks -> History
                 app.focus = crate::state::Focus::Recent;
             } else {
-                handle_pane_next_navigation(app, details_tx, preview_tx);
+                crate::events::pane_cycle::focus_next_non_empty_pane(app, details_tx, preview_tx);
             }
         }
         KeyCode::Left => {

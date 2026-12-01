@@ -811,6 +811,8 @@ de-DE:
 
     results:
       title: "Ergebnisse"
+      installed_title_leaf: "Installiert (Blattpakete) — {}"
+      installed_title_all: "Installiert (alle) — {}"
       status_label: "Status:"
       status_with_key: "Status: {} [{}]"
       buttons:

@@ -10,9 +10,7 @@ use std::hash::{Hash, Hasher};
 use super::super::utils::matches_any;
 use super::helpers::navigate_pane;
 use super::preflight_helpers::open_preflight_modal;
-use crate::events::utils::{
-    byte_index_for_char, char_count, move_sel_cached_with_vote_state, refresh_install_details,
-};
+use crate::events::utils::{byte_index_for_char, char_count, move_sel_cached_with_vote_state};
 
 /// What: Handle numeric selection (1-9) for config menu items.
 ///
@@ -541,20 +539,7 @@ fn handle_pane_navigation(
                 app.focus = crate::state::Focus::Install;
                 return true;
             }
-            if app.installed_only_mode {
-                app.right_pane_focus = crate::state::RightPaneFocus::Downgrade;
-                if app.downgrade_state.selected().is_none() && !app.downgrade_list.is_empty() {
-                    app.downgrade_state.select(Some(0));
-                }
-                app.focus = crate::state::Focus::Install;
-                crate::events::utils::refresh_downgrade_details(app, details_tx);
-            } else {
-                if app.install_state.selected().is_none() && !app.install_list.is_empty() {
-                    app.install_state.select(Some(0));
-                }
-                app.focus = crate::state::Focus::Install;
-                refresh_install_details(app, details_tx);
-            }
+            crate::events::pane_cycle::focus_next_non_empty_pane(app, details_tx, preview_tx);
             true
         }
         _ => false,

@@ -17,6 +17,8 @@ mod guardrails;
 mod install;
 mod modals;
 mod mouse;
+/// `pane_next` focus cycle that skips empty panes.
+mod pane_cycle;
 /// Bracketed-paste routing to focused text fields.
 mod paste;
 /// Optional Pi Scan workspace input handling.

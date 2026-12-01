@@ -116,7 +116,7 @@ pub(super) fn render_title_prefix(
     results_len: usize,
 ) -> Vec<Span<'static>> {
     let th = theme();
-    let results_title_text = format!("{} ({})", i18n.results_title, results_len);
+    let results_title_text = super::i18n::results_title_text(i18n, results_len);
     vec![Span::styled(
         results_title_text,
         Style::default().fg(th.overlay1),

@@ -54,7 +54,7 @@ mod tests;
 /// - Normal mode: toggled via configured chord; supports selection (h/l), deletion (d), navigation
 ///   (j/k, Ctrl+U/D), and list add/remove with Space/ Ctrl+Space (downgrade).
 /// - Pane navigation: Left/Right and configured `pane_next` cycle focus across panes and subpanes,
-///   differing slightly when installed-only mode is active.
+///   differing slightly when installed-only mode is active; `pane_next` skips empty panes.
 /// - PKGBUILD reload is handled via debounced requests scheduled in the selection logic.
 /// - Comments are automatically updated when package changes and comments are visible.
 pub fn handle_search_key(

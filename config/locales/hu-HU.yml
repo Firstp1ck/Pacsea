@@ -814,6 +814,8 @@ hu-HU:
 
     results:
       title: "Találatok"
+      installed_title_leaf: "Installed (leaf) — {}"
+      installed_title_all: "Installed (all) — {}"
       status_label: "Állapot:"
       status_with_key: "Állapot: {} [{}]"
       buttons:

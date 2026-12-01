@@ -557,3 +557,78 @@ fn install_delete_last_item() {
     assert!(app.install_list.is_empty());
     assert_eq!(app.install_state.selected(), None);
 }
+
+/// What: Press `pane_next` (Tab) once in the Install pane.
+///
+/// Inputs:
+/// - `app`: State to mutate.
+///
+/// Output:
+/// - None; focus fields on `app` change.
+///
+/// Details:
+/// - Uses throwaway channels; the B.11 tests only inspect focus.
+fn press_tab_in_install(app: &mut AppState) {
+    let (dtx, _drx) = mpsc::unbounded_channel::<PackageItem>();
+    let (ptx, _prx) = mpsc::unbounded_channel::<PackageItem>();
+    let (atx, _arx) = mpsc::unbounded_channel::<PackageItem>();
+    let _ = handle_install_key(
+        KeyEvent::new(KeyCode::Tab, KeyModifiers::empty()),
+        app,
+        &dtx,
+        &ptx,
+        &atx,
+    );
+}
+
+#[test]
+/// What: Tab from the Downgrade subpane skips an empty Remove list and an empty Recent list.
+///
+/// Inputs:
+/// - Installed-only mode focused on Downgrade; Remove empty; Recent empty, then non-empty.
+///
+/// Output:
+/// - Focus lands on Search when Recent is empty, on Recent when it has an entry.
+///
+/// Details:
+/// - B.11: Search is never skipped, so the cycle cannot get stuck.
+fn tab_from_downgrade_skips_empty_remove_and_recent() {
+    for recent_has_entry in [false, true] {
+        let mut app = new_app();
+        app.installed_only_mode = true;
+        app.focus = crate::state::Focus::Install;
+        app.right_pane_focus = crate::state::RightPaneFocus::Downgrade;
+        app.downgrade_list
+            .push(create_test_package("ripgrep", Source::Aur));
+        if recent_has_entry {
+            app.recent.put("rg".into(), "rg".into());
+            app.history_state.select(Some(5));
+        }
+        press_tab_in_install(&mut app);
+        if recent_has_entry {
+            assert!(matches!(app.focus, crate::state::Focus::Recent));
+        } else {
+            assert!(matches!(app.focus, crate::state::Focus::Search));
+        }
+    }
+}
+
+#[test]
+/// What: Tab from the Install list skips an empty Recent list back to Search.
+///
+/// Inputs:
+/// - Normal (not installed-only) mode focused on Install with an empty Recent list.
+///
+/// Output:
+/// - Focus lands on Search.
+///
+/// Details:
+/// - B.11: empty panes are skipped in the `pane_next` cycle.
+fn tab_from_install_skips_empty_recent() {
+    let mut app = new_app();
+    app.focus = crate::state::Focus::Install;
+    app.install_list
+        .push(create_test_package("ripgrep", Source::Aur));
+    press_tab_in_install(&mut app);
+    assert!(matches!(app.focus, crate::state::Focus::Search));
+}
