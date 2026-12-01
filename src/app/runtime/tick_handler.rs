@@ -203,6 +203,7 @@ pub fn handle_comments_result(
 /// - Applies the outcome only when its action and target names match the open modal; a late
 ///   summary for another request leaves summary, header, cached report and `deps_error`
 ///   untouched (W11-I-R2-1)
+/// - For an install, adds the conflict risk of dependency rows that arrived first (A.25)
 /// - Respects cancellation flag
 pub fn handle_summary_result(
     app: &mut AppState,
@@ -245,8 +246,17 @@ pub fn handle_summary_result(
                 let _ = tick_tx.send(());
                 return;
             }
-            *summary = Some(Box::new(summary_outcome.summary));
+            let mut new_summary = summary_outcome.summary;
             *header_chips = summary_outcome.header;
+            if *action == crate::state::PreflightAction::Install {
+                // Dependency rows may have arrived first; the worker never sees conflicts (A.25).
+                crate::logic::preflight::replace_conflict_risk(
+                    &mut new_summary,
+                    header_chips,
+                    crate::logic::preflight::conflict_count(dependency_info),
+                );
+            }
+            *summary = Some(Box::new(new_summary));
             if *action == crate::state::PreflightAction::Remove
                 && let Some(report) = summary_outcome.reverse_deps_report.as_ref()
             {

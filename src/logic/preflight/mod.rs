@@ -518,6 +518,81 @@ pub fn replace_remove_dependents_risk(
     header.risk_level = risk_level;
 }
 
+/// Start of the risk reason added for dependency conflicts.
+const CONFLICT_REASON_PREFIX: &str = "Package conflicts detected: ";
+
+/// Risk points for any conflict: pacman refuses the transaction, so it always rates High.
+const CONFLICT_RISK_POINTS: u8 = 5;
+
+/// What: Count dependency rows that conflict with the operation.
+///
+/// Inputs:
+/// - `dependencies`: Rows shown on the Deps tab.
+///
+/// Output:
+/// - Number of rows with `DependencyStatus::Conflict`.
+///
+/// Details:
+/// - The same rows feed the Summary tab's "conflict(s)" issue line.
+#[must_use]
+pub fn conflict_count(dependencies: &[crate::state::modal::DependencyInfo]) -> usize {
+    dependencies
+        .iter()
+        .filter(|dep| {
+            matches!(
+                dep.status,
+                crate::state::modal::DependencyStatus::Conflict { .. }
+            )
+        })
+        .count()
+}
+
+/// What: Replace the conflict part of an install summary's risk.
+///
+/// Inputs:
+/// - `summary`: Summary data shown on the Summary tab.
+/// - `header`: Header chips shown above the tabs.
+/// - `conflicts`: Number of conflicting dependency rows now known.
+///
+/// Output:
+/// - Updates `risk_reasons`, `risk_score` and `risk_level` of `summary` and the risk fields
+///   of `header` in place.
+///
+/// Details:
+/// - The summary worker does not resolve dependencies, so conflicts arrive separately and
+///   used to leave the risk at `Low (0)` (A.25).
+/// - Removes a previous conflict reason and its points first, so repeated results never
+///   accumulate points.
+pub fn replace_conflict_risk(
+    summary: &mut PreflightSummaryData,
+    header: &mut PreflightHeaderChips,
+    conflicts: usize,
+) {
+    let is_conflict_reason = |reason: &String| reason.starts_with(CONFLICT_REASON_PREFIX);
+    let previous_points = summary
+        .risk_reasons
+        .iter()
+        .filter(|reason| is_conflict_reason(reason))
+        .fold(0_u8, |points, _| {
+            points.saturating_add(CONFLICT_RISK_POINTS)
+        });
+    let mut risk_score = summary.risk_score.saturating_sub(previous_points);
+    summary
+        .risk_reasons
+        .retain(|reason| !is_conflict_reason(reason));
+    if conflicts > 0 {
+        summary.risk_reasons.push(format!(
+            "{CONFLICT_REASON_PREFIX}{conflicts} conflict(s) (+{CONFLICT_RISK_POINTS})"
+        ));
+        risk_score = risk_score.saturating_add(CONFLICT_RISK_POINTS);
+    }
+    let risk_level = risk_level_for_score(risk_score);
+    summary.risk_score = risk_score;
+    summary.risk_level = risk_level;
+    header.risk_score = risk_score;
+    header.risk_level = risk_level;
+}
+
 /// What: Calculate risk reasons and score from processing state.
 ///
 /// Inputs:

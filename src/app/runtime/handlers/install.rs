@@ -255,6 +255,7 @@ impl HandlerConfig for DependencyHandlerConfig {
 /// - For a matching result, stores `result.error` in the modal's `deps_error`, so a failed
 ///   reverse analysis is shown as an error instead of "no dependents" and a successful one
 ///   clears it, and replaces the reverse-dependency part of a removal summary's risk
+/// - For an install, rescores the summary's conflict risk from the modal's rows (A.25)
 /// - Respects cancellation flag
 pub fn handle_dependency_result(
     app: &mut AppState,
@@ -290,6 +291,7 @@ pub fn handle_dependency_result(
         summary,
         header_chips,
         cached_reverse_deps_report,
+        dependency_info,
         ..
     } = &mut app.modal
     {
@@ -305,6 +307,15 @@ pub fn handle_dependency_result(
                 header_chips,
                 result.dependencies.len(),
                 result.error.is_some(),
+            );
+        }
+        if *action == crate::state::PreflightAction::Install
+            && let Some(summary) = summary.as_mut()
+        {
+            crate::logic::preflight::replace_conflict_risk(
+                summary,
+                header_chips,
+                crate::logic::preflight::conflict_count(dependency_info),
             );
         }
     }
@@ -669,5 +680,173 @@ mod tests {
 
         handle_dependency_result(&mut app, &result(&["a", "b"]), &tick_tx);
         assert!(!app.deps_resolving);
+    }
+
+    /// What: Build an install summary with no risk points.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - Summary rated `Low (0)` for one package.
+    ///
+    /// Details:
+    /// - Matches the A.25 capture before the conflict was scored.
+    fn low_risk_summary() -> crate::state::modal::PreflightSummaryData {
+        crate::state::modal::PreflightSummaryData {
+            packages: vec![],
+            package_count: 1,
+            aur_count: 0,
+            download_bytes: 0,
+            install_delta_bytes: 0,
+            risk_score: 0,
+            risk_level: crate::state::modal::RiskLevel::Low,
+            risk_reasons: vec![],
+            major_bump_packages: vec![],
+            core_system_updates: vec![],
+            pacnew_candidates: 0,
+            pacsave_candidates: 0,
+            config_warning_packages: vec![],
+            service_restart_units: vec![],
+            summary_warnings: vec![],
+            summary_notes: vec![],
+        }
+    }
+
+    /// What: Dependency row for `pipewire-pulse` conflicting with `pulseaudio`.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - One `Conflict` row required by `pulseaudio`.
+    ///
+    /// Details:
+    /// - Mirrors the A.25 report.
+    fn pulse_conflict() -> crate::state::modal::DependencyInfo {
+        crate::state::modal::DependencyInfo {
+            name: "pipewire-pulse".to_string(),
+            version: "1.0".to_string(),
+            status: crate::state::modal::DependencyStatus::Conflict {
+                reason: "Conflicts with pulseaudio".to_string(),
+            },
+            source: crate::state::modal::DependencySource::Local,
+            required_by: vec!["pulseaudio".to_string()],
+            depends_on: Vec::new(),
+            is_core: false,
+            is_system: false,
+        }
+    }
+
+    /// What: Install preflight for `pulseaudio` with the given summary.
+    ///
+    /// Inputs:
+    /// - `summary`: Summary to place in the modal, if any.
+    ///
+    /// Output:
+    /// - App with the preflight modal open.
+    ///
+    /// Details:
+    /// - Shared by the A.25 tests.
+    fn pulse_preflight(summary: Option<crate::state::modal::PreflightSummaryData>) -> AppState {
+        let mut app = new_app();
+        app.modal = crate::state::modal::preflight_modal_for_tests(
+            vec![PackageItem {
+                name: "pulseaudio".to_string(),
+                version: "17.0-1".to_string(),
+                description: String::new(),
+                source: Source::Official {
+                    repo: "extra".to_string(),
+                    arch: "x86_64".to_string(),
+                },
+                popularity: None,
+                out_of_date: None,
+                orphaned: false,
+            }],
+            crate::state::modal::PreflightAction::Install,
+            crate::state::modal::PreflightTab::Summary,
+        );
+        if let crate::state::Modal::Preflight { summary: slot, .. } = &mut app.modal {
+            *slot = summary.map(Box::new);
+        }
+        app
+    }
+
+    /// What: Risk level and score shown in the preflight header.
+    ///
+    /// Inputs:
+    /// - `app`: App with the preflight modal open.
+    ///
+    /// Output:
+    /// - `(risk_level, risk_score)` of the header chips.
+    ///
+    /// Details:
+    /// - Panics when the modal is not a preflight.
+    fn header_risk(app: &AppState) -> (crate::state::modal::RiskLevel, u8) {
+        let crate::state::Modal::Preflight { header_chips, .. } = &app.modal else {
+            panic!("preflight modal should stay open");
+        };
+        (header_chips.risk_level, header_chips.risk_score)
+    }
+
+    #[test]
+    /// What: A conflict found after the summary raises the risk to High.
+    ///
+    /// Inputs:
+    /// - Install preflight rated `Low (0)`; a matching dependency result with one conflict,
+    ///   delivered twice.
+    ///
+    /// Output:
+    /// - Header risk is High after the first result and its score does not grow on the second.
+    ///
+    /// Details:
+    /// - Regression test for A.25: the conflict was listed under Issues but the header said
+    ///   `Low (0)`, although pacman refuses the transaction.
+    fn conflict_after_summary_raises_risk() {
+        let mut app = pulse_preflight(Some(low_risk_summary()));
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        let result = crate::state::modal::DependencyResolutionResult {
+            action: crate::state::modal::PreflightAction::Install,
+            targets: vec!["pulseaudio".to_string()],
+            dependencies: vec![pulse_conflict()],
+            error: None,
+        };
+        handle_dependency_result(&mut app, &result, &tick_tx);
+        let (level, score) = header_risk(&app);
+        assert_eq!(level, crate::state::modal::RiskLevel::High);
+        handle_dependency_result(&mut app, &result, &tick_tx);
+        assert_eq!(header_risk(&app), (level, score));
+    }
+
+    #[test]
+    /// What: A summary that arrives after a conflict was found is rated High.
+    ///
+    /// Inputs:
+    /// - Install preflight whose dependency rows already hold a conflict; a `Low (0)` summary.
+    ///
+    /// Output:
+    /// - Header risk is High.
+    ///
+    /// Details:
+    /// - Regression test for A.25 for the other arrival order.
+    fn summary_after_conflict_is_high_risk() {
+        let mut app = pulse_preflight(None);
+        if let crate::state::Modal::Preflight {
+            dependency_info, ..
+        } = &mut app.modal
+        {
+            *dependency_info = vec![pulse_conflict()];
+        }
+        let (tick_tx, _tick_rx) = mpsc::unbounded_channel();
+        crate::app::runtime::tick_handler::handle_summary_result(
+            &mut app,
+            crate::logic::preflight::PreflightSummaryOutcome {
+                summary: low_risk_summary(),
+                header: crate::state::modal::PreflightHeaderChips::default(),
+                reverse_deps_report: None,
+                targets: vec!["pulseaudio".to_string()],
+                action: crate::state::modal::PreflightAction::Install,
+            },
+            &tick_tx,
+        );
+        assert_eq!(header_risk(&app).0, crate::state::modal::RiskLevel::High);
     }
 }
