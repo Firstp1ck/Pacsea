@@ -1888,6 +1888,8 @@ hu-HU:
         title_install: " Előzetes ellenőrzés: Telepítés "
         title_remove: " Előzetes ellenőrzés: Eltávolítás "
         title_downgrade: " Előzetes ellenőrzés: Visszafejlesztés "
+        title_target_more: "{} +{} more"
+        title_reinstall: "(reinstall)"
         tabs:
           summary: "Összegzés"
           deps: "Függőségek"

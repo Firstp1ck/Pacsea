@@ -1882,6 +1882,8 @@ de-DE:
         title_install: " Preflight: Installieren "
         title_remove: " Preflight: Entfernen "
         title_downgrade: " Preflight: Downgrade "
+        title_target_more: "{} +{} weitere"
+        title_reinstall: "(Neuinstallation)"
         footer_running: "Läuft… Esc blendet dieses Fenster aus; der Vorgang läuft weiter."
         footer_done: "[q/Esc/Enter zum Schließen]"
         tabs:

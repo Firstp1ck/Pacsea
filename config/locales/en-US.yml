@@ -1884,6 +1884,8 @@ en-US:
         title_install: " Preflight: Install "
         title_remove: " Preflight: Remove "
         title_downgrade: " Preflight: Downgrade "
+        title_target_more: "{} +{} more"
+        title_reinstall: "(reinstall)"
         tabs:
           summary: "Summary"
           deps: "Deps"
