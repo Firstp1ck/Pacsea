@@ -49,12 +49,25 @@ pub fn render_password_prompt(
         u16::try_from(items.len().min(4) + 2).unwrap_or(6)
     };
     let error_lines = if error.is_some() { 2u16 } else { 0u16 };
+    // After a wrong password the error line already states the attempts left.
+    let faillock_warning = if error.is_none() {
+        app.password_prompt_faillock_warning
+            .map(|warning| faillock_warning_text(app, warning))
+    } else {
+        None
+    };
+    let faillock_lines = if faillock_warning.is_some() {
+        2u16
+    } else {
+        0u16
+    };
     let fingerprint_hint_lines = if show_fingerprint_hint {
         2u16 // hint text + empty line
     } else {
         0u16
     };
-    let required_height = base_height + package_lines + error_lines + fingerprint_hint_lines;
+    let required_height =
+        base_height + package_lines + error_lines + faillock_lines + fingerprint_hint_lines;
     let h = area
         .height
         .saturating_sub(6)
@@ -149,6 +162,14 @@ pub fn render_password_prompt(
         lines.push(Line::from(""));
     }
 
+    if let Some(warning) = faillock_warning {
+        lines.push(Line::from(Span::styled(
+            format!("⚠ {warning}"),
+            Style::default().fg(th.yellow).add_modifier(Modifier::BOLD),
+        )));
+        lines.push(Line::from(""));
+    }
+
     // Fingerprint hint (only in Prompt mode when fingerprint is detected)
     if show_fingerprint_hint {
         lines.push(Line::from(Span::styled(
@@ -181,6 +202,49 @@ pub fn render_password_prompt(
     f.render_widget(boxw, rect);
 }
 
+/// What: Localized pre-typing faillock warning for the password prompt (B.9).
+///
+/// Inputs:
+/// - `app`: Application state for translations.
+/// - `warning`: Attempts left and the configured lock length.
+///
+/// Output:
+/// - Text such as "2 attempts left before a 10-minute lock".
+///
+/// Details:
+/// - The lock length rounds up to whole minutes, matching the lockout countdown.
+/// - A lock without an end (`unlock_time = 0`/`never`) names the admin reset instead.
+fn faillock_warning_text(
+    app: &AppState,
+    warning: crate::logic::faillock::FaillockAttemptWarning,
+) -> String {
+    let count = warning.attempts_left;
+    match (
+        warning.unlock_time_secs.map(|secs| secs.div_ceil(60)),
+        count == 1,
+    ) {
+        (Some(minutes), true) => crate::i18n::t_fmt1(
+            app,
+            "app.modals.password_prompt.faillock_warning_timed_one",
+            minutes,
+        ),
+        (Some(minutes), false) => crate::i18n::t_fmt2(
+            app,
+            "app.modals.password_prompt.faillock_warning_timed",
+            count,
+            minutes,
+        ),
+        (None, true) => {
+            crate::i18n::t(app, "app.modals.password_prompt.faillock_warning_reset_one")
+        }
+        (None, false) => crate::i18n::t_fmt1(
+            app,
+            "app.modals.password_prompt.faillock_warning_reset",
+            count,
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,28 +262,105 @@ mod tests {
     /// - Regression test for B.9: the shared "Press Enter or Esc to close" hint hid that
     ///   Enter sends the password.
     fn hint_says_enter_submits() {
-        use ratatui::{Terminal, backend::TestBackend};
+        let app = english_app();
+        let screen = render_screen(&app, None);
+        assert!(screen.contains("Enter: submit"), "{screen}");
+        assert!(!screen.contains("Press Enter or Esc to close"), "{screen}");
+    }
 
+    /// What: Build an `AppState` that uses the shipped English locale.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - Default state with en-US translations and fallback.
+    ///
+    /// Details:
+    /// - Reads `config/locales/en-US.yml` from the crate root.
+    fn english_app() -> AppState {
         let mut app = AppState::default();
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
         let translations = crate::i18n::load_locale_file("en-US", &dir).expect("load en-US locale");
         app.translations = translations.clone();
         app.translations_fallback = translations;
+        app
+    }
+
+    /// What: Render an install password prompt and return the screen text.
+    ///
+    /// Inputs:
+    /// - `app`: State used for translations and the cached faillock warning.
+    /// - `error`: Optional error line passed to the renderer.
+    ///
+    /// Output:
+    /// - The 100x30 test buffer joined row by row.
+    ///
+    /// Details:
+    /// - Uses ratatui's `TestBackend`, so nothing touches a real terminal.
+    fn render_screen(app: &AppState, error: Option<&str>) -> String {
+        use ratatui::{Terminal, backend::TestBackend};
+
         let mut term = Terminal::new(TestBackend::new(100, 30)).expect("test terminal");
         term.draw(|f| {
-            render_password_prompt(f, &app, f.area(), PasswordPurpose::Install, &[], "", None);
+            render_password_prompt(f, app, f.area(), PasswordPurpose::Install, &[], "", error);
         })
         .expect("draw password prompt");
         let buffer = term.backend().buffer();
-        let screen = (0..buffer.area.height)
+        (0..buffer.area.height)
             .map(|row| {
                 (0..buffer.area.width)
                     .map(|col| buffer[(col, row)].symbol())
                     .collect::<String>()
             })
             .collect::<Vec<_>>()
-            .join("\n");
-        assert!(screen.contains("Enter: submit"), "{screen}");
-        assert!(!screen.contains("Press Enter or Esc to close"), "{screen}");
+            .join("\n")
+    }
+
+    #[test]
+    /// What: The password prompt warns before typing when few faillock attempts remain.
+    ///
+    /// Inputs:
+    /// - Cached warning of 2 attempts left with a 600 s `unlock_time`; then 1 attempt left
+    ///   with a lock until reset; then no warning; then a warning plus an error line.
+    ///
+    /// Output:
+    /// - The first two show the matching English warning; no warning shows when the state is
+    ///   unknown or once an incorrect-password error already reports the attempts.
+    ///
+    /// Details:
+    /// - Regression test for B.9 (faillock preview before typing).
+    fn faillock_warning_shows_before_typing() {
+        use crate::logic::faillock::FaillockAttemptWarning;
+
+        let mut app = english_app();
+        app.password_prompt_faillock_warning = Some(FaillockAttemptWarning {
+            attempts_left: 2,
+            unlock_time_secs: Some(600),
+        });
+        let screen = render_screen(&app, None);
+        assert!(
+            screen.contains("2 attempts left before a 10-minute lock"),
+            "{screen}"
+        );
+
+        app.password_prompt_faillock_warning = Some(FaillockAttemptWarning {
+            attempts_left: 1,
+            unlock_time_secs: None,
+        });
+        let screen = render_screen(&app, None);
+        assert!(
+            screen.contains("1 attempt left before the account locks until reset"),
+            "{screen}"
+        );
+
+        app.password_prompt_faillock_warning = None;
+        assert!(!render_screen(&app, None).contains("left before"));
+
+        app.password_prompt_faillock_warning = Some(FaillockAttemptWarning {
+            attempts_left: 1,
+            unlock_time_secs: Some(600),
+        });
+        let screen = render_screen(&app, Some("Incorrect password. 1 attempts remaining."));
+        assert!(!screen.contains("left before"), "{screen}");
     }
 }

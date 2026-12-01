@@ -3830,6 +3830,10 @@ pub async fn run_event_loop(
         }
 
         if let Some(t) = terminal.as_mut() {
+            crate::logic::faillock::sync_password_prompt_warning(app, || {
+                let username = std::env::var("USER").unwrap_or_else(|_| "user".to_string());
+                crate::logic::faillock::check_faillock_status(&username)
+            });
             let _ = t.draw(|f| ui(f, app));
         }
 

@@ -1536,6 +1536,10 @@ hu-HU:
         and_more: "… és további {}"
         incorrect_password: "Helytelen jelszó. Próbálja újra."
         incorrect_password_attempts: "Helytelen jelszó. {} próbálkozás maradt."
+        faillock_warning_timed: "{} attempts left before a {}-minute lock"
+        faillock_warning_timed_one: "1 attempt left before a {}-minute lock"
+        faillock_warning_reset: "{} attempts left before the account locks until reset"
+        faillock_warning_reset_one: "1 attempt left before the account locks until reset"
         validation_failed: "Nem sikerült ellenőrizni a jelszót: {}"
         fingerprint_hint: "Tipp: Ujjlenyomatos hitelesítés észlelve. Javasolt az „auth_mode = interactive” beállítása a settings.conf fájlban."
       confirm_install:

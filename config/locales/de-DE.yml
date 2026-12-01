@@ -1533,6 +1533,10 @@ de-DE:
         and_more: "... und {} weitere"
         incorrect_password: "Falsches Passwort. Bitte versuchen Sie es erneut."
         incorrect_password_attempts: "Falsches Passwort. {} Versuche verbleibend."
+        faillock_warning_timed: "Noch {} Versuche bis zu einer {}-Minuten-Sperre"
+        faillock_warning_timed_one: "Noch 1 Versuch bis zu einer {}-Minuten-Sperre"
+        faillock_warning_reset: "Noch {} Versuche, dann Sperre bis zum Zurücksetzen"
+        faillock_warning_reset_one: "Noch 1 Versuch, dann Sperre bis zum Zurücksetzen"
         validation_failed: "Passwort-Validierung fehlgeschlagen: {}"
         fingerprint_hint: "Tipp: Fingerabdruck-Auth erkannt. Setze auth_mode = interactive in settings.conf"
       confirm_install:

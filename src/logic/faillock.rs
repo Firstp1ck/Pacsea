@@ -80,6 +80,83 @@ impl FaillockStatus {
     }
 }
 
+/// Highest number of attempts left at which the password prompt warns before typing (B.9).
+const PROMPT_WARNING_MAX_ATTEMPTS_LEFT: u32 = 2;
+
+/// What: Pre-typing warning shown in the password prompt when a faillock lock is close.
+///
+/// Inputs: None (built by [`password_prompt_warning`]).
+///
+/// Output: Attempts left and the lock length that follows them.
+///
+/// Details:
+/// - `unlock_time_secs` is `None` when the lock lasts until an admin reset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FaillockAttemptWarning {
+    /// Failed attempts left before `pam_faillock` locks the account (at least 1).
+    pub attempts_left: u32,
+    /// Lock length in seconds (`unlock_time`); `None` means locked until reset.
+    pub unlock_time_secs: Option<u64>,
+}
+
+/// What: Decide whether the password prompt should warn about an upcoming lock.
+///
+/// Inputs:
+/// - `status`: Status returned by [`check_faillock_status`].
+///
+/// Output:
+/// - `Some(warning)` when 1 or 2 attempts are left; `None` otherwise.
+///
+/// Details:
+/// - No warning when lockout is disabled (`deny = 0`), when the account is already
+///   locked (callers show the lockout alert instead), or when more attempts remain.
+#[must_use]
+pub fn password_prompt_warning(status: &FaillockStatus) -> Option<FaillockAttemptWarning> {
+    if status.is_locked {
+        return None;
+    }
+    let attempts_left = status.remaining_attempts()?;
+    if attempts_left == 0 || attempts_left > PROMPT_WARNING_MAX_ATTEMPTS_LEFT {
+        return None;
+    }
+    Some(FaillockAttemptWarning {
+        attempts_left,
+        unlock_time_secs: status.unlock_time_secs,
+    })
+}
+
+/// What: Refresh the cached faillock warning once each time a password prompt opens.
+///
+/// Inputs:
+/// - `app`: Application state holding the modal and the cached warning.
+/// - `read_status`: Reads the current faillock status (runs `faillock` in production).
+///
+/// Output:
+/// - Updates `app.password_prompt_faillock_checked` and
+///   `app.password_prompt_faillock_warning`.
+///
+/// Details:
+/// - Reads at most once per opened prompt, so rendering never spawns `faillock`.
+/// - Clears the cache when no password prompt is shown, so the next prompt reads afresh.
+/// - A failed read leaves no warning: an unknown state shows nothing.
+pub fn sync_password_prompt_warning(
+    app: &mut crate::state::AppState,
+    read_status: impl FnOnce() -> Result<FaillockStatus, String>,
+) {
+    if !matches!(app.modal, crate::state::Modal::PasswordPrompt { .. }) {
+        app.password_prompt_faillock_checked = false;
+        app.password_prompt_faillock_warning = None;
+        return;
+    }
+    if app.password_prompt_faillock_checked {
+        return;
+    }
+    app.password_prompt_faillock_checked = true;
+    app.password_prompt_faillock_warning = read_status()
+        .ok()
+        .and_then(|status| password_prompt_warning(&status));
+}
+
 /// What: Faillock configuration values.
 ///
 /// Inputs: None (parsed from `/etc/security/faillock.conf`).
@@ -836,5 +913,87 @@ mod tests {
     fn remaining_attempts_counts_down_when_lockout_enabled() {
         assert_eq!(status_with(1, 3).remaining_attempts(), Some(2));
         assert_eq!(status_with(5, 3).remaining_attempts(), Some(0));
+    }
+
+    #[test]
+    /// What: The password prompt warns only when 1 or 2 attempts are left.
+    ///
+    /// Inputs:
+    /// - `deny = 3` statuses with 0, 1, 2 and 3 failures; `deny = 0`; a locked status.
+    ///
+    /// Output:
+    /// - A warning for 2 and 1 attempts left carrying `unlock_time`; none otherwise.
+    ///
+    /// Details:
+    /// - B.9: a fresh account (3 left), disabled lockout and an active lock show nothing.
+    fn password_prompt_warning_only_when_lock_is_close() {
+        assert_eq!(password_prompt_warning(&status_with(0, 3)), None);
+        assert_eq!(
+            password_prompt_warning(&status_with(1, 3)),
+            Some(FaillockAttemptWarning {
+                attempts_left: 2,
+                unlock_time_secs: Some(600),
+            })
+        );
+        assert_eq!(
+            password_prompt_warning(&status_with(2, 3)).map(|w| w.attempts_left),
+            Some(1)
+        );
+        assert_eq!(password_prompt_warning(&status_with(3, 3)), None);
+        assert_eq!(password_prompt_warning(&status_with(2, 0)), None);
+        let mut locked = status_with(3, 3);
+        locked.is_locked = true;
+        assert_eq!(password_prompt_warning(&locked), None);
+    }
+
+    #[test]
+    /// What: The prompt warning is read once per opened prompt and reset after it closes.
+    ///
+    /// Inputs:
+    /// - No modal, then a password prompt synced twice, then a failed read, then no modal.
+    ///
+    /// Output:
+    /// - One read per opening; an unknown state leaves no warning; closing clears the cache.
+    ///
+    /// Details:
+    /// - Uses an injected reader so the host's faillock state is never read.
+    fn sync_password_prompt_warning_reads_once_per_prompt() {
+        let mut app = crate::state::AppState::default();
+        let mut reads = 0;
+        sync_password_prompt_warning(&mut app, || {
+            reads += 1;
+            Ok(status_with(1, 3))
+        });
+        assert_eq!(reads, 0);
+
+        app.modal = crate::state::Modal::PasswordPrompt {
+            purpose: crate::state::modal::PasswordPurpose::Install,
+            items: Vec::new(),
+            input: crate::state::SecureString::default(),
+            cursor: 0,
+            error: None,
+        };
+        for _ in 0..2 {
+            sync_password_prompt_warning(&mut app, || {
+                reads += 1;
+                Ok(status_with(1, 3))
+            });
+        }
+        assert_eq!(reads, 1);
+        assert_eq!(
+            app.password_prompt_faillock_warning
+                .map(|w| w.attempts_left),
+            Some(2)
+        );
+
+        let prompt = std::mem::take(&mut app.modal);
+        sync_password_prompt_warning(&mut app, || Err("faillock missing".to_string()));
+        assert!(!app.password_prompt_faillock_checked);
+        assert_eq!(app.password_prompt_faillock_warning, None);
+
+        app.modal = prompt;
+        sync_password_prompt_warning(&mut app, || Err("faillock missing".to_string()));
+        assert!(app.password_prompt_faillock_checked);
+        assert_eq!(app.password_prompt_faillock_warning, None);
     }
 }

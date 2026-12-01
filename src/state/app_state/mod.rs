@@ -441,6 +441,11 @@ pub struct AppState {
     pub faillock_lockout_until: Option<std::time::SystemTime>,
     /// Remaining lockout time in minutes (if locked).
     pub faillock_remaining_minutes: Option<u32>,
+    /// Whether faillock was read for the password prompt currently shown (B.9).
+    pub password_prompt_faillock_checked: bool,
+    /// Pre-typing lock warning for the password prompt currently shown; `None` when no
+    /// lock is close or the faillock state is unknown.
+    pub password_prompt_faillock_warning: Option<crate::logic::faillock::FaillockAttemptWarning>,
 
     // Clickable PKGBUILD button rectangle and viewer state
     /// Rectangle of the clickable "Show PKGBUILD" in terminal cell coordinates.
