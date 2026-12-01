@@ -1758,7 +1758,7 @@ hu-HU:
           doas_persist_setup: "Doas persist házirend beállítása"
           aur_sleuth_setup: "aur-sleuth beállítása"
           virustotal_setup: "VirusTotal API beállítása"
-        footer_hint: "Fel/Le: kiválasztás  •  Szóköz: be/ki  •  Enter: kijelöltek futtatása  •  Esc: talán később  •  R: ne mutassa többet"
+        footer_hint: "Fel/Le: kiválasztás  •  Szóköz: be/ki  •  Enter: kijelöltek futtatása  •  Esc/R: ne mutassa többet"
       announcement:
         footer_hint: "r: Megjelölés olvasottként | Enter/Esc: Eltüntetés (megjelenítés újra)"
       updates_window:

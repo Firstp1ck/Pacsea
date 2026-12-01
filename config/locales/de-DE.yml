@@ -1755,7 +1755,7 @@ de-DE:
           doas_persist_setup: "Doas-Persistenzrichtlinie"
           aur_sleuth_setup: "aur-sleuth-Setup"
           virustotal_setup: "VirusTotal-API-Setup"
-        footer_hint: "Hoch/Runter: auswählen  •  Leertaste: umschalten  •  Enter: Auswahl ausführen  •  Esc: vielleicht später  •  R: nie wieder anzeigen"
+        footer_hint: "Hoch/Runter: auswählen  •  Leertaste: umschalten  •  Enter: Auswahl ausführen  •  Esc/R: nie wieder anzeigen"
       announcement:
         footer_hint: "r: Als gelesen markieren | Enter/Esc: Schließen (erneut anzeigen)"
       updates_window:

@@ -1364,14 +1364,10 @@ pub(super) fn handle_startup_setup_selector_modal(
     } = modal
     {
         match ke.code {
-            KeyCode::Esc => {
-                app.pending_startup_setup_steps.clear();
-                app.modal = Modal::None;
-                super::common::show_next_pending_announcement(app);
-                return true;
-            }
-            KeyCode::Char('r' | 'R') => {
-                // Never show startup selector again.
+            KeyCode::Esc | KeyCode::Char('r' | 'R') => {
+                // Esc used to mean "maybe later", so the selector returned on every launch
+                // (B.8). Both keys now persist "don't show again"; the selector stays
+                // reachable from Options -> TUI Optional Deps -> [Wizard].
                 crate::theme::save_startup_news_configured(true);
                 app.pending_startup_setup_steps.clear();
                 app.modal = Modal::None;
@@ -1965,6 +1961,10 @@ mod tests {
 
     #[test]
     fn startup_selector_esc_skips_all() {
+        let _lock = crate::global_test_mutex_lock();
+        let temp = tempfile::tempdir().expect("temp config root");
+        crate::theme::set_config_dir_override(Some(temp.path().to_path_buf()));
+        let _guard = ConfigRootGuard;
         let mut app = AppState {
             pending_startup_setup_steps: VecDeque::from([
                 crate::state::modal::StartupSetupTask::ArchNews,
@@ -1984,6 +1984,56 @@ mod tests {
         assert!(handled);
         assert!(matches!(app.modal, Modal::None));
         assert!(app.pending_startup_setup_steps.is_empty());
+    }
+
+    /// Restores the default config-root resolution when a test that overrides it ends.
+    struct ConfigRootGuard;
+
+    impl Drop for ConfigRootGuard {
+        fn drop(&mut self) {
+            crate::theme::set_config_dir_override(None);
+        }
+    }
+
+    #[test]
+    /// What: Esc on the startup setup selector persists "don't show again".
+    ///
+    /// Inputs:
+    /// - Temporary config root whose `settings.conf` has `startup_news_configured = false`.
+    ///
+    /// Output:
+    /// - After Esc, the modal is closed and `settings.conf` holds
+    ///   `startup_news_configured = true`, as `R` already did.
+    ///
+    /// Details:
+    /// - B.8: Esc meant "maybe later", so the selector came back on every launch.
+    fn startup_selector_esc_persists_dont_show_again() {
+        let _lock = crate::global_test_mutex_lock();
+        let temp = tempfile::tempdir().expect("temp config root");
+        let settings_path = temp.path().join("settings.conf");
+        std::fs::write(&settings_path, "startup_news_configured = false\n").expect("settings");
+        crate::theme::set_config_dir_override(Some(temp.path().to_path_buf()));
+        let _guard = ConfigRootGuard;
+
+        let mut app = AppState::default();
+        let modal = Modal::StartupSetupSelector {
+            cursor: 0,
+            selected: std::collections::HashSet::new(),
+            active_privilege_tool: None,
+        };
+        let handled = handle_startup_setup_selector_modal(
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()),
+            &mut app,
+            modal,
+        );
+
+        assert!(handled);
+        assert!(matches!(app.modal, Modal::None));
+        let saved = std::fs::read_to_string(&settings_path).expect("read settings");
+        assert!(
+            saved.contains("startup_news_configured = true"),
+            "Esc did not persist: {saved}"
+        );
     }
 
     #[test]

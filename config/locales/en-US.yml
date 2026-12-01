@@ -1755,7 +1755,7 @@ en-US:
           doas_persist_setup: "Doas persist policy setup"
           aur_sleuth_setup: "aur-sleuth setup"
           virustotal_setup: "VirusTotal API setup"
-        footer_hint: "Up/Down: select  •  Space: toggle  •  Enter: run selected  •  Esc: maybe later  •  R: never show again"
+        footer_hint: "Up/Down: select  •  Space: toggle  •  Enter: run selected  •  Esc/R: don't show again"
       announcement:
         footer_hint: "r: Mark as read | Enter/Esc: Dismiss (show again)"
       updates_window:
