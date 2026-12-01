@@ -32,7 +32,7 @@ fn sanitize_paste(text: &str) -> String {
 /// - A `KeyEvent` press with no modifiers.
 ///
 /// Details:
-/// - Used only for text fields whose handlers already treat printable keys as text.
+/// - Used only for Pi Scan text fields, whose handler treats printable keys as text.
 const fn char_key(ch: char) -> KeyEvent {
     let mut ke = KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE);
     ke.kind = KeyEventKind::Press;
@@ -114,13 +114,9 @@ fn insert_into_password_prompt(text: &str, app: &mut AppState) -> bool {
         return false;
     };
     for ch in text.chars() {
-        if *cursor <= input.len() {
-            input.insert(*cursor, ch);
-            *cursor += 1;
-        } else {
-            input.push(ch);
-            *cursor = input.len();
-        }
+        let at = (*cursor).min(input.char_len());
+        input.insert_char(at, ch);
+        *cursor = at + 1;
     }
     true
 }
@@ -157,8 +153,12 @@ pub(super) fn handle_paste(
             super::pi_scan::handle_key(char_key(ch), app);
         }
     } else if config_text_popup_open(app) {
-        for ch in text.chars() {
-            super::modals::handle_config_editor_mode_key(char_key(ch), app);
+        // Edit the buffer directly: the popup's key handler treats `+`/`-` in integer
+        // fields as increment/decrement commands.
+        if let Some(popup) = app.config_editor_state.popup.as_mut() {
+            for ch in text.chars() {
+                popup.edit_buffer(KeyCode::Char(ch));
+            }
         }
     } else {
         tracing::debug!(
@@ -260,6 +260,37 @@ mod tests {
     }
 
     #[test]
+    /// What: Pasting non-ASCII text into the password prompt does not panic.
+    ///
+    /// Inputs:
+    /// - Empty password prompt; paste `éa`.
+    ///
+    /// Output:
+    /// - Input `éa`, cursor 2.
+    ///
+    /// Details:
+    /// - Regression test for the Sol review of A.3 (byte vs character cursor).
+    fn paste_non_ascii_password() {
+        let mut app = AppState {
+            modal: Modal::PasswordPrompt {
+                purpose: PasswordPurpose::Install,
+                items: Vec::new(),
+                input: SecureString::default(),
+                cursor: 0,
+                error: None,
+            },
+            ..AppState::default()
+        };
+        let (query_tx, _query_rx) = mpsc::unbounded_channel();
+        handle_paste("éa", &mut app, &query_tx);
+        let Modal::PasswordPrompt { input, cursor, .. } = &app.modal else {
+            panic!("password prompt closed");
+        };
+        assert_eq!(input.as_str(), "éa");
+        assert_eq!(*cursor, 2);
+    }
+
+    #[test]
     /// What: A paste while a command-key modal is open is ignored.
     ///
     /// Inputs:
@@ -279,6 +310,36 @@ mod tests {
         assert_eq!(app.input, "nano");
         assert!(matches!(app.modal, Modal::None));
         assert!(query_rx.try_recv().is_err());
+    }
+
+    #[test]
+    /// What: Pasting into an integer popup inserts text instead of running `+`/`-`.
+    ///
+    /// Inputs:
+    /// - Empty `mirror_count` integer popup (min 1); paste `+5`.
+    ///
+    /// Output:
+    /// - The edit buffer holds `+5`, left for normal validation on save.
+    ///
+    /// Details:
+    /// - Regression test for the Sol review of A.3: `+` used to increment the value,
+    ///   producing `25`.
+    fn paste_into_int_popup_is_literal_text() {
+        let setting = crate::state::config_editor::lookup_setting("mirror_count")
+            .expect("mirror_count setting");
+        let mut popup = crate::state::EditPopupState::from_current(setting, "");
+        popup.kind = EditPopupKind::Int { min: 1, max: 100 };
+        popup.buffer.clear();
+        popup.caret = 0;
+        let mut app = AppState {
+            app_mode: AppMode::ConfigEditor,
+            ..AppState::default()
+        };
+        app.config_editor_state.popup = Some(popup);
+        let (query_tx, _query_rx) = mpsc::unbounded_channel();
+        handle_paste("+5", &mut app, &query_tx);
+        let popup = app.config_editor_state.popup.as_ref().expect("popup open");
+        assert_eq!(popup.buffer, "+5");
     }
 
     #[test]

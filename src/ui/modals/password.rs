@@ -129,7 +129,7 @@ pub fn render_password_prompt(
     }
 
     // Password input field (masked)
-    let masked_input = "*".repeat(input.len());
+    let masked_input = "*".repeat(input.chars().count());
     lines.push(Line::from(Span::styled(
         crate::i18n::t(app, "app.modals.password_prompt.password_label"),
         Style::default().fg(th.subtext1),

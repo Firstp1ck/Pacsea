@@ -106,6 +106,69 @@ impl SecureString {
         self.0.remove(idx)
     }
 
+    /// What: Number of characters in the wrapped secret.
+    ///
+    /// Inputs:
+    /// - `self`: Borrowed secure string instance.
+    ///
+    /// Output:
+    /// - Count of Unicode scalar values.
+    ///
+    /// Details:
+    /// - Text cursors count characters; use this instead of [`Self::len`] (bytes) for them.
+    #[must_use]
+    pub fn char_len(&self) -> usize {
+        self.0.chars().count()
+    }
+
+    /// What: Byte offset of a character index, clamped to the end.
+    ///
+    /// Inputs:
+    /// - `char_idx`: Character position.
+    ///
+    /// Output:
+    /// - Byte offset on a UTF-8 boundary.
+    ///
+    /// Details:
+    /// - Indexes past the end map to the byte length.
+    fn byte_offset(&self, char_idx: usize) -> usize {
+        self.0
+            .char_indices()
+            .nth(char_idx)
+            .map_or(self.0.len(), |(offset, _)| offset)
+    }
+
+    /// What: Insert a character at a character index.
+    ///
+    /// Inputs:
+    /// - `char_idx`: Character position; past the end appends.
+    /// - `ch`: Character to insert.
+    ///
+    /// Output:
+    /// - Mutates the wrapped secret in place.
+    ///
+    /// Details:
+    /// - Never panics, unlike the byte-indexed [`Self::insert`].
+    pub fn insert_char(&mut self, char_idx: usize, ch: char) {
+        let offset = self.byte_offset(char_idx);
+        self.0.insert(offset, ch);
+    }
+
+    /// What: Remove the character at a character index.
+    ///
+    /// Inputs:
+    /// - `char_idx`: Character position.
+    ///
+    /// Output:
+    /// - The removed character, or `None` when the index is past the end.
+    ///
+    /// Details:
+    /// - Never panics, unlike the byte-indexed [`Self::remove`].
+    pub fn remove_char(&mut self, char_idx: usize) -> Option<char> {
+        let (offset, _) = self.0.char_indices().nth(char_idx)?;
+        Some(self.0.remove(offset))
+    }
+
     /// What: Append a character to the wrapped secret.
     ///
     /// Inputs:
