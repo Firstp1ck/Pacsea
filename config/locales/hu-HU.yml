@@ -674,6 +674,7 @@ hu-HU:
       theme_reloaded: "Téma újratöltve"
       config_reloaded: "Konfiguráció újratöltve"
       exit_while_running: "An operation is still running. Press the quit key again within 5 s to quit anyway; this interrupts it."
+      results_updating: "Results are still updating for the new search. Press Enter again in a moment."
       installing_skipped: "Telepítés (előzetes ellenőrzés kihagyva)"
       preflight_opened: "Előzetes ellenőrzés megnyitva"
       no_new_news: "Ma nincsenek új hírek"

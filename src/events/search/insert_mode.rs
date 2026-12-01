@@ -5,7 +5,7 @@ use crate::sources::VoteAction;
 use crate::state::{AppState, PackageItem, QueryInput};
 
 use super::super::utils::matches_any;
-use super::helpers::{handle_shift_keybinds, navigate_pane};
+use super::helpers::{enter_blocked_by_stale_results, handle_shift_keybinds, navigate_pane};
 use super::preflight_helpers::open_preflight_modal;
 use crate::events::utils::{char_count, move_sel_cached_with_vote_state, refresh_install_details};
 use crate::logic::send_query;
@@ -334,6 +334,9 @@ pub fn handle_insert_mode(
                 tracing::debug!(
                     "[InsertMode] Enter with Ctrl detected, ignoring (likely Ctrl+M interpreted as Enter)"
                 );
+                return false;
+            }
+            if enter_blocked_by_stale_results(app) {
                 return false;
             }
             if let Some(item) = app.results.get(app.selected).cloned() {

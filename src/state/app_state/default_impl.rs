@@ -604,6 +604,7 @@ impl Default for AppState {
             toast_message,
             toast_expires_at,
             executor_running: false,
+            displayed_query_id: 0,
             exit_confirm_deadline: None,
             layout_left_pct,
             layout_center_pct,

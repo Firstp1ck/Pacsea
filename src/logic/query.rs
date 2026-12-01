@@ -27,6 +27,23 @@ pub fn send_query(app: &mut AppState, query_tx: &mpsc::UnboundedSender<crate::st
     });
 }
 
+/// What: Whether the visible results belong to the newest query.
+///
+/// Inputs:
+/// - `app`: Application state.
+///
+/// Output:
+/// - `true` once the results of the latest sent query are displayed.
+///
+/// Details:
+/// - While a query is debounced or in flight the list and selection still show the
+///   previous query's results, so acting on the selection would pick a stale package (A.9).
+/// - The search worker always answers the latest query id, so this becomes `true` again.
+#[must_use]
+pub const fn results_match_query(app: &AppState) -> bool {
+    app.displayed_query_id == app.latest_query_id
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

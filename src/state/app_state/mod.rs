@@ -170,6 +170,9 @@ pub struct AppState {
     pub latest_query_id: u64,
     /// Next query identifier to allocate.
     pub next_query_id: u64,
+    /// Identifier of the query whose results are in `results` (A.9). Differs from
+    /// `latest_query_id` while the newest query's results have not arrived yet.
+    pub displayed_query_id: u64,
     // Search result cache
     /// Cached search query text (None if cache is empty or invalid).
     pub search_cache_query: Option<String>,

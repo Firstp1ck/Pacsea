@@ -24,6 +24,7 @@ pub fn handle_search_results(
     if new_results.id != app.latest_query_id {
         return;
     }
+    app.displayed_query_id = new_results.id;
 
     // Always process incoming worker results, even if query text is unchanged.
     // Startup index refresh can produce newer non-empty data for the same empty query.
@@ -322,6 +323,8 @@ mod tests {
         // Results should be updated
         assert_eq!(app.results.len(), 1);
         assert_eq!(app.results[0].name, "new-package");
+        // The displayed results now belong to the latest query (A.9)
+        assert_eq!(app.displayed_query_id, 1);
         // Cache should be updated
         assert_eq!(app.search_cache_query.as_deref(), Some("hello"));
         assert_eq!(app.search_cache_results.as_ref().map(Vec::len), Some(1));

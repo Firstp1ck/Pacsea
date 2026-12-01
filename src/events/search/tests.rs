@@ -1056,3 +1056,63 @@ fn installed_only_enter_opens_remove_preflight_insert_mode() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+/// What: Enter is ignored while the results still belong to a previous query.
+///
+/// Inputs:
+/// - Results for `nano` displayed; the user types `x` (new query sent, no results yet), then Enter.
+///
+/// Output:
+/// - No preflight opens and a "results updating" toast is shown; once the new results
+///   are displayed Enter is accepted again.
+///
+/// Details:
+/// - Regression test for A.9: Enter used to open a preflight for the stale `nano` row.
+fn enter_ignored_until_results_match_query() {
+    let mut app = new_app();
+    app.focus = crate::state::Focus::Search;
+    app.search_normal_mode = false;
+    app.input = "nano".into();
+    app.results = vec![crate::state::PackageItem {
+        name: "nano".to_string(),
+        version: "1.0".to_string(),
+        description: String::new(),
+        source: crate::state::Source::Official {
+            repo: "core".to_string(),
+            arch: "x86_64".to_string(),
+        },
+        popularity: None,
+        out_of_date: None,
+        orphaned: false,
+    }];
+    app.selected = 0;
+    app.displayed_query_id = app.latest_query_id;
+
+    let (qtx, _qrx) = mpsc::unbounded_channel::<QueryInput>();
+    let (dtx, _drx) = mpsc::unbounded_channel::<PackageItem>();
+    let (atx, _arx) = mpsc::unbounded_channel::<PackageItem>();
+    let (ptx, _prx) = mpsc::unbounded_channel::<PackageItem>();
+    let (comments_tx, _comments_rx) = mpsc::unbounded_channel::<String>();
+    for code in [KeyCode::Char('x'), KeyCode::Enter] {
+        let _ = handle_search_key(
+            KeyEvent::new(code, KeyModifiers::empty()),
+            &mut app,
+            &qtx,
+            &dtx,
+            &atx,
+            &ptx,
+            &comments_tx,
+        );
+    }
+    assert!(
+        matches!(app.modal, crate::state::Modal::None),
+        "Enter acted on a stale selection: {:?}",
+        app.modal
+    );
+    assert!(app.toast_message.is_some());
+    assert!(!crate::logic::results_match_query(&app));
+
+    app.displayed_query_id = app.latest_query_id;
+    assert!(crate::logic::results_match_query(&app));
+}

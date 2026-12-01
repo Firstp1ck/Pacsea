@@ -125,3 +125,23 @@ pub fn navigate_pane(
         _ => {}
     }
 }
+
+/// What: Block Enter while the result list still shows a previous query.
+///
+/// Inputs:
+/// - `app`: Mutable application state.
+///
+/// Output:
+/// - `true` if Enter must be ignored; a short "results updating" toast is shown.
+///
+/// Details:
+/// - Without this guard Enter opened the preflight for the previous query's selection
+///   while the new results were debounced or in flight (A.9).
+pub(super) fn enter_blocked_by_stale_results(app: &mut AppState) -> bool {
+    if crate::logic::results_match_query(app) {
+        return false;
+    }
+    app.toast_message = Some(crate::i18n::t(app, "app.toasts.results_updating"));
+    app.toast_expires_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+    true
+}

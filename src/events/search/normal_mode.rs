@@ -488,6 +488,9 @@ fn handle_preflight_open(ke: &KeyEvent, app: &mut AppState) -> bool {
     let should_open = matches_any(ke, &app.keymap.search_install)
         || matches!(ke.code, KeyCode::Char('\n' | '\r') | KeyCode::Enter);
 
+    if should_open && super::helpers::enter_blocked_by_stale_results(app) {
+        return true;
+    }
     if should_open && let Some(item) = app.results.get(app.selected).cloned() {
         if app.installed_only_mode {
             tracing::debug!(
