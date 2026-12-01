@@ -1149,6 +1149,7 @@ fn send_pending_executor_request(
             app.executor_running = true;
             app.exit_confirm_deadline = None;
             app.executor_install_sync_retry_eligible = sync_retry_eligible;
+            app.last_operation_success = None;
             if exec_shown {
                 app.hidden_operation_modal = None;
             }

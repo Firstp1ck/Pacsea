@@ -711,6 +711,8 @@ en-US:
       operation_running: "⏳ Operation running"
       operation_running_with_key: "⏳ Operation running — {}: show"
       operation_finished_with_key: "Operation finished — {}: show"
+      operation_succeeded_with_key: "✓ Operation finished — {}: show"
+      operation_failed_with_key: "✗ Operation failed — {}: show"
     news_button:
       ready: "News Ready"
       none: "No News available"

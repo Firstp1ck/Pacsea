@@ -536,6 +536,11 @@ pub struct AppState {
     /// output keeps updating it; `keybind_show_operation` shows it again. Cleared when that
     /// window is dismissed after the operation ended or a new operation starts.
     pub hidden_operation_modal: Option<Modal>,
+    /// Exit result of the last executor operation (B.4): `Some(true)` for a successful exit,
+    /// `Some(false)` for a non-zero exit or an executor error, `None` while one runs or before
+    /// the first one finished. Drives the success/failure mark on the top-bar indicator for a
+    /// hidden finished window.
+    pub last_operation_success: Option<bool>,
     /// Deadline for a second exit chord that quits while an operation is running (A.7).
     pub exit_confirm_deadline: Option<Instant>,
     /// Deadline for a second proceed press that installs despite known package conflicts (B.14).

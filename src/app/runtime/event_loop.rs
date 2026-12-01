@@ -3398,6 +3398,10 @@ fn apply_executor_output(app: &mut AppState, output: crate::install::ExecutorOut
     ) {
         app.executor_running = false;
         app.exit_confirm_deadline = None;
+        app.last_operation_success = Some(matches!(
+            output,
+            crate::install::ExecutorOutput::Finished { success: true, .. }
+        ));
         std::mem::take(&mut app.executor_install_sync_retry_eligible)
     } else {
         false
@@ -7222,6 +7226,52 @@ mod tests {
             crate::state::Modal::ConfirmSyncRetry { .. }
         ));
         assert!(app.hidden_operation_modal.is_none());
+    }
+
+    /// What: The executor's exit result is recorded for the hidden-window indicator.
+    ///
+    /// Inputs:
+    /// - Hidden running install finishing with exit 1; then one finishing with exit 0; then
+    ///   an executor `Error`.
+    ///
+    /// Output:
+    /// - `last_operation_success` is `Some(false)`, `Some(true)`, then `Some(false)`.
+    ///
+    /// Details:
+    /// - B.4 follow-up: the top bar must tell success from failure using the real result.
+    #[test]
+    fn hidden_operation_records_exit_result() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let cases = [
+            (
+                crate::install::ExecutorOutput::Finished {
+                    success: false,
+                    exit_code: Some(1),
+                    failed_command: None,
+                },
+                Some(false),
+            ),
+            (
+                crate::install::ExecutorOutput::Finished {
+                    success: true,
+                    exit_code: Some(0),
+                    failed_command: None,
+                },
+                Some(true),
+            ),
+            (
+                crate::install::ExecutorOutput::Error("spawn failed".into()),
+                Some(false),
+            ),
+        ];
+        for (output, expected) in cases {
+            let mut app = failing_install_app(Vec::new());
+            app.executor_install_sync_retry_eligible = false;
+            press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+            handle_executor_output(&mut app, output);
+            assert_eq!(app.last_operation_success, expected);
+            assert!(app.hidden_operation_modal.is_some());
+        }
     }
 
     /// What: A repository apply hidden while running keeps its follow-up steps for completion.

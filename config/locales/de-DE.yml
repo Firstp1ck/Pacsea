@@ -711,6 +711,8 @@ de-DE:
       operation_running: "⏳ Vorgang läuft"
       operation_running_with_key: "⏳ Vorgang läuft — {}: anzeigen"
       operation_finished_with_key: "Vorgang beendet — {}: anzeigen"
+      operation_succeeded_with_key: "✓ Vorgang beendet — {}: anzeigen"
+      operation_failed_with_key: "✗ Vorgang fehlgeschlagen — {}: anzeigen"
     news_button:
       ready: "News bereit"
       none: "Keine News verfügbar"
