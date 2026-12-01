@@ -370,6 +370,72 @@ pub fn spawn_executor_worker(
 }
 
 #[cfg(not(target_os = "windows"))]
+/// What: Send the buffered line, replacing the previous line when it is a progress bar.
+///
+/// Inputs:
+/// - `line_buffer`: Current line, cleared afterwards.
+/// - `res_tx`: Channel sender for output lines.
+/// - `allow_replace`: Whether a progress-bar line may replace the previous line (`\r` and
+///   cursor moves) or must be appended (`\n`).
+///
+/// Output:
+/// - Number of messages sent (0 or 1).
+///
+/// Details:
+/// - ANSI escapes are stripped before sending; blank lines are dropped.
+/// - A progress bar needs both brackets and a percentage, so regular output such as
+///   `(1/1) Arming ConditionNeedsUpdate...` is never replaced.
+fn flush_line(
+    line_buffer: &mut String,
+    res_tx: &mpsc::UnboundedSender<ExecutorOutput>,
+    allow_replace: bool,
+) -> usize {
+    let mut sent = 0;
+    if !line_buffer.trim().is_empty() {
+        let cleaned = strip_ansi_escapes::strip_str(&*line_buffer);
+        if !cleaned.trim().is_empty() {
+            let looks_like_progress =
+                cleaned.contains('[') && cleaned.contains(']') && cleaned.contains('%');
+            let output = if allow_replace && looks_like_progress {
+                ExecutorOutput::ReplaceLastLine(cleaned)
+            } else {
+                ExecutorOutput::Line(cleaned)
+            };
+            if res_tx.send(output).is_ok() {
+                sent = 1;
+            } else {
+                tracing::warn!("[PTY] Failed to send line - channel closed");
+            }
+        }
+    }
+    line_buffer.clear();
+    sent
+}
+
+#[cfg(not(target_os = "windows"))]
+/// What: Find a cursor line-movement escape sequence at the end of the buffer.
+///
+/// Inputs:
+/// - `line_buffer`: Raw line text, possibly ending in an escape sequence.
+///
+/// Output:
+/// - Byte index where the sequence starts, or `None`.
+///
+/// Details:
+/// - Matches CSI `A`, `B`, `E` and `F` (cursor up, down, next line, previous line) with an
+///   optional count. pacman's multi-line download display moves between rows with these
+///   instead of newlines, so stripping them merged "core is up to date" and
+///   "extra is up to date" into one line (A.21).
+fn trailing_cursor_move_start(line_buffer: &str) -> Option<usize> {
+    let start = line_buffer.rfind('\u{1b}')?;
+    let params = line_buffer[start..].strip_prefix("\u{1b}[")?;
+    let last = params.chars().last()?;
+    let digits = &params[..params.len() - last.len_utf8()];
+    (matches!(last, 'A' | 'B' | 'E' | 'F') && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(start)
+}
+
+#[cfg(not(target_os = "windows"))]
 /// What: Process text characters and send lines via channel.
 ///
 /// Inputs:
@@ -377,8 +443,12 @@ pub fn spawn_executor_worker(
 /// - `line_buffer`: Mutable reference to current line buffer
 /// - `res_tx`: Channel sender for output lines
 ///
+/// Output:
+/// - Number of messages sent.
+///
 /// Details:
-/// - Handles newlines and carriage returns, strips ANSI codes, and sends complete lines.
+/// - `\n` ends a line; `\r` and cursor line moves end a line that a progress bar may replace.
+/// - The buffer carries partial lines and partial escape sequences across PTY reads.
 fn process_text_chars(
     text: &str,
     line_buffer: &mut String,
@@ -387,55 +457,16 @@ fn process_text_chars(
     let mut lines_sent = 0;
     for ch in text.chars() {
         match ch {
-            '\n' => {
-                // Newline - send the current line and start a new one
-                if !line_buffer.trim().is_empty() {
-                    // Strip ANSI escape codes before sending
-                    let cleaned = strip_ansi_escapes::strip_str(&*line_buffer);
-                    tracing::trace!(
-                        "[PTY] Sending line: {}...",
-                        &cleaned[..cleaned.len().min(50)]
-                    );
-                    if res_tx.send(ExecutorOutput::Line(cleaned)).is_ok() {
-                        lines_sent += 1;
-                    } else {
-                        tracing::warn!("[PTY] Failed to send line - channel closed");
-                    }
-                }
-                line_buffer.clear();
-            }
-            '\r' => {
-                // Carriage return - check if this looks like a progress bar update
-                // Progress bars typically have patterns like [====>], percentages, or (X/Y) at start
-                // If the buffer is empty or doesn't look like a progress bar, treat as new line
-                if !line_buffer.trim().is_empty() {
-                    let cleaned = strip_ansi_escapes::strip_str(&*line_buffer);
-                    // Check if this looks like a progress bar (has progress indicators)
-                    // Be conservative: only replace if it has both brackets AND percentage
-                    // This avoids replacing regular output like "(1/1) Arming ConditionNeedsUpdate..."
-                    let has_progress_brackets = cleaned.contains('[') && cleaned.contains(']');
-                    let has_percentage = cleaned.contains('%');
-                    let looks_like_progress = has_progress_brackets && has_percentage;
-
-                    if looks_like_progress {
-                        // This is a progress bar update - replace the last line
-                        if res_tx
-                            .send(ExecutorOutput::ReplaceLastLine(cleaned))
-                            .is_ok()
-                        {
-                            lines_sent += 1;
-                        }
-                    } else {
-                        // This is regular output with \r - send as new line
-                        if res_tx.send(ExecutorOutput::Line(cleaned)).is_ok() {
-                            lines_sent += 1;
-                        }
-                    }
-                }
-                line_buffer.clear();
-            }
+            '\n' => lines_sent += flush_line(line_buffer, res_tx, false),
+            '\r' => lines_sent += flush_line(line_buffer, res_tx, true),
             _ => {
                 line_buffer.push(ch);
+                if ch.is_ascii_uppercase()
+                    && let Some(start) = trailing_cursor_move_start(line_buffer)
+                {
+                    line_buffer.truncate(start);
+                    lines_sent += flush_line(line_buffer, res_tx, true);
+                }
             }
         }
     }
@@ -859,6 +890,87 @@ fn drain_remaining_data(
 #[cfg(all(test, not(target_os = "windows")))]
 mod tests {
     use super::*;
+
+    /// What: Feed text through `process_text_chars` and collect the output messages.
+    ///
+    /// Inputs:
+    /// - `chunks`: PTY reads, processed in order with one shared line buffer.
+    ///
+    /// Output:
+    /// - `(text, replaced)` per message; `replaced` is true for `ReplaceLastLine`.
+    ///
+    /// Details:
+    /// - Splitting the input into chunks checks state carried across reads.
+    fn feed(chunks: &[&str]) -> Vec<(String, bool)> {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut buffer = String::new();
+        for chunk in chunks {
+            process_text_chars(chunk, &mut buffer, &tx);
+        }
+        let mut out = Vec::new();
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                ExecutorOutput::Line(l) => out.push((l, false)),
+                ExecutorOutput::ReplaceLastLine(l) => out.push((l, true)),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    #[test]
+    /// What: pacman's cursor-moved status rows become separate lines.
+    ///
+    /// Inputs:
+    /// - Bytes captured from `pacman -Sy` in the test VM, split mid escape sequence.
+    ///
+    /// Output:
+    /// - "core is up to date", "multilib is up to date" and "extra is up to date" as
+    ///   separate lines.
+    ///
+    /// Details:
+    /// - Regression test for A.21: the rows used to merge into one line.
+    fn cursor_moves_split_lines() {
+        let out = feed(&[
+            ":: Synchronizing package databases...\r\n core\r\n extra\r\n multilib\r\n",
+            "\u{1b}[3F core is up to date\u{1b}[K\u{1b}[",
+            "2E multilib is up to date\u{1b}[K\u{1b}[1F extra is up to date\u{1b}[K\u{1b}[2E",
+        ]);
+        let texts: Vec<&str> = out.iter().map(|(t, _)| t.trim()).collect();
+        assert_eq!(
+            texts,
+            vec![
+                ":: Synchronizing package databases...",
+                "core",
+                "extra",
+                "multilib",
+                "core is up to date",
+                "multilib is up to date",
+                "extra is up to date",
+            ]
+        );
+    }
+
+    #[test]
+    /// What: Progress bars still replace the previous line; colour codes do not split lines.
+    ///
+    /// Inputs:
+    /// - Two `\r`-terminated progress updates, then a coloured line ending in `\n`.
+    ///
+    /// Output:
+    /// - The second update is a replacement; the coloured line stays one plain line.
+    ///
+    /// Details:
+    /// - Guards the A.21 change against breaking progress handling or SGR sequences.
+    fn progress_and_colours_unchanged() {
+        let out = feed(&[
+            " core  1 KiB [###---] 50%\r core  2 KiB [######] 100%\r",
+            "\u{1b}[1;32mok\u{1b}[0m done\n",
+        ]);
+        assert_eq!(out.len(), 3);
+        assert!(out[1].1, "progress update must replace");
+        assert_eq!(out[2], ("ok done".to_string(), false));
+    }
 
     /// What: Run a command through the PTY executor and collect its output lines.
     ///

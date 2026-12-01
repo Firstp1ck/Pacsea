@@ -3430,7 +3430,7 @@ fn handle_executor_output(app: &mut AppState, output: crate::install::ExecutorOu
                         }
                     }
                 } else {
-                    log_lines.push(format!("Execution failed (exit code: {exit_code:?})"));
+                    log_lines.push(execution_failed_line(exit_code));
 
                     // If this was a system update (empty items) and AUR update is pending, show confirmation
                     if items.is_empty() && app.pending_aur_update_command.is_some() {
@@ -3753,6 +3753,23 @@ fn prepare_pi_scan_exit_popup(app: &mut AppState) -> bool {
     true
 }
 
+/// What: Build the log line shown when an operation fails.
+///
+/// Inputs:
+/// - `exit_code`: Process exit code, if the process exited normally.
+///
+/// Output:
+/// - `Execution failed (exit code 1)`, or a note that no exit code was reported.
+///
+/// Details:
+/// - Replaces the Rust `Debug` form `Some(1)` the log used to show (A.21).
+fn execution_failed_line(exit_code: Option<i32>) -> String {
+    exit_code.map_or_else(
+        || "Execution failed (no exit code; the process was stopped by a signal)".to_string(),
+        |code| format!("Execution failed (exit code {code})"),
+    )
+}
+
 /// What: Show a network error from a background worker.
 ///
 /// Inputs:
@@ -3837,6 +3854,7 @@ mod tests {
     use super::continue_selected_pi_scan_result;
     use super::dispatch_pi_scan_background_toggle;
     use super::dispatch_pi_scan_ui_action;
+    use super::execution_failed_line;
     use super::finish_pi_scan_continuation;
     use super::handle_aur_vote_response;
     use super::handle_aur_vote_state_response;
@@ -6849,5 +6867,24 @@ mod tests {
 
         handle_network_error(&mut app, "Failed to refresh official index: x".to_string());
         assert!(matches!(app.modal, crate::state::Modal::Alert { .. }));
+    }
+
+    #[test]
+    /// What: Failure lines show a plain exit code, not Rust's `Some(1)`.
+    ///
+    /// Inputs:
+    /// - Exit codes `Some(1)` and `None`.
+    ///
+    /// Output:
+    /// - "Execution failed (exit code 1)" and a signal note.
+    ///
+    /// Details:
+    /// - Regression test for A.21.
+    fn failure_line_shows_plain_exit_code() {
+        assert_eq!(
+            execution_failed_line(Some(1)),
+            "Execution failed (exit code 1)"
+        );
+        assert!(!execution_failed_line(None).contains("None"));
     }
 }

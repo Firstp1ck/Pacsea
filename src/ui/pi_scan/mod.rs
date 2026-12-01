@@ -1264,7 +1264,7 @@ pub(in crate::ui) fn clamp_line_scroll(offset: u16, lines: &[Line<'static>], are
 }
 
 /// Count Ratatui-style word-wrapped display rows for scrolling and mouse hit seams.
-pub(super) fn wrapped_line_count(line: &Line<'static>, width: usize) -> usize {
+pub(in crate::ui) fn wrapped_line_count(line: &Line<'static>, width: usize) -> usize {
     let text = line
         .spans
         .iter()

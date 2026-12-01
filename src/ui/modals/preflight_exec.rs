@@ -11,6 +11,7 @@ use crate::state::{PackageItem, PreflightAction, PreflightTab};
 use crate::theme::theme;
 use crate::ui::helpers::{format_bytes, format_signed_bytes};
 use crate::ui::modals::preflight_accent::preflight_modal_border_color;
+use crate::ui::pi_scan::wrapped_line_count;
 
 /// What: Calculate modal layout dimensions and split into sidebar and log columns.
 ///
@@ -122,6 +123,7 @@ fn format_log_footer(verbose: bool, abortable: bool) -> String {
 ///
 /// Inputs:
 /// - `items`: Packages involved in the action
+/// - `action`: Install, remove or downgrade; removals get no download chip
 /// - `tab`: Currently focused sidebar tab
 /// - `header_chips`: Header chip metrics to display
 /// - `border_color`: Color for sidebar border
@@ -134,6 +136,7 @@ fn format_log_footer(verbose: bool, abortable: bool) -> String {
 /// - Displays header chips, tab navigation, and up to 10 package names in a bordered block.
 fn render_sidebar(
     items: &[PackageItem],
+    action: PreflightAction,
     tab: PreflightTab,
     header_chips: &PreflightHeaderChips,
     border_color: ratatui::style::Color,
@@ -141,7 +144,7 @@ fn render_sidebar(
 ) -> Paragraph<'static> {
     let th = theme();
     let mut s_lines = vec![
-        render_header_chips(header_chips),
+        render_header_chips(header_chips, action),
         Line::from(""),
         Line::from(Span::styled(
             "─────────────────────────",
@@ -207,6 +210,7 @@ fn render_sidebar(
 /// - `title`: Title for the log panel block
 /// - `border_color`: Color for log panel border
 /// - `log_area_height`: Height of the log area in characters (full area including borders)
+/// - `log_area_width`: Width of the log area in characters (full area including borders)
 ///
 /// Output:
 /// - Returns a `Paragraph` widget ready to render.
@@ -214,7 +218,7 @@ fn render_sidebar(
 /// Details:
 /// - Shows placeholder message if no logs, otherwise displays all log lines with auto-scroll to bottom.
 /// - Calculates scroll offset to always show the most recent output at the bottom.
-/// - Follows the same pattern as archinstall-rs: calculate visible lines by taking the last N lines.
+/// - Long lines wrap; visible lines are chosen by their wrapped height, newest last.
 fn render_log_panel(
     log_lines: &[String],
     verbose: bool,
@@ -222,6 +226,7 @@ fn render_log_panel(
     title: String,
     border_color: ratatui::style::Color,
     log_area_height: u16,
+    log_area_width: u16,
 ) -> Paragraph<'static> {
     let th = theme();
 
@@ -238,36 +243,39 @@ fn render_log_panel(
         .border_style(Style::default().fg(border_color))
         .style(Style::default().bg(th.base));
 
-    // Get inner height (after borders)
-    // Block with borders uses 2 lines (top + bottom), so inner = outer - 2
-    let inner_height = log_area_height.saturating_sub(2) as usize;
-
-    let max_log_lines = inner_height.saturating_sub(1);
-
-    // Simple: take last N lines
-    let start = log_lines.len().saturating_sub(max_log_lines);
-
-    let mut visible_lines: Vec<Line> = if log_lines.is_empty() {
-        vec![Line::from(Span::styled(
+    if log_lines.is_empty() {
+        return Paragraph::new(Line::from(Span::styled(
             format!("Waiting for output... [v={verbose}]"),
             Style::default().fg(th.subtext1),
-        ))]
-    } else {
-        log_lines[start..]
-            .iter()
-            .map(|l| Line::from(Span::styled(l.clone(), Style::default().fg(th.text))))
-            .collect()
-    };
-
-    if !log_lines.is_empty() {
-        visible_lines.push(Line::from(Span::styled(
-            footer,
-            Style::default().fg(th.subtext0),
-        )));
+        )))
+        .style(Style::default().fg(th.text).bg(th.base))
+        .block(block);
     }
+
+    // Borders take one row/column on each side.
+    let inner_height = usize::from(log_area_height.saturating_sub(2));
+    let inner_width = usize::from(log_area_width.saturating_sub(2)).max(1);
+    let footer_line = Line::from(Span::styled(footer, Style::default().fg(th.subtext0)));
+    let mut rows_left = inner_height.saturating_sub(wrapped_line_count(&footer_line, inner_width));
+
+    // Walk back from the newest line until the wrapped rows fill the panel, so the latest
+    // output stays visible when long lines wrap (A.21).
+    let mut visible_lines: Vec<Line> = Vec::new();
+    for text in log_lines.iter().rev() {
+        let line = Line::from(Span::styled(text.clone(), Style::default().fg(th.text)));
+        let rows = wrapped_line_count(&line, inner_width);
+        if rows > rows_left && !visible_lines.is_empty() {
+            break;
+        }
+        rows_left = rows_left.saturating_sub(rows);
+        visible_lines.push(line);
+    }
+    visible_lines.reverse();
+    visible_lines.push(footer_line);
 
     Paragraph::new(visible_lines)
         .style(Style::default().fg(th.text).bg(th.base))
+        .wrap(Wrap { trim: false })
         .block(block)
 }
 
@@ -294,7 +302,7 @@ const fn operation_in_progress(app: &crate::state::AppState) -> bool {
 ///
 /// Output:
 /// - Returns a `Line` containing styled chip spans separated by spaces.
-fn render_header_chips(chips: &PreflightHeaderChips) -> Line<'static> {
+fn render_header_chips(chips: &PreflightHeaderChips, action: PreflightAction) -> Line<'static> {
     let th = theme();
     let mut spans = Vec::new();
 
@@ -313,12 +321,14 @@ fn render_header_chips(chips: &PreflightHeaderChips) -> Line<'static> {
             .add_modifier(Modifier::BOLD),
     ));
 
-    // Download size chip (always shown)
-    spans.push(Span::styled("  •  ", Style::default().fg(th.overlay1)));
-    spans.push(Span::styled(
-        format!("DL: {}", format_bytes(chips.download_bytes)),
-        Style::default().fg(th.sapphire),
-    ));
+    // A removal downloads nothing (A.22).
+    if !matches!(action, PreflightAction::Remove) {
+        spans.push(Span::styled("  •  ", Style::default().fg(th.overlay1)));
+        spans.push(Span::styled(
+            format!("DL: {}", format_bytes(chips.download_bytes)),
+            Style::default().fg(th.sapphire),
+        ));
+    }
 
     // Install delta chip (always shown)
     spans.push(Span::styled("  •  ", Style::default().fg(th.overlay1)));
@@ -396,7 +406,7 @@ pub fn render_preflight_exec(
         }
     };
 
-    let sidebar = render_sidebar(items, tab, header_chips, border_color, bg_color);
+    let sidebar = render_sidebar(items, action, tab, header_chips, border_color, bg_color);
     f.render_widget(sidebar, cols[0]);
 
     let footer_key = if operation_in_progress(app) {
@@ -411,6 +421,7 @@ pub fn render_preflight_exec(
         title,
         border_color,
         cols[1].height,
+        cols[1].width,
     );
     f.render_widget(log_panel, cols[1]);
 }
@@ -498,5 +509,49 @@ mod tests {
         app.executor_running = false;
         let done = render_screen(&app);
         assert!(done.contains("Press q/Esc/Enter to close"), "{done}");
+    }
+
+    #[test]
+    /// What: A long log line wraps instead of being cut at the panel edge.
+    ///
+    /// Inputs:
+    /// - A conflict message longer than the log panel is wide, ending in "are in conflict".
+    ///
+    /// Output:
+    /// - The end of the message is on screen.
+    ///
+    /// Details:
+    /// - Regression test for A.21: the message was truncated, hiding the important part.
+    fn long_log_line_wraps() {
+        let app = english_app();
+        let long = format!(
+            ":: {} and pipewire-pulse-1.4.9-1 are in conflict",
+            "pulseaudio-17.0-3".repeat(6)
+        );
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).expect("terminal");
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_preflight_exec(
+                    f,
+                    &app,
+                    area,
+                    &[],
+                    PreflightAction::Install,
+                    PreflightTab::Summary,
+                    false,
+                    std::slice::from_ref(&long),
+                    &PreflightHeaderChips::default(),
+                );
+            })
+            .expect("draw");
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(screen.contains("are in conflict"), "{screen}");
     }
 }
