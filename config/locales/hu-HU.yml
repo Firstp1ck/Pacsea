@@ -1905,6 +1905,7 @@ hu-HU:
         title_remove: " Előzetes ellenőrzés: Eltávolítás "
         title_downgrade: " Előzetes ellenőrzés: Visszafejlesztés "
         footer_running: "Running… Esc hides this window; the operation keeps going."
+        footer_running_with_key: "Running… Esc hides this window ({} shows it again); the operation keeps going."
         footer_done: "[Press q/Esc/Enter to close]"
       preflight:
         title_install: " Előzetes ellenőrzés: Telepítés "

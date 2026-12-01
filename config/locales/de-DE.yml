@@ -1901,6 +1901,7 @@ de-DE:
         title_remove: " Ausführen: Entfernen "
         title_downgrade: " Ausführen: Downgrade "
         footer_running: "Läuft… Esc blendet dieses Fenster aus; der Vorgang läuft weiter."
+        footer_running_with_key: "Läuft… Esc blendet dieses Fenster aus ({} zeigt es wieder an); der Vorgang läuft weiter."
         footer_done: "[q/Esc/Enter zum Schließen]"
       preflight:
         title_install: " Preflight: Installieren "

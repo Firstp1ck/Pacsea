@@ -288,6 +288,33 @@ fn render_log_panel(
         .block(block)
 }
 
+/// What: Footer hint for the progress window's log panel.
+///
+/// Inputs:
+/// - `app`: Application state (executor status, keymap, translations).
+///
+/// Output:
+/// - The running hint while the operation is in progress, else the close hint.
+///
+/// Details:
+/// - The running hint names the first `keybind_show_operation` chord that shows the window
+///   again after Esc hides it (B.4); with the key unbound it keeps the plain running text.
+fn footer_text(app: &crate::state::AppState) -> String {
+    if !app.operation_in_progress() {
+        return crate::i18n::t(app, "app.modals.preflight_exec.footer_done");
+    }
+    app.keymap.show_operation.first().map_or_else(
+        || crate::i18n::t(app, "app.modals.preflight_exec.footer_running"),
+        |chord| {
+            crate::i18n::t_fmt1(
+                app,
+                "app.modals.preflight_exec.footer_running_with_key",
+                chord.label(),
+            )
+        },
+    )
+}
+
 /// What: Render header chips as a compact horizontal line of metrics.
 ///
 /// Inputs:
@@ -402,15 +429,10 @@ pub fn render_preflight_exec(
     let sidebar = render_sidebar(items, action, tab, header_chips, border_color, bg_color);
     f.render_widget(sidebar, cols[0]);
 
-    let footer_key = if app.operation_in_progress() {
-        "app.modals.preflight_exec.footer_running"
-    } else {
-        "app.modals.preflight_exec.footer_done"
-    };
     let log_panel = render_log_panel(
         log_lines,
         verbose,
-        crate::i18n::t(app, footer_key),
+        footer_text(app),
         title,
         border_color,
         cols[1].height,
@@ -497,11 +519,41 @@ mod tests {
         app.executor_running = true;
         let running = render_screen(&app);
         assert!(!running.contains("Press q/Esc/Enter to close"), "{running}");
-        assert!(running.contains("operation keeps going"), "{running}");
+        assert!(running.contains("Esc hides this window"), "{running}");
 
         app.executor_running = false;
         let done = render_screen(&app);
         assert!(done.contains("Press q/Esc/Enter to close"), "{done}");
+    }
+
+    #[test]
+    /// What: The running footer names the key that shows the hidden window again.
+    ///
+    /// Inputs:
+    /// - Executor running; default keymap (Ctrl+O), then `keybind_show_operation` unbound.
+    ///
+    /// Output:
+    /// - Bound: "Running… Esc hides this window (Ctrl+O shows it again); the operation keeps
+    ///   going." Unbound: the plain running text without a key.
+    ///
+    /// Details:
+    /// - B.4 follow-up: the footer said Esc hides the window but not how to get it back.
+    /// - Checks the footer text itself: the log panel is narrower than the text, so on screen
+    ///   it wraps over two rows (covered by `close_hint_only_after_operation_finishes`).
+    fn running_footer_names_show_operation_key() {
+        let mut app = english_app();
+        app.keymap = crate::theme::KeyMap::default();
+        app.executor_running = true;
+        assert_eq!(
+            super::footer_text(&app),
+            "Running… Esc hides this window (Ctrl+O shows it again); the operation keeps going."
+        );
+
+        app.keymap.show_operation.clear();
+        assert_eq!(
+            super::footer_text(&app),
+            "Running… Esc hides this window; the operation keeps going."
+        );
     }
 
     #[test]
