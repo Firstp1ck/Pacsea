@@ -221,7 +221,8 @@ const fn lockout_triggered(attempts: u32, deny: u32) -> bool {
 ///
 /// # Errors
 ///
-/// - Returns `Err` if the `faillock` command cannot be executed.
+/// - Returns `Err` if the `faillock` command cannot be executed or exits unsuccessfully;
+///   either way the failure count is unknown.
 ///
 /// Details:
 /// - Executes `faillock --user <username>` and evaluates the failures against
@@ -233,19 +234,56 @@ pub fn check_faillock_status(username: &str) -> Result<FaillockStatus, String> {
         .args(["--user", username])
         .output()
         .map_err(|e| format!("Failed to execute faillock command: {e}"))?;
+    status_from_faillock_output(
+        &output,
+        username,
+        &config,
+        SystemTime::now(),
+        &jiff::tz::TimeZone::system(),
+    )
+}
 
+/// What: Turn the result of `faillock --user <username>` into a status.
+///
+/// Inputs:
+/// - `output`: Captured exit status, stdout and stderr of the command.
+/// - `username`: User whose section is read.
+/// - `config`: Parsed faillock configuration.
+/// - `now`: Current time.
+/// - `zone`: Local time zone used by faillock timestamps.
+///
+/// Output:
+/// - `Ok(FaillockStatus)` evaluated from the reported failures.
+///
+/// # Errors
+///
+/// - Returns `Err` naming the exit status and stderr when `faillock` exited unsuccessfully
+///   (for example no permission to read the tally): the failure count is unknown.
+///
+/// Details:
+/// - Split from [`check_faillock_status`] so the mapping is testable without running
+///   `faillock` on the host.
+/// - An unknown state must not look like zero failures: with a low `deny` that would
+///   invent an "attempts left" count (B.9). Lockout callers treat `Err` as not locked,
+///   which is what zero failures meant to them before.
+fn status_from_faillock_output(
+    output: &std::process::Output,
+    username: &str,
+    config: &FaillockConfig,
+    now: SystemTime,
+    zone: &jiff::tz::TimeZone,
+) -> Result<FaillockStatus, String> {
     if !output.status.success() {
-        // If command fails, assume no lockout (might not be configured)
-        return Ok(evaluate_faillock_status(&[], &config, SystemTime::now()));
+        return Err(format!(
+            "faillock --user {username} exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
 
     let output_str = String::from_utf8_lossy(&output.stdout);
-    let failures = parse_failure_timestamps(&output_str, username, &jiff::tz::TimeZone::system());
-    Ok(evaluate_faillock_status(
-        &failures,
-        &config,
-        SystemTime::now(),
-    ))
+    let failures = parse_failure_timestamps(&output_str, username, zone);
+    Ok(evaluate_faillock_status(&failures, config, now))
 }
 
 /// What: Extract the valid failure timestamps for one user from `faillock` output.
@@ -995,5 +1033,116 @@ mod tests {
         sync_password_prompt_warning(&mut app, || Err("faillock missing".to_string()));
         assert!(app.password_prompt_faillock_checked);
         assert_eq!(app.password_prompt_faillock_warning, None);
+    }
+
+    /// What: Captured `faillock` output with the given exit code.
+    ///
+    /// Inputs:
+    /// - `code`: Process exit code.
+    /// - `stdout`, `stderr`: Captured streams.
+    ///
+    /// Output:
+    /// - `std::process::Output` as `Command::output` would return it.
+    ///
+    /// Details:
+    /// - Unix wait status encodes the exit code in the second byte.
+    #[cfg(unix)]
+    fn faillock_output(code: i32, stdout: &str, stderr: &str) -> std::process::Output {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        }
+    }
+
+    /// What: Open a password prompt and sync its faillock warning from captured output.
+    ///
+    /// Inputs:
+    /// - `output`: Captured `faillock` result.
+    /// - `deny`: Configured `deny` threshold.
+    ///
+    /// Output:
+    /// - The cached prompt warning after one sync.
+    ///
+    /// Details:
+    /// - Feeds the production output mapping through the injected reader, so the host's
+    ///   `faillock` is never run.
+    #[cfg(unix)]
+    fn prompt_warning_from_output(
+        output: &std::process::Output,
+        deny: u32,
+    ) -> Option<FaillockAttemptWarning> {
+        let config = FaillockConfig {
+            deny,
+            ..FaillockConfig::default()
+        };
+        let mut app = crate::state::AppState {
+            modal: crate::state::Modal::PasswordPrompt {
+                purpose: crate::state::modal::PasswordPurpose::Install,
+                items: Vec::new(),
+                input: crate::state::SecureString::default(),
+                cursor: 0,
+                error: None,
+            },
+            ..crate::state::AppState::default()
+        };
+        sync_password_prompt_warning(&mut app, || {
+            status_from_faillock_output(
+                output,
+                "alice",
+                &config,
+                SystemTime::now(),
+                &jiff::tz::TimeZone::UTC,
+            )
+        });
+        assert!(app.password_prompt_faillock_checked);
+        app.password_prompt_faillock_warning
+    }
+
+    #[cfg(unix)]
+    #[test]
+    /// What: A failed `faillock` command is an unknown state and shows no prompt warning.
+    ///
+    /// Inputs:
+    /// - Exit code 1 with a permission error, with `deny = 1` and `deny = 2`; then a
+    ///   successful run with no failures and `deny = 2`.
+    ///
+    /// Output:
+    /// - The failed run maps to `Err` and leaves no warning; the successful run still warns
+    ///   that 2 attempts are left.
+    ///
+    /// Details:
+    /// - Regression test for B.9: a failed command used to count as zero failures, so a low
+    ///   `deny` showed an invented "1/2 attempts left".
+    fn failed_faillock_command_hides_prompt_warning() {
+        let failed = faillock_output(
+            1,
+            "",
+            "faillock: Error accessing tally file: Permission denied",
+        );
+        for deny in [1, 2] {
+            assert_eq!(
+                prompt_warning_from_output(&failed, deny),
+                None,
+                "deny = {deny}"
+            );
+        }
+
+        assert!(
+            status_from_faillock_output(
+                &failed,
+                "alice",
+                &FaillockConfig::default(),
+                SystemTime::now(),
+                &jiff::tz::TimeZone::UTC,
+            )
+            .is_err()
+        );
+        let clean = faillock_output(0, "alice:\nWhen                Type  Source   Valid\n", "");
+        assert_eq!(
+            prompt_warning_from_output(&clean, 2).map(|warning| warning.attempts_left),
+            Some(2)
+        );
     }
 }
