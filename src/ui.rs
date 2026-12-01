@@ -299,7 +299,62 @@ fn vertical_band_lengths_for_order(
     out
 }
 
-/// What: Render a toast overlay at the right edge above the active keybind section.
+/// Toast box height in rows, including its border.
+const TOAST_HEIGHT: u16 = 3;
+
+/// What: Whether a modal overlay is open.
+///
+/// Inputs:
+/// - `app`: Application state.
+///
+/// Output:
+/// - `true` when `app.modal` is not `Modal::None`.
+///
+/// Details:
+/// - Decides where the toast goes; see [`render_toast_behind_modal`].
+const fn modal_open(app: &AppState) -> bool {
+    !matches!(app.modal, crate::state::Modal::None)
+}
+
+/// What: Draw the toast at the top of the screen, beneath an open modal.
+///
+/// Inputs:
+/// - `f`: `ratatui` frame to render into
+/// - `app`: Application state containing the toast message and modal
+/// - `area`: Full terminal area
+///
+/// Output:
+/// - Draws the toast in the top-right corner when a modal is open; otherwise nothing.
+///
+/// Details:
+/// - Call it before `modals::render_modals`, so the modal paints over any overlap.
+///   A sticky toast used to hide modal key hints such as `p: proceed` (A.23).
+fn render_toast_behind_modal(f: &mut Frame, app: &AppState, area: ratatui::prelude::Rect) {
+    if modal_open(app) {
+        draw_toast(f, app, area, area.y.saturating_add(TOAST_HEIGHT + 1));
+    }
+}
+
+/// What: Draw the toast above the keybind footer when no modal is open.
+///
+/// Inputs:
+/// - `f`: `ratatui` frame to render into
+/// - `app`: Application state containing the toast message and modal
+/// - `area`: Full terminal area
+/// - `bottom_boundary`: First row reserved for the active keybind section, or the area bottom
+///
+/// Output:
+/// - Draws the toast, or nothing while a modal is open.
+///
+/// Details:
+/// - With a modal open, [`render_toast_behind_modal`] has already drawn it.
+fn render_toast(f: &mut Frame, app: &AppState, area: ratatui::prelude::Rect, bottom_boundary: u16) {
+    if !modal_open(app) {
+        draw_toast(f, app, area, bottom_boundary);
+    }
+}
+
+/// What: Render a toast overlay at the right edge above `bottom_boundary`.
 ///
 /// Inputs:
 /// - `f`: `ratatui` frame to render into
@@ -314,7 +369,7 @@ fn vertical_band_lengths_for_order(
 /// - Leaves one row between the toast and `bottom_boundary` so footer shortcuts stay visible.
 /// - Uses match expression to determine toast title based on message content.
 #[allow(clippy::many_single_char_names)]
-fn render_toast(f: &mut Frame, app: &AppState, area: ratatui::prelude::Rect, bottom_boundary: u16) {
+fn draw_toast(f: &mut Frame, app: &AppState, area: ratatui::prelude::Rect, bottom_boundary: u16) {
     let Some(msg) = &app.toast_message else {
         return;
     };
@@ -324,7 +379,7 @@ fn render_toast(f: &mut Frame, app: &AppState, area: ratatui::prelude::Rect, bot
         .unwrap_or(u16::MAX)
         .min(area.width.saturating_sub(4));
     let w = inner_w.saturating_add(2 + 2);
-    let h: u16 = 3;
+    let h = TOAST_HEIGHT;
     let x = area.x + area.width.saturating_sub(w).saturating_sub(1);
     let area_bottom = area.y.saturating_add(area.height);
     let toast_bottom = bottom_boundary.clamp(area.y, area_bottom);
@@ -425,6 +480,7 @@ pub fn ui(f: &mut Frame, app: &mut AppState) {
     // Pi Scan is a dedicated workspace beneath the shared top status row.
     if matches!(app.app_mode, AppMode::PiScan) {
         pi_scan::render(f, app, main_chunks[1]);
+        render_toast_behind_modal(f, app, area);
         modals::render_modals(f, app, area);
         render_toast(f, app, area, pi_scan::keybind_footer_top(main_chunks[1]));
         return;
@@ -447,6 +503,7 @@ pub fn ui(f: &mut Frame, app: &mut AppState) {
 
         // Same stacking as package/news: modals (e.g. Updates after refresh) must paint here;
         // otherwise `app.modal` is non-`None` and keys are consumed with no visible overlay.
+        render_toast_behind_modal(f, app, area);
         modals::render_modals(f, app, area);
 
         // Use the editor area as the anchor for dropdown overlays so
@@ -489,6 +546,7 @@ pub fn ui(f: &mut Frame, app: &mut AppState) {
             }
         }
     }
+    render_toast_behind_modal(f, app, area);
     modals::render_modals(f, app, area);
 
     // Render dropdowns last to ensure they appear on top layer (now for both modes)
@@ -873,5 +931,104 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// What: Render the full UI with the shipped English locale and return each screen row.
+    ///
+    /// Inputs:
+    /// - `app`: Application state to render.
+    /// - `width` / `height`: Terminal size.
+    ///
+    /// Output:
+    /// - One string per terminal row.
+    ///
+    /// Details:
+    /// - Loads `config/locales/en-US.yml` so footer and toast labels have their real width.
+    fn render_rows(app: &mut crate::state::AppState, width: u16, height: u16) -> Vec<String> {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let translations = crate::i18n::load_locale_file("en-US", &dir).expect("load en-US locale");
+        app.translations = translations.clone();
+        app.translations_fallback = translations;
+        let mut term =
+            Terminal::new(TestBackend::new(width, height)).expect("failed to create test terminal");
+        term.draw(|f| super::ui(f, app)).expect("failed to draw");
+        let buffer = term.backend().buffer();
+        (0..buffer.area.height)
+            .map(|row| {
+                (0..buffer.area.width)
+                    .map(|col| buffer[(col, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    /// What: A toast never covers an open modal.
+    ///
+    /// Inputs:
+    /// - 140x42 frame with a tall centered alert and a long sticky toast, as in A.23.
+    ///
+    /// Output:
+    /// - Every alert line is still visible and the toast is drawn too.
+    ///
+    /// Details:
+    /// - Regression test for A.23: the toast was drawn over the preflight's `p: proceed` hint.
+    #[test]
+    fn toast_does_not_cover_open_modal() {
+        let mut app = crate::state::AppState {
+            modal: crate::state::Modal::Alert {
+                message: (1..=30)
+                    .map(|n| format!("alert line {n:02}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            },
+            toast_message: Some(format!(
+                "Update check is degraded: {}",
+                "pacman sandbox failed ".repeat(4)
+            )),
+            ..crate::state::AppState::default()
+        };
+        let rows = render_rows(&mut app, 140, 42);
+        let screen = rows.join("\n");
+        assert!(
+            screen.contains("Update check is degraded"),
+            "toast missing:\n{screen}"
+        );
+        for n in 1..=30 {
+            let line = format!("alert line {n:02}");
+            assert!(
+                screen.contains(&line),
+                "{line} hidden by the toast:\n{screen}"
+            );
+        }
+    }
+
+    /// What: The keybind footer reserves enough rows for its wrapped lines.
+    ///
+    /// Inputs:
+    /// - 140x42 package-mode frame, search focused, English locale.
+    ///
+    /// Output:
+    /// - The SEARCH footer line is visible and no row shows a lone `|` separator.
+    ///
+    /// Details:
+    /// - Regression test for A.23: the globals lines wrapped at 140 columns and pushed
+    ///   the SEARCH line out of the reserved footer rows.
+    #[test]
+    fn footer_fits_wrapped_lines_at_140_columns() {
+        let mut app = crate::state::AppState::default();
+        let rows = render_rows(&mut app, 140, 42);
+        let screen = rows.join("\n");
+        assert!(
+            rows.iter().any(|row| row.contains("SEARCH:")),
+            "SEARCH footer line cut off:\n{screen}"
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.trim_matches(|c: char| c.is_whitespace() || c == '│') == "|"),
+            "orphan separator row:\n{screen}"
+        );
     }
 }
