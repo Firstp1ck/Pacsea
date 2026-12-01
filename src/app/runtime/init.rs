@@ -733,6 +733,40 @@ pub fn warn_if_settings_unreadable(app: &mut AppState, dir: &std::path::Path) ->
     true
 }
 
+/// What: Warn once at startup when `theme.conf` exists but is not a valid theme.
+///
+/// Inputs:
+/// - `app`: Application state with translations loaded.
+/// - `dir`: Pacsea config directory.
+///
+/// Output:
+/// - `true` if a warning toast was set.
+///
+/// Details:
+/// - The theme resolver then falls back to the terminal or default colours and only logs
+///   the parse error, so the user's colours vanished without a reason (B.12).
+/// - An empty file is treated as "no theme", like the resolver does.
+/// - Keeps an earlier startup toast.
+pub fn warn_if_theme_invalid(app: &mut AppState, dir: &std::path::Path) -> bool {
+    let path = dir.join("theme.conf");
+    if app.toast_message.is_some() || !path.is_file() {
+        return false;
+    }
+    let valid = std::fs::read_to_string(&path).is_ok_and(|content| {
+        content.trim().is_empty() || crate::theme::try_load_theme_from_content(&content).is_ok()
+    });
+    if valid {
+        return false;
+    }
+    app.toast_message = Some(crate::i18n::t_fmt1(
+        app,
+        "app.toasts.theme_invalid",
+        path.display(),
+    ));
+    app.toast_expires_at = Some(Instant::now() + std::time::Duration::from_secs(10));
+    true
+}
+
 /// What: Initialize application state by loading settings, caches, and persisted data.
 ///
 /// Inputs:
@@ -1103,6 +1137,47 @@ mod tests {
 
         assert!(warned, "unreadable settings not reported");
         assert!(toast.is_some_and(|t| t.contains("settings.conf")));
+        assert!(!warned_valid);
+        assert!(valid_app.toast_message.is_none());
+    }
+
+    #[test]
+    /// What: An invalid `theme.conf` produces one warning toast; the shipped skeleton does not.
+    ///
+    /// Inputs:
+    /// - Temporary config directory whose `theme.conf` holds a bad colour, then the skeleton.
+    ///
+    /// Output:
+    /// - Invalid: `true` and a toast naming the file. Skeleton: `false` and no toast.
+    ///
+    /// Details:
+    /// - Regression test for B.12 (Sol wave-3 review): the fallback was only logged.
+    fn invalid_theme_shows_warning_toast() {
+        let dir = std::env::temp_dir().join(format!(
+            "pacsea_test_bad_theme_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("System time is before UNIX epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let theme = dir.join("theme.conf");
+        std::fs::write(&theme, "base = not-a-colour\n").expect("write bad theme");
+        let mut app = new_app();
+        let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        app.translations =
+            crate::i18n::load_locale_file("en-US", &locales).expect("load en-US locale");
+        let warned = warn_if_theme_invalid(&mut app, &dir);
+        let toast = app.toast_message.clone();
+
+        std::fs::write(&theme, crate::theme::THEME_SKELETON_CONTENT).expect("write skeleton");
+        let mut valid_app = new_app();
+        let warned_valid = warn_if_theme_invalid(&mut valid_app, &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(warned, "invalid theme not reported");
+        assert!(toast.is_some_and(|t| t.contains("theme.conf")));
         assert!(!warned_valid);
         assert!(valid_app.toast_message.is_none());
     }

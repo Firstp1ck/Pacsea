@@ -681,6 +681,7 @@ hu-HU:
       operation_already_running: "Pacsea is still running another operation. Wait for it to finish, then try again."
       config_dir_read_only: "Cannot write to {}: lists, settings and logs will not be saved."
       settings_unreadable: "{} could not be read (not valid text): using default settings. See pacsea.log for details."
+      theme_invalid: "{} is not a valid theme: using default colours. See pacsea.log for details."
       installing_skipped: "Telepítés (előzetes ellenőrzés kihagyva)"
       preflight_opened: "Előzetes ellenőrzés megnyitva"
       no_new_news: "Ma nincsenek új hírek"

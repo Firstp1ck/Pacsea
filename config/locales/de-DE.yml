@@ -678,6 +678,7 @@ de-DE:
       operation_already_running: "Pacsea führt noch einen anderen Vorgang aus. Bitte warten, bis er abgeschlossen ist, und es dann erneut versuchen."
       config_dir_read_only: "{} ist nicht beschreibbar: Listen, Einstellungen und Logs werden nicht gespeichert."
       settings_unreadable: "{} konnte nicht gelesen werden (kein gültiger Text): Standardeinstellungen werden verwendet. Details in pacsea.log."
+      theme_invalid: "{} ist kein gültiges Theme: Standardfarben werden verwendet. Details in pacsea.log."
       installing_skipped: "Installiere (Preflight übersprungen)"
       preflight_opened: "Preflight geöffnet"
       no_new_news: "Keine neuen Neuigkeiten heute"
