@@ -149,6 +149,7 @@ pub async fn run(dry_run_flag: bool) -> Result<()> {
 
     // Initialize application state (loads settings, caches, etc.)
     let init_flags = initialize_app_state(&mut app, dry_run_flag, headless, &prefs);
+    let _ = init::warn_if_config_dir_read_only(&mut app, &crate::theme::config_dir());
 
     // Create channels and spawn background workers. The optional scanner is enabled only
     // after settings validation; failures degrade that path without taking down Pacsea.

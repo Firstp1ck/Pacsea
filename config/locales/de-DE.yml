@@ -673,6 +673,7 @@ de-DE:
       exit_while_running: "Ein Vorgang läuft noch. Zum Beenden innerhalb von 5 s erneut die Beenden-Taste drücken; der Vorgang wird dabei abgebrochen."
       results_updating: "Die Ergebnisse für die neue Suche werden noch geladen. Gleich noch einmal Enter drücken."
       no_terminal_found: "Kein Terminal-Emulator gefunden, daher wurde nichts ausgeführt. Bitte einen installieren (z. B. alacritty, kitty oder xterm) oder preferred_terminal in settings.conf setzen."
+      config_dir_read_only: "{} ist nicht beschreibbar: Listen, Einstellungen und Logs werden nicht gespeichert."
       installing_skipped: "Installiere (Preflight übersprungen)"
       preflight_opened: "Preflight geöffnet"
       no_new_news: "Keine neuen Neuigkeiten heute"

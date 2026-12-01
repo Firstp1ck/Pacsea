@@ -652,6 +652,60 @@ fn check_version_announcement(app: &mut AppState) {
     // and will be shown when embedded is dismissed via show_next_pending_announcement()
 }
 
+/// What: Check whether a directory accepts new files.
+///
+/// Inputs:
+/// - `dir`: Directory to probe.
+///
+/// Output:
+/// - `true` if a probe file could be created (and was removed again).
+///
+/// Details:
+/// - Uses `create_new` so an existing file or symlink is never followed or overwritten.
+fn dir_is_writable(dir: &std::path::Path) -> bool {
+    let probe = dir.join(format!(".pacsea_write_probe_{}", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(&probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// What: Warn once at startup when the config directory is read-only.
+///
+/// Inputs:
+/// - `app`: Application state with translations loaded.
+/// - `dir`: Pacsea config directory.
+///
+/// Output:
+/// - `true` if the directory is not writable and a warning toast was set.
+///
+/// Details:
+/// - Lists, settings and logs live there; without this the only sign of failed saves was
+///   log output drawn over the TUI (A.12).
+pub fn warn_if_config_dir_read_only(app: &mut AppState, dir: &std::path::Path) -> bool {
+    if dir_is_writable(dir) {
+        return false;
+    }
+    tracing::warn!(path = %dir.display(), "config directory is not writable");
+    app.toast_message = Some(crate::i18n::t_fmt1(
+        app,
+        "app.toasts.config_dir_read_only",
+        dir.display(),
+    ));
+    app.toast_expires_at = Some(Instant::now() + std::time::Duration::from_secs(10));
+    true
+}
+
 /// What: Initialize application state by loading settings, caches, and persisted data.
 ///
 /// Inputs:
@@ -933,6 +987,55 @@ mod tests {
         // Translations maps should be initialized
         assert!(app.translations.is_empty() || !app.translations.is_empty());
         assert!(app.translations_fallback.is_empty() || !app.translations_fallback.is_empty());
+    }
+
+    #[test]
+    /// What: A read-only config directory produces one warning toast.
+    ///
+    /// Inputs:
+    /// - Temporary directory with mode `0o555`, then the same directory made writable.
+    ///
+    /// Output:
+    /// - Read-only: returns `true` and sets a toast naming the directory. Writable: `false`.
+    ///
+    /// Details:
+    /// - Regression test for A.12 (failed saves were only visible as log lines over the TUI).
+    ///   Skips the read-only half when running as root, which can write anyway.
+    fn read_only_config_dir_shows_warning_toast() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "pacsea_test_ro_cfg_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("System time is before UNIX epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("create dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        let is_root = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dir.join("root_check"))
+            .is_ok();
+
+        let mut app = new_app();
+        let warned = warn_if_config_dir_read_only(&mut app, &dir);
+        let toast = app.toast_message.clone();
+
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let mut writable_app = new_app();
+        let warned_writable = warn_if_config_dir_read_only(&mut writable_app, &dir);
+        let leftovers = std::fs::read_dir(&dir).map_or(0, Iterator::count);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        if !is_root {
+            assert!(warned, "read-only dir not reported");
+            assert!(toast.is_some());
+        }
+        assert!(!warned_writable);
+        assert!(writable_app.toast_message.is_none());
+        assert_eq!(leftovers, usize::from(is_root), "probe file left behind");
     }
 
     #[test]
