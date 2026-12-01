@@ -1596,6 +1596,7 @@ en-US:
         why_sy: "Why -Sy could work: -Sy refreshes the package database first, so pacman asks for the current version."
         partial_upgrade_warning: "Warning: -Sy without upgrading the rest of the system is a partial upgrade. Arch Linux does not support it and it can break your system. Recommended: run a full system update (-Syu) first, then install again."
         keys: "[u/Enter] Full system update (recommended)   [r] Retry with -Sy   [Esc] Cancel"
+        scroll_hint: "[j/k/↑/↓] Scroll the explanation"
       confirm_aur_update:
         title: " Continue AUR Update? "
         pacman_failed: "Pacman update failed (exit code: {})."

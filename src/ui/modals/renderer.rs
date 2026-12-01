@@ -661,12 +661,14 @@ impl ModalRenderer for Modal {
                 items,
                 header_chips,
                 message,
+                scroll,
             } => {
-                confirm::render_confirm_sync_retry(f, app, area, &message);
+                let scroll = confirm::render_confirm_sync_retry(f, app, area, &message, scroll);
                 Self::ConfirmSyncRetry {
                     items,
                     header_chips,
                     message,
+                    scroll,
                 }
             }
             Self::ConfirmAurVote {

@@ -3559,6 +3559,7 @@ fn offer_sync_retry(app: &mut AppState) {
         items,
         header_chips,
         message,
+        scroll: 0,
     };
 }
 

@@ -861,8 +861,10 @@ pub enum Modal {
         items: Vec<PackageItem>,
         /// Preflight header chips reused by the retry.
         header_chips: PreflightHeaderChips,
-        /// Explanation with the pacman error line, the partial-upgrade warning and keys.
+        /// Explanation with the pacman error line and the partial-upgrade warning.
         message: String,
+        /// Vertical offset of the explanation in wrapped rows; the keys row never scrolls.
+        scroll: u16,
     },
     /// Confirmation dialog for continuing AUR update after pacman failed.
     ConfirmAurUpdate {

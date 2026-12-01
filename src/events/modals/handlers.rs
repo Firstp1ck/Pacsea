@@ -450,6 +450,7 @@ pub(super) fn handle_confirm_aur_update_modal(
 /// - `u`/Enter opens the System Update dialog (the recommended `-Syu` route).
 /// - `r` approves `pacman -Sy` for exactly these targets and starts authorization; the retry
 ///   skips the preflight checks the targets already passed.
+/// - j/k/Up/Down scroll the explanation; the renderer clamps the offset to the content.
 /// - Esc/q/c/n cancels. Other keys keep the dialog open.
 pub(super) fn handle_confirm_sync_retry_modal(
     ke: KeyEvent,
@@ -459,12 +460,23 @@ pub(super) fn handle_confirm_sync_retry_modal(
     let Modal::ConfirmSyncRetry {
         items,
         header_chips,
-        ..
+        message,
+        scroll,
     } = modal
     else {
         return false;
     };
+    let scrolled_to = |scroll: u16| Modal::ConfirmSyncRetry {
+        items: items.clone(),
+        header_chips: header_chips.clone(),
+        message: message.clone(),
+        scroll,
+    };
     match ke.code {
+        KeyCode::Down | KeyCode::Char('j' | 'J') => {
+            app.modal = scrolled_to(scroll.saturating_add(1));
+        }
+        KeyCode::Up | KeyCode::Char('k' | 'K') => app.modal = scrolled_to(scroll.saturating_sub(1)),
         KeyCode::Esc | KeyCode::Char('q' | 'Q' | 'c' | 'C' | 'n' | 'N') => {
             app.modal = Modal::None;
         }

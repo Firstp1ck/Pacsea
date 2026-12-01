@@ -299,6 +299,7 @@ fn sync_retry_modal() -> crate::state::Modal {
         }],
         header_chips: crate::state::modal::PreflightHeaderChips::default(),
         message: "retry?".to_string(),
+        scroll: 0,
     }
 }
 
@@ -353,5 +354,43 @@ fn confirm_sync_retry_keys() {
         app.modal,
         crate::state::Modal::ConfirmSyncRetry { .. }
     ));
+    assert!(app.pending_install_sync_refresh.is_none());
+}
+
+#[test]
+/// What: j/k and Down/Up scroll the `-Sy` retry explanation without closing the dialog.
+///
+/// Inputs:
+/// - `ConfirmSyncRetry` at scroll 0 receiving `j`, `Down`, `k`, then `Up` twice.
+///
+/// Output:
+/// - Scroll goes 1, 2, 1, 0 and stays 0 at the top; no `-Sy` refresh is approved.
+///
+/// Details:
+/// - The renderer clamps the upper end; the handler only saturates at zero.
+fn confirm_sync_retry_scroll_keys() {
+    let (add_tx, _add_rx) = mpsc::unbounded_channel::<PackageItem>();
+    let mut app = new_app();
+    app.modal = sync_retry_modal();
+    for (code, expected) in [
+        (KeyCode::Char('j'), 1),
+        (KeyCode::Down, 2),
+        (KeyCode::Char('k'), 1),
+        (KeyCode::Up, 0),
+        (KeyCode::Up, 0),
+    ] {
+        assert!(handle_modal_key(
+            key_event(code, KeyModifiers::empty()),
+            &mut app,
+            &add_tx
+        ));
+        let crate::state::Modal::ConfirmSyncRetry { scroll, .. } = &app.modal else {
+            panic!(
+                "expected ConfirmSyncRetry after {code:?}, got {:?}",
+                app.modal
+            );
+        };
+        assert_eq!(*scroll, expected, "after {code:?}");
+    }
     assert!(app.pending_install_sync_refresh.is_none());
 }

@@ -65,11 +65,11 @@ pub fn stale_sync_db_failure_line(log_lines: &[String]) -> Option<String> {
 /// - `failure_line`: pacman error line found by [`stale_sync_db_failure_line`].
 ///
 /// Output:
-/// - Multi-line text: what failed, why `-Sy` could help, the partial-upgrade warning, and the
-///   available keys.
+/// - Multi-line text: what failed, why `-Sy` could help, and the partial-upgrade warning.
 ///
 /// Details:
-/// - The full system update is listed first because it is the supported route on Arch.
+/// - The dialog renders the keys (`app.modals.sync_retry.keys`) as a fixed footer row, so
+///   they stay visible however far this text wraps.
 #[must_use]
 pub fn sync_retry_message(app: &crate::state::AppState, failure_line: &str) -> String {
     [
@@ -80,8 +80,6 @@ pub fn sync_retry_message(app: &crate::state::AppState, failure_line: &str) -> S
         crate::i18n::t(app, "app.modals.sync_retry.why_sy"),
         String::new(),
         crate::i18n::t(app, "app.modals.sync_retry.partial_upgrade_warning"),
-        String::new(),
-        crate::i18n::t(app, "app.modals.sync_retry.keys"),
     ]
     .join("\n")
 }
@@ -227,7 +225,7 @@ mod tests {
     /// - Shipped en-US locale and a 404 error line.
     ///
     /// Output:
-    /// - Text containing the error line, the refresh reason, the warning and the keys.
+    /// - Text containing the error line, the refresh reason and the warning.
     ///
     /// Details:
     /// - Expected fragments are written out, not read from the locale file.
@@ -247,7 +245,6 @@ mod tests {
             "partial upgrade",
             "Arch Linux does not support",
             "full system update (-Syu)",
-            "[r] Retry with -Sy",
         ] {
             assert!(
                 message.contains(expected),
