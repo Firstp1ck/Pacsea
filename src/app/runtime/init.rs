@@ -718,10 +718,11 @@ pub fn warn_if_config_dir_read_only(app: &mut AppState, dir: &std::path::Path) -
 /// Details:
 /// - The settings loader then uses defaults and only logs a warning, so the user's settings
 ///   seemed to vanish without a reason (B.12).
-/// - Keeps an earlier startup toast, such as the read-only directory warning.
+/// - Replaces an ordinary startup toast (such as news loading); the caller orders the config
+///   warnings so the read-only directory warning wins.
 pub fn warn_if_settings_unreadable(app: &mut AppState, dir: &std::path::Path) -> bool {
     let path = dir.join("settings.conf");
-    if app.toast_message.is_some() || !path.is_file() || std::fs::read_to_string(&path).is_ok() {
+    if !path.is_file() || std::fs::read_to_string(&path).is_ok() {
         return false;
     }
     app.toast_message = Some(crate::i18n::t_fmt1(
@@ -746,10 +747,10 @@ pub fn warn_if_settings_unreadable(app: &mut AppState, dir: &std::path::Path) ->
 /// - The theme resolver then falls back to the terminal or default colours and only logs
 ///   the parse error, so the user's colours vanished without a reason (B.12).
 /// - An empty file is treated as "no theme", like the resolver does.
-/// - Keeps an earlier startup toast.
+/// - Replaces an ordinary startup toast; the caller orders the config warnings.
 pub fn warn_if_theme_invalid(app: &mut AppState, dir: &std::path::Path) -> bool {
     let path = dir.join("theme.conf");
-    if app.toast_message.is_some() || !path.is_file() {
+    if !path.is_file() {
         return false;
     }
     let valid = std::fs::read_to_string(&path).is_ok_and(|content| {
@@ -1180,6 +1181,52 @@ mod tests {
         assert!(toast.is_some_and(|t| t.contains("theme.conf")));
         assert!(!warned_valid);
         assert!(valid_app.toast_message.is_none());
+    }
+
+    #[test]
+    /// What: Config warnings replace an ordinary startup toast.
+    ///
+    /// Inputs:
+    /// - App already showing the news-loading toast; config dir with an invalid `theme.conf`
+    ///   and a binary `settings.conf`.
+    ///
+    /// Output:
+    /// - Both checks report their problem and set their warning toast.
+    ///
+    /// Details:
+    /// - Regression test for the Sol wave-3 round-2 finding: `initialize_app_state` sets the
+    ///   news-loading toast first, and the checks skipped whenever any toast existed.
+    fn config_warnings_replace_startup_toast() {
+        let dir = std::env::temp_dir().join(format!(
+            "pacsea_test_toast_order_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("System time is before UNIX epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("create dir");
+        std::fs::write(dir.join("theme.conf"), "base = not-a-colour\n").expect("write theme");
+        let mut theme_app = new_app();
+        theme_app.toast_message = Some("Loading news…".to_string());
+        let theme_warned = warn_if_theme_invalid(&mut theme_app, &dir);
+
+        std::fs::write(dir.join("settings.conf"), [0xff_u8, 0xfe]).expect("write settings");
+        let mut settings_app = new_app();
+        settings_app.toast_message = Some("Loading news…".to_string());
+        let settings_warned = warn_if_settings_unreadable(&mut settings_app, &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(
+            theme_warned,
+            "invalid theme hidden behind the startup toast"
+        );
+        assert_ne!(theme_app.toast_message.as_deref(), Some("Loading news…"));
+        assert!(
+            settings_warned,
+            "unreadable settings hidden behind the startup toast"
+        );
+        assert_ne!(settings_app.toast_message.as_deref(), Some("Loading news…"));
     }
 
     #[test]

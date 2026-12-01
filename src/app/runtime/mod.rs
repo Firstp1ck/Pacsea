@@ -149,9 +149,11 @@ pub async fn run(dry_run_flag: bool) -> Result<()> {
 
     // Initialize application state (loads settings, caches, etc.)
     let init_flags = initialize_app_state(&mut app, dry_run_flag, headless, &prefs);
-    let _ = init::warn_if_config_dir_read_only(&mut app, &crate::theme::config_dir());
-    let _ = init::warn_if_settings_unreadable(&mut app, &crate::theme::config_dir());
-    let _ = init::warn_if_theme_invalid(&mut app, &crate::theme::config_dir());
+    // Config problems replace the ordinary startup toast; the first problem found wins.
+    let config_dir = crate::theme::config_dir();
+    let _ = init::warn_if_config_dir_read_only(&mut app, &config_dir)
+        || init::warn_if_settings_unreadable(&mut app, &config_dir)
+        || init::warn_if_theme_invalid(&mut app, &config_dir);
 
     // Create channels and spawn background workers. The optional scanner is enabled only
     // after settings validation; failures degrade that path without taking down Pacsea.
