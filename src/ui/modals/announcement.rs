@@ -576,14 +576,15 @@ fn build_wrapped_lines_from_segments(
         for (index, word) in text.split_whitespace().enumerate() {
             let word_width = word.width();
             let spaced = index > 0 || starts_with_space || previous_ended_with_space;
-            let separator_width = usize::from(current_line_width > 0 && spaced);
+            let mut separator_width = usize::from(current_line_width > 0 && spaced);
             let test_width = current_line_width + separator_width + word_width;
 
             if test_width > content_width && !current_line_spans.is_empty() {
-                // Wrap to new line
+                // Wrap to new line; a wrapped line starts without a separator.
                 lines.push(Line::from(current_line_spans.clone()));
                 current_line_spans.clear();
                 current_line_width = 0;
+                separator_width = 0;
                 line_y += 1;
             }
 
@@ -1371,5 +1372,45 @@ mod tests {
             "merged PR #158)."
         );
         assert_eq!(render("Set `a`, `b` and **c**."), "Set a, b and c.");
+    }
+
+    #[test]
+    /// What: A link that wraps to a new line is clickable where it is drawn.
+    ///
+    /// Inputs:
+    /// - `aaaa bbbb [PR #158](https://x.test/158).` wrapped at width 10.
+    ///
+    /// Output:
+    /// - The wrapped row is `PR #158.` with no leading space, and each tracked link word
+    ///   starts at the column where its text is rendered.
+    ///
+    /// Details:
+    /// - Regression test for the Sol review of A.24: the separator computed before wrapping
+    ///   was still added, shifting click rectangles right by one column.
+    fn wrapped_link_positions_match_text() {
+        let mut urls = Vec::new();
+        let rect = Rect::new(0, 0, 10, 10);
+        let (lines, _) = build_wrapped_lines_from_segments(
+            parse_text_segments("aaaa bbbb [PR #158](https://x.test/158)."),
+            10,
+            rect,
+            0,
+            &mut urls,
+        );
+        let rows: Vec<String> = lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert_eq!(urls.len(), 2, "{urls:?}");
+        for (x, y, width, _) in &urls {
+            let row = &rows[usize::from(*y)];
+            let start = usize::from(*x);
+            let word: String = row.chars().skip(start).take(usize::from(*width)).collect();
+            assert!(
+                word == "PR" || word == "#158",
+                "rect at ({x},{y}) covers {word:?} in {rows:?}"
+            );
+        }
+        assert!(rows.iter().any(|r| r == "PR #158."), "{rows:?}");
     }
 }
