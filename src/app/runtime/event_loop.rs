@@ -3559,16 +3559,8 @@ fn trigger_startup_news_fetch(channels: &Channels, app: &mut AppState) {
 
     tokio::spawn(async move {
         tracing::info!("on-demand startup news fetch task started");
-        let mut installed_set = installed;
-        if installed_set.is_empty() {
-            crate::index::refresh_installed_cache().await;
-            crate::index::refresh_explicit_cache(crate::state::InstalledPackagesMode::AllExplicit)
-                .await;
-            let refreshed: HashSet<String> = crate::index::explicit_names().into_iter().collect();
-            if !refreshed.is_empty() {
-                installed_set = refreshed;
-            }
-        }
+        let installed_set =
+            crate::app::runtime::workers::news::ensure_installed_set(installed).await;
         let include_pkg_updates =
             prefs.startup_news_show_pkg_updates || prefs.startup_news_show_aur_updates;
         // Use lower limit for startup popup (20) vs main feed (50)
