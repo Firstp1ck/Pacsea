@@ -672,6 +672,7 @@ en-US:
       config_reloaded: "Configuration reloaded"
       exit_while_running: "An operation is still running. Press the quit key again within 5 s to quit anyway; this interrupts it."
       results_updating: "Results are still updating for the new search. Press Enter again in a moment."
+      no_terminal_found: "No terminal emulator found, so nothing was run. Install one (for example alacritty, kitty or xterm) or set preferred_terminal in settings.conf."
       installing_skipped: "Installing (preflight skipped)"
       preflight_opened: "Preflight opened"
       no_new_news: "No new News today"

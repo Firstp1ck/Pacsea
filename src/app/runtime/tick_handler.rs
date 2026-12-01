@@ -680,6 +680,24 @@ fn queue_file_sync_command_without_password(app: &mut AppState, command: String)
     });
 }
 
+/// What: Show a toast when a command could not start for lack of a terminal emulator.
+///
+/// Inputs:
+/// - `app`: Mutable application state.
+///
+/// Output:
+/// - Sets `app.toast_message` when the notice from `crate::install::take_no_terminal_notice` is pending.
+///
+/// Details:
+/// - Terminal spawns often run on worker threads, so the notice is passed through a flag
+///   and surfaced on the next tick (A.11).
+fn show_no_terminal_notice(app: &mut AppState) {
+    if crate::install::take_no_terminal_notice() {
+        app.toast_message = Some(crate::i18n::t(app, "app.toasts.no_terminal_found"));
+        app.toast_expires_at = Some(Instant::now() + Duration::from_secs(8));
+    }
+}
+
 /// What: Handle tick event (periodic updates).
 ///
 /// Inputs:
@@ -754,6 +772,7 @@ pub fn handle_tick(
     maybe_flush_services_cache(app);
     maybe_flush_sandbox_cache(app);
     maybe_flush_pkgbuild_parse_cache();
+    show_no_terminal_notice(app);
     let last_check = LAST_FAILLOCK_CHECK.get_or_init(|| std::sync::Mutex::new(Instant::now()));
     if let Ok(mut last_check_guard) = last_check.lock()
         && last_check_guard.elapsed().as_secs() >= 60

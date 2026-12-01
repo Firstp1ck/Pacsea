@@ -4,13 +4,50 @@ use std::process::Command;
 use super::utils::{choose_terminal_index_prefer_path, command_on_path, shell_single_quote};
 
 #[cfg(not(target_os = "windows"))]
+/// Set when commands were not run because no terminal emulator was found (A.11).
+/// Callers may run on worker threads, so the UI picks this up on its next tick.
+static NO_TERMINAL_NOTICE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(not(target_os = "windows"))]
+/// What: Take the pending "no terminal emulator found" notice.
+///
+/// Inputs:
+/// - None.
+///
+/// Output:
+/// - `true` once after a command could not be started for lack of a terminal emulator.
+///
+/// Details:
+/// - Clears the flag, so each failed spawn produces one toast.
+pub fn take_no_terminal_notice() -> bool {
+    NO_TERMINAL_NOTICE.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
+#[cfg(target_os = "windows")]
+/// What: Take the pending "no terminal emulator found" notice (never set on Windows).
+///
+/// Inputs:
+/// - None.
+///
+/// Output:
+/// - Always `false`.
+///
+/// Details:
+/// - Windows opens commands through its own launcher, not the Unix terminal list.
+#[must_use]
+pub const fn take_no_terminal_notice() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
 /// What: Spawn a terminal to run a `&&`-joined series of shell commands with a hold tail.
 ///
 /// Input:
 /// - `cmds`: Ordered list of shell snippets to execute.
 ///
 /// Output:
-/// - Starts the preferred terminal (or `bash`) running the composed command sequence.
+/// - Starts the preferred terminal running the composed command sequence; without one nothing runs.
 ///
 /// Details:
 /// - Defers to `spawn_shell_commands_in_terminal_with_hold` to add the default hold tail.
@@ -127,16 +164,28 @@ fn try_spawn_terminal(
             .stderr(std::process::Stdio::null());
     }
     let res = cmd.spawn();
-    match &res {
-        Ok(child) => {
+    match res {
+        Ok(mut child) => {
             log_to_terminal_log(&format!("spawn result: ok pid={}\n", child.id()));
+            // Reap the terminal when it exits; a dropped `Child` is never waited on and
+            // stays a zombie until Pacsea exits (A.11).
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            Ok(true)
         }
         Err(e) => {
             log_to_terminal_log(&format!("spawn result: err error={e}\n"));
+            Err(e)
         }
     }
-    res.map(|_| true)
 }
+
+#[cfg(not(target_os = "windows"))]
+/// First script line: bash keeps the open file, so the script removes itself as soon as it
+/// starts instead of piling up in the temp directory (A.11). `$0` is the script path because
+/// it is always run as `bash <path>`.
+const TEMP_SCRIPT_SELF_DELETE: &str = "rm -f -- \"$0\"";
 
 #[cfg(not(target_os = "windows"))]
 /// What: Create a temporary script file with the command string.
@@ -179,7 +228,9 @@ fn create_temp_script(cmd_str: &str) -> Result<std::path::PathBuf, std::io::Erro
 
             match file_res {
                 Ok(mut file) => {
-                    let write_res = file.write_all(format!("#!/bin/bash\n{cmd_str}\n").as_bytes());
+                    let write_res = file.write_all(
+                        format!("#!/bin/bash\n{TEMP_SCRIPT_SELF_DELETE}\n{cmd_str}\n").as_bytes(),
+                    );
                     let flush_res = write_res.and_then(|()| file.flush());
                     if flush_res.is_ok() {
                         return Ok(p);
@@ -202,7 +253,9 @@ fn create_temp_script(cmd_str: &str) -> Result<std::path::PathBuf, std::io::Erro
 
             match file_res {
                 Ok(mut file) => {
-                    let write_res = file.write_all(format!("#!/bin/bash\n{cmd_str}\n").as_bytes());
+                    let write_res = file.write_all(
+                        format!("#!/bin/bash\n{TEMP_SCRIPT_SELF_DELETE}\n{cmd_str}\n").as_bytes(),
+                    );
                     let flush_res = write_res.and_then(|()| file.flush());
                     if flush_res.is_ok() {
                         return Ok(p);
@@ -424,10 +477,12 @@ fn attempt_terminal_spawn(
 /// - `hold`: When `true`, keeps the terminal open after command completion.
 ///
 /// Output:
-/// - Launches a terminal (or `bash`) running a temporary script that encapsulates the commands.
+/// - Launches a terminal running a temporary script that encapsulates the commands.
 ///
 /// Details:
 /// - Persists the command to a temp script to avoid argument-length issues.
+/// - Without a terminal emulator nothing runs: the script is removed and
+///   [`take_no_terminal_notice`] reports it to the UI (A.11).
 /// - Prefers user-configured terminals, applies desktop-specific environment tweaks, and logs spawn attempts.
 /// - During tests, this is a no-op to avoid opening real terminal windows.
 pub fn spawn_shell_commands_in_terminal_with_hold(cmds: &[String], hold: bool) {
@@ -480,20 +535,14 @@ pub fn spawn_shell_commands_in_terminal_with_hold(cmds: &[String], hold: bool) {
 
     let launched = attempt_terminal_spawn(&terms_owned, &script_exec, &cmd_str, is_wayland);
     if !launched {
-        log_to_terminal_log(&format!(
-            "spawn term=bash args={:?} cmd_len={}\n",
-            ["-lc"],
-            cmd_str.len()
-        ));
-        let res = Command::new("bash").args(["-lc", &script_exec]).spawn();
-        match &res {
-            Ok(child) => {
-                log_to_terminal_log(&format!("spawn result: ok pid={}\n", child.id()));
-            }
-            Err(e) => {
-                log_to_terminal_log(&format!("spawn result: err error={e}\n"));
-            }
+        // Running the script on Pacsea's own TTY drew over the TUI and its `read` stole
+        // keystrokes (A.11), so report the missing terminal instead.
+        log_to_terminal_log("spawn skipped: no terminal emulator found\n");
+        tracing::warn!("no terminal emulator found; command not started");
+        if script_ref_for_log != "<inline>" {
+            let _ = std::fs::remove_file(&script_ref_for_log);
         }
+        NO_TERMINAL_NOTICE.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -568,6 +617,82 @@ mod tests {
             }
             std::env::remove_var("PACSEA_TEST_OUT");
         }
+    }
+
+    #[test]
+    /// What: Without a terminal emulator, commands are not run on Pacsea's own TTY.
+    ///
+    /// Inputs:
+    /// - `PATH` holding only `bash` (no terminal emulator); command `touch <marker>`.
+    ///
+    /// Output:
+    /// - The marker is never created and the "no terminal" notice is raised once.
+    ///
+    /// Details:
+    /// - Regression test for A.11: the fallback used to run `bash -lc <script>` on the TUI's
+    ///   terminal, drawing over it and stealing keys. Uses the no-hold variant so the old
+    ///   behaviour cannot leave a waiting `read` behind.
+    fn no_terminal_emulator_runs_nothing_and_raises_notice() {
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!(
+            "pacsea_test_no_term_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("System time is before UNIX epoch")
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).expect("create test directory");
+        std::os::unix::fs::symlink("/usr/bin/bash", dir.join("bash")).expect("link bash");
+        let marker = dir.join("ran");
+
+        let orig_path = std::env::var_os("PATH");
+        unsafe {
+            std::env::set_var("PATH", dir.display().to_string());
+            std::env::set_var("PACSEA_TEST_OUT", dir.join("unused").display().to_string());
+        }
+        let _ = super::take_no_terminal_notice();
+        let cmds = vec![format!("/usr/bin/touch {}", marker.display())];
+        super::spawn_shell_commands_in_terminal_with_hold(&cmds, false);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let notice = super::take_no_terminal_notice();
+        unsafe {
+            if let Some(v) = orig_path {
+                std::env::set_var("PATH", v);
+            } else {
+                std::env::remove_var("PATH");
+            }
+            std::env::remove_var("PACSEA_TEST_OUT");
+        }
+        let ran = marker.exists();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(!ran, "command ran on the TUI terminal without an emulator");
+        assert!(notice, "missing no-terminal notice");
+        assert!(!super::take_no_terminal_notice(), "notice must fire once");
+    }
+
+    #[test]
+    /// What: Temporary scripts remove themselves when they start.
+    ///
+    /// Inputs:
+    /// - Script created by `create_temp_script` for `true`, run with `bash <path>`.
+    ///
+    /// Output:
+    /// - The script file no longer exists after it ran.
+    ///
+    /// Details:
+    /// - Regression test for A.11: every terminal command used to leave a script in the temp dir.
+    fn temp_script_deletes_itself() {
+        let path = super::create_temp_script("true").expect("create script");
+        let status = std::process::Command::new("/usr/bin/bash")
+            .arg(&path)
+            .status()
+            .expect("run script");
+        assert!(status.success());
+        let exists = path.exists();
+        let _ = std::fs::remove_file(&path);
+        assert!(!exists, "temp script left behind");
     }
 
     #[test]
