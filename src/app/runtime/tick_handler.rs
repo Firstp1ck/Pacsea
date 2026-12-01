@@ -889,18 +889,7 @@ pub fn handle_tick(
         }
     }
 
-    // Send pending executor request if PreflightExec modal is active
-    if let Some(request) = app.pending_executor_request.take()
-        && matches!(app.modal, crate::state::Modal::PreflightExec { .. })
-    {
-        match executor_req_tx.send(request) {
-            Ok(()) => {
-                app.executor_running = true;
-                app.exit_confirm_deadline = None;
-            }
-            Err(e) => tracing::error!("Failed to send executor request: {:?}", e),
-        }
-    }
+    send_pending_executor_request(app, executor_req_tx);
 
     // Send pending post-summary request if Loading modal is active
     if let Some((items, success)) = app.pending_post_summary_items.take()
@@ -1104,6 +1093,46 @@ pub fn handle_status(app: &mut AppState, txt: &str, color: ArchStatusColor) {
     use crate::sources::status::translate;
     app.arch_status_text = translate::translate_status_text(app, txt);
     app.arch_status_color = color;
+}
+
+/// What: Hand a queued executor request to the executor worker.
+///
+/// Inputs:
+/// - `app`: Application state holding `pending_executor_request`.
+/// - `executor_req_tx`: Channel to the executor worker.
+///
+/// Output:
+/// - None; sets `executor_running` when the request is sent.
+///
+/// Details:
+/// - Waits until the `PreflightExec` modal is shown, so output has somewhere to go.
+/// - Refuses a second request while one is still running: the first one holds the pacman
+///   lock, and its output would land in the new modal. The user sees an alert that names
+///   Pacsea's own operation instead of "another package manager" (A.17).
+fn send_pending_executor_request(
+    app: &mut AppState,
+    executor_req_tx: &mpsc::UnboundedSender<crate::install::ExecutorRequest>,
+) {
+    if !matches!(app.modal, crate::state::Modal::PreflightExec { .. }) {
+        return;
+    }
+    let Some(request) = app.pending_executor_request.take() else {
+        return;
+    };
+    if app.executor_running {
+        tracing::warn!("Refusing executor request: another operation is still running");
+        app.modal = crate::state::Modal::Alert {
+            message: crate::i18n::t(app, "app.toasts.operation_already_running"),
+        };
+        return;
+    }
+    match executor_req_tx.send(request) {
+        Ok(()) => {
+            app.executor_running = true;
+            app.exit_confirm_deadline = None;
+        }
+        Err(e) => tracing::error!("Failed to send executor request: {:?}", e),
+    }
 }
 
 #[cfg(test)]
@@ -3031,5 +3060,47 @@ mod tests {
             trigger_summary_once(&mut app),
             Some((vec!["foo".to_string()], PreflightAction::Remove))
         );
+    }
+
+    #[test]
+    /// What: A second executor request is refused while one is running.
+    ///
+    /// Inputs:
+    /// - `executor_running = true`, a queued request and the `PreflightExec` modal.
+    ///
+    /// Output:
+    /// - Nothing reaches the executor; an alert names Pacsea's own running operation.
+    ///
+    /// Details:
+    /// - Regression test for A.17: the second install used to blame "another package
+    ///   manager" for the lock held by Pacsea's hidden operation.
+    fn second_executor_request_refused_while_running() {
+        let mut app = AppState {
+            executor_running: true,
+            pending_executor_request: Some(ExecutorRequest::CustomCommand {
+                command: "true".to_string(),
+                password: None,
+                dry_run: true,
+            }),
+            modal: Modal::PreflightExec {
+                verbose: false,
+                log_lines: Vec::new(),
+                abortable: false,
+                items: Vec::new(),
+                action: PreflightAction::Install,
+                tab: PreflightTab::Summary,
+                success: None,
+                header_chips: crate::state::modal::PreflightHeaderChips::default(),
+            },
+            ..AppState::default()
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        send_pending_executor_request(&mut app, &tx);
+        assert!(
+            rx.try_recv().is_err(),
+            "second request reached the executor"
+        );
+        assert!(app.pending_executor_request.is_none());
+        assert!(matches!(app.modal, Modal::Alert { .. }));
     }
 }

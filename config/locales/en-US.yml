@@ -673,6 +673,7 @@ en-US:
       exit_while_running: "An operation is still running. Press the quit key again within 5 s to quit anyway; this interrupts it."
       results_updating: "Results are still updating for the new search. Press Enter again in a moment."
       no_terminal_found: "No terminal emulator found, so nothing was run. Install one (for example alacritty, kitty or xterm) or set preferred_terminal in settings.conf."
+      operation_already_running: "Pacsea is still running another operation. Wait for it to finish, then try again."
       config_dir_read_only: "Cannot write to {}: lists, settings and logs will not be saved."
       installing_skipped: "Installing (preflight skipped)"
       preflight_opened: "Preflight opened"
@@ -702,6 +703,7 @@ en-US:
       loading: "Checking updates..."
       locked: "🔒 Locked"
       locked_with_time: "🔒 Locked: {} min"
+      operation_running: "⏳ Operation running"
     news_button:
       ready: "News Ready"
       none: "No News available"
@@ -1860,6 +1862,8 @@ en-US:
         title_install: " Preflight: Install "
         title_remove: " Preflight: Remove "
         title_downgrade: " Preflight: Downgrade "
+        footer_running: "Running… Esc hides this window; the operation keeps going."
+        footer_done: "[Press q/Esc/Enter to close]"
       preflight:
         title_install: " Preflight: Install "
         title_remove: " Preflight: Remove "

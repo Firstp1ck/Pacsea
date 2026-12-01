@@ -986,7 +986,6 @@ fn render_preflight_exec_modal(
         ctx.tab,
         ctx.verbose,
         &ctx.log_lines,
-        ctx.abortable,
         &ctx.header_chips,
     );
     Modal::PreflightExec {

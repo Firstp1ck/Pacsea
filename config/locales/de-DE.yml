@@ -673,6 +673,7 @@ de-DE:
       exit_while_running: "Ein Vorgang läuft noch. Zum Beenden innerhalb von 5 s erneut die Beenden-Taste drücken; der Vorgang wird dabei abgebrochen."
       results_updating: "Die Ergebnisse für die neue Suche werden noch geladen. Gleich noch einmal Enter drücken."
       no_terminal_found: "Kein Terminal-Emulator gefunden, daher wurde nichts ausgeführt. Bitte einen installieren (z. B. alacritty, kitty oder xterm) oder preferred_terminal in settings.conf setzen."
+      operation_already_running: "Pacsea führt noch einen anderen Vorgang aus. Bitte warten, bis er abgeschlossen ist, und es dann erneut versuchen."
       config_dir_read_only: "{} ist nicht beschreibbar: Listen, Einstellungen und Logs werden nicht gespeichert."
       installing_skipped: "Installiere (Preflight übersprungen)"
       preflight_opened: "Preflight geöffnet"
@@ -702,6 +703,7 @@ de-DE:
       loading: "Prüfe Updates..."
       locked: "🔒 Gesperrt"
       locked_with_time: "🔒 Gesperrt: {} Min"
+      operation_running: "⏳ Vorgang läuft"
     news_button:
       ready: "News bereit"
       none: "Keine News verfügbar"
@@ -1864,6 +1866,8 @@ de-DE:
         title_install: " Preflight: Installieren "
         title_remove: " Preflight: Entfernen "
         title_downgrade: " Preflight: Downgrade "
+        footer_running: "Läuft… Esc blendet dieses Fenster aus; der Vorgang läuft weiter."
+        footer_done: "[q/Esc/Enter zum Schließen]"
         tabs:
           summary: "Zusammenfassung"
           deps: "Abhängigkeiten"

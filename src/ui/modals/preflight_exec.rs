@@ -203,7 +203,7 @@ fn render_sidebar(
 /// Inputs:
 /// - `log_lines`: Buffered log output
 /// - `verbose`: Whether verbose logging is enabled
-/// - `abortable`: Whether abort is currently available
+/// - `footer`: Status line shown under the log once output exists (running hint or close hint)
 /// - `title`: Title for the log panel block
 /// - `border_color`: Color for log panel border
 /// - `log_area_height`: Height of the log area in characters (full area including borders)
@@ -218,7 +218,7 @@ fn render_sidebar(
 fn render_log_panel(
     log_lines: &[String],
     verbose: bool,
-    abortable: bool,
+    footer: String,
     title: String,
     border_color: ratatui::style::Color,
     log_area_height: u16,
@@ -242,9 +242,7 @@ fn render_log_panel(
     // Block with borders uses 2 lines (top + bottom), so inner = outer - 2
     let inner_height = log_area_height.saturating_sub(2) as usize;
 
-    // Reserve space for footer when process is done (abortable=false means finished)
-    let footer_reserve = usize::from(!abortable);
-    let max_log_lines = inner_height.saturating_sub(footer_reserve);
+    let max_log_lines = inner_height.saturating_sub(1);
 
     // Simple: take last N lines
     let start = log_lines.len().saturating_sub(max_log_lines);
@@ -261,10 +259,9 @@ fn render_log_panel(
             .collect()
     };
 
-    // Add footer when process is done
-    if !abortable && !log_lines.is_empty() {
+    if !log_lines.is_empty() {
         visible_lines.push(Line::from(Span::styled(
-            "[Press q/Esc/Enter to close]",
+            footer,
             Style::default().fg(th.subtext0),
         )));
     }
@@ -272,6 +269,22 @@ fn render_log_panel(
     Paragraph::new(visible_lines)
         .style(Style::default().fg(th.text).bg(th.base))
         .block(block)
+}
+
+/// What: Whether the executor operation shown in this modal is still in progress.
+///
+/// Inputs:
+/// - `app`: Application state.
+///
+/// Output:
+/// - `true` while a request is queued for, or running in, the executor.
+///
+/// Details:
+/// - The modal's own `abortable` flag is not a reliable "finished" signal: most callers open the
+///   modal with `abortable: false`, so the close hint used to show while pacman was still
+///   running (A.17).
+const fn operation_in_progress(app: &crate::state::AppState) -> bool {
+    app.executor_running || app.pending_executor_request.is_some()
 }
 
 /// What: Render header chips as a compact horizontal line of metrics.
@@ -351,7 +364,6 @@ fn render_header_chips(chips: &PreflightHeaderChips) -> Line<'static> {
 /// - `tab`: Currently focused sidebar tab
 /// - `verbose`: Whether verbose logging is enabled
 /// - `log_lines`: Buffered log output
-/// - `abortable`: Whether abort is currently available
 /// - `header_chips`: Header chip metrics to display in sidebar
 ///
 /// Output:
@@ -369,7 +381,6 @@ pub fn render_preflight_exec(
     tab: PreflightTab,
     verbose: bool,
     log_lines: &[String],
-    abortable: bool,
     header_chips: &PreflightHeaderChips,
 ) {
     let th = theme();
@@ -388,13 +399,104 @@ pub fn render_preflight_exec(
     let sidebar = render_sidebar(items, tab, header_chips, border_color, bg_color);
     f.render_widget(sidebar, cols[0]);
 
+    let footer_key = if operation_in_progress(app) {
+        "app.modals.preflight_exec.footer_running"
+    } else {
+        "app.modals.preflight_exec.footer_done"
+    };
     let log_panel = render_log_panel(
         log_lines,
         verbose,
-        abortable,
+        crate::i18n::t(app, footer_key),
         title,
         border_color,
         cols[1].height,
     );
     f.render_widget(log_panel, cols[1]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_preflight_exec;
+    use crate::state::modal::PreflightHeaderChips;
+    use crate::state::{AppState, PreflightAction, PreflightTab};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    /// What: Build an app with the English translations loaded.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - Default `AppState` with en-US strings.
+    ///
+    /// Details:
+    /// - Lets assertions match the user-visible footer text.
+    fn english_app() -> AppState {
+        let mut app = AppState::default();
+        let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        app.translations =
+            crate::i18n::load_locale_file("en-US", &locales).expect("English locale");
+        app
+    }
+
+    /// What: Render the progress modal with one log line and return the screen text.
+    ///
+    /// Inputs:
+    /// - `app`: Application state controlling the executor status.
+    ///
+    /// Output:
+    /// - The rendered buffer as one string.
+    ///
+    /// Details:
+    /// - Uses `abortable: false`, as most callers open the modal.
+    fn render_screen(app: &AppState) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).expect("terminal");
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_preflight_exec(
+                    f,
+                    app,
+                    area,
+                    &[],
+                    PreflightAction::Install,
+                    PreflightTab::Summary,
+                    false,
+                    &[":: Resolving dependencies...".to_string()],
+                    &PreflightHeaderChips::default(),
+                );
+            })
+            .expect("draw");
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect()
+    }
+
+    #[test]
+    /// What: The close hint appears only after the operation ends.
+    ///
+    /// Inputs:
+    /// - Executor running, then finished, with output already in the log.
+    ///
+    /// Output:
+    /// - Running: the running hint and no close hint. Finished: the close hint.
+    ///
+    /// Details:
+    /// - Regression test for A.17: "[Press q/Esc/Enter to close]" used to show
+    ///   while pacman was still resolving dependencies.
+    fn close_hint_only_after_operation_finishes() {
+        let mut app = english_app();
+        app.executor_running = true;
+        let running = render_screen(&app);
+        assert!(!running.contains("Press q/Esc/Enter to close"), "{running}");
+        assert!(running.contains("operation keeps going"), "{running}");
+
+        app.executor_running = false;
+        let done = render_screen(&app);
+        assert!(done.contains("Press q/Esc/Enter to close"), "{done}");
+    }
 }

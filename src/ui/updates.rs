@@ -82,6 +82,21 @@ fn package_updates_top_bar_label(app: &AppState) -> String {
     pi_status.map_or_else(|| updates.clone(), |status| format!("{updates} · {status}"))
 }
 
+/// What: Whether an executor operation runs while its progress window is hidden.
+///
+/// Inputs:
+/// - `app`: Application state.
+///
+/// Output:
+/// - `true` when the executor is busy and the `PreflightExec` modal is not shown.
+///
+/// Details:
+/// - Esc hides the progress window without stopping pacman; this drives the top-bar
+///   indicator so the user can still see that work is running (A.17).
+const fn hidden_operation_running(app: &AppState) -> bool {
+    app.executor_running && !matches!(app.modal, crate::state::Modal::PreflightExec { .. })
+}
+
 /// Build the compact app-wide unattended Pi scan preference indicator.
 fn background_indicator_label(app: &AppState) -> String {
     let key = if app.pi_scan.background_toggle_pending.is_some() {
@@ -296,6 +311,8 @@ pub fn render_updates_button(f: &mut Frame, app: &mut AppState, area: Rect) {
         return;
     }
 
+    let running_text =
+        hidden_operation_running(app).then(|| i18n::t(app, "app.updates_button.operation_running"));
     // Check if lockout status should be displayed
     let lockout_text: Option<String> = if app.faillock_locked {
         app.faillock_remaining_minutes.map_or_else(
@@ -315,6 +332,12 @@ pub fn render_updates_button(f: &mut Frame, app: &mut AppState, area: Rect) {
     } else {
         None
     };
+    let status_color = if lockout_text.is_some() {
+        th.red
+    } else {
+        th.yellow
+    };
+    let lockout_text = lockout_text.or(running_text);
 
     let lockout_w = lockout_text.as_ref().map_or(0u16, |lockout| {
         u16::try_from(lockout.width()).unwrap_or(20).min(
@@ -377,7 +400,7 @@ pub fn render_updates_button(f: &mut Frame, app: &mut AppState, area: Rect) {
 
     if let Some(lockout) = lockout_text.filter(|_| lockout_w > 0) {
         let lockout_style = Style::default()
-            .fg(th.red)
+            .fg(status_color)
             .bg(th.base)
             .add_modifier(Modifier::BOLD);
         let lockout_line = Line::from(Span::styled(lockout, lockout_style));
@@ -627,5 +650,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    /// What: The top bar shows a running indicator while the progress window is hidden.
+    ///
+    /// Inputs:
+    /// - Executor running with no modal, then with the `PreflightExec` modal open.
+    ///
+    /// Output:
+    /// - Indicator shown only while the modal is hidden.
+    ///
+    /// Details:
+    /// - Regression test for A.17: after Esc nothing showed that pacman was still running.
+    fn hidden_operation_shows_running_indicator() {
+        let mut app = ready_app();
+        app.app_mode = AppMode::Package;
+        app.executor_running = true;
+        let hidden = render_row(160, &mut app);
+        assert!(hidden.contains("Operation running"), "{hidden:?}");
+
+        app.modal = crate::state::Modal::PreflightExec {
+            verbose: false,
+            log_lines: Vec::new(),
+            abortable: false,
+            items: Vec::new(),
+            action: crate::state::PreflightAction::Install,
+            tab: crate::state::PreflightTab::Summary,
+            success: None,
+            header_chips: crate::state::modal::PreflightHeaderChips::default(),
+        };
+        let shown = render_row(160, &mut app);
+        assert!(!shown.contains("Operation running"), "{shown:?}");
     }
 }
