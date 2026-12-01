@@ -524,6 +524,37 @@ fn handle_pkgbuild_reload_debounce(
     app.pkgb_reload_requested_for = None;
 }
 
+/// What: Drop just-installed packages from the Install List.
+///
+/// Inputs:
+/// - `app`: Mutable application state.
+/// - `installed`: Names of the packages the finished install covered.
+///
+/// Output:
+/// - Removes matching entries; other queued packages stay (A.8).
+///
+/// Details:
+/// - Name matching ignores ASCII case, like `install_list_names`.
+/// - Dependency and file caches are cleared because the list changed, and the
+///   selection is clamped to the remaining entries.
+fn remove_installed_from_install_list(app: &mut AppState, installed: &[String]) {
+    let is_installed = |name: &str| installed.iter().any(|n| n.eq_ignore_ascii_case(name));
+    app.install_list.retain(|item| !is_installed(&item.name));
+    app.install_list_names.retain(|name| !is_installed(name));
+    app.install_dirty = true;
+    let remaining = app.install_list.len();
+    let selected = app
+        .install_state
+        .selected()
+        .filter(|_| remaining > 0)
+        .map(|index| index.min(remaining - 1));
+    app.install_state.select(selected);
+    app.install_list_deps.clear();
+    app.install_list_files.clear();
+    app.deps_resolving = false;
+    app.files_resolving = false;
+}
+
 /// What: Handle installed cache polling logic.
 ///
 /// Inputs:
@@ -574,16 +605,8 @@ fn handle_installed_cache_polling(
     if let Some(pending) = maybe_pending_installs {
         let all_installed = pending.iter().all(|n| crate::index::is_installed(n));
         if all_installed {
-            // Clear install list and stop tracking
-            app.install_list.clear();
-            app.install_list_names.clear();
-            app.install_dirty = true;
+            remove_installed_from_install_list(app, &pending);
             app.pending_install_names = None;
-            // Clear dependency cache when install list is cleared
-            app.install_list_deps.clear();
-            app.install_list_files.clear();
-            app.deps_resolving = false;
-            app.files_resolving = false;
             // End polling soon to avoid extra work
             app.refresh_installed_until = Some(now + Duration::from_secs(1));
         }
@@ -1100,6 +1123,59 @@ mod tests {
 
     use crate::state::Modal;
     use crate::state::modal::{PreflightAction, PreflightTab};
+
+    /// What: Build an official package item for Install List tests.
+    ///
+    /// Inputs:
+    /// - `name`: Package name.
+    ///
+    /// Output:
+    /// - `PackageItem` from `extra`.
+    ///
+    /// Details:
+    /// - Only the name matters for these tests.
+    fn pkg(name: &str) -> crate::state::PackageItem {
+        crate::state::PackageItem {
+            name: name.into(),
+            version: "1".into(),
+            description: String::new(),
+            source: crate::state::Source::Official {
+                repo: "extra".into(),
+                arch: "x86_64".into(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        }
+    }
+
+    #[test]
+    /// What: Installing one package keeps the other queued packages.
+    ///
+    /// Inputs:
+    /// - Install List `jq`, `cowsay` (selected); `cowsay` installed directly.
+    ///
+    /// Output:
+    /// - The list holds only `jq`, its name set matches, and the selection is clamped.
+    ///
+    /// Details:
+    /// - Regression test for A.8: the whole list was cleared and `jq` was lost.
+    fn direct_install_keeps_other_queued_packages() {
+        let mut app = new_app();
+        app.install_list = vec![pkg("jq"), pkg("cowsay")];
+        app.install_list_names = ["jq".to_string(), "cowsay".to_string()].into();
+        app.install_state.select(Some(1));
+        remove_installed_from_install_list(&mut app, &["Cowsay".to_string()]);
+        let names: Vec<&str> = app.install_list.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["jq"]);
+        assert_eq!(app.install_list_names, ["jq".to_string()].into());
+        assert!(app.install_dirty);
+        assert_eq!(app.install_state.selected(), Some(0));
+
+        remove_installed_from_install_list(&mut app, &["jq".to_string()]);
+        assert!(app.install_list.is_empty());
+        assert_eq!(app.install_state.selected(), None);
+    }
 
     /// What: Provide a baseline `AppState` for tick handler tests.
     ///
