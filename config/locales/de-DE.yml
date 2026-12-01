@@ -1507,6 +1507,8 @@ de-DE:
         title_configuration_error: " Konfigurationsfehler "
         title_clipboard_copy: " Zwischenablage kopieren "
         title_connection_issue: " Verbindungsproblem "
+        header_error: "Fehler"
+        title_error: " Fehler "
         title_account_locked: " Konto gesperrt "
         title_config_directories: " Konfigurationsverzeichnisse "
         account_locked: "Ihr Konto ist jetzt gesperrt. Bitte entsperren Sie es, indem Sie sich als root mit `su` anmelden und `faillock --user {} --reset` ausführen."

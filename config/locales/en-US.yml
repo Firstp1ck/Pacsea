@@ -1507,6 +1507,8 @@ en-US:
         title_configuration_error: " Configuration Error "
         title_clipboard_copy: " Clipboard Copy "
         title_connection_issue: " Connection issue "
+        header_error: "Error"
+        title_error: " Error "
         title_account_locked: " Account Locked "
         title_config_directories: " Configuration Directories "
         account_locked: "Your account is now locked. Please unlock by logging in as root with `su` and running `faillock --user {} --reset`."
