@@ -91,18 +91,26 @@ fn handle_config_editor_menu_toggle_shortcuts(ke: &KeyEvent, app: &mut AppState)
     None
 }
 
-/// What: Handle installed-only mode toggle from options menu.
+/// What: Toggle between the all-packages view and the installed-only view.
 ///
 /// Inputs:
 /// - `app`: Mutable application state
 /// - `details_tx`: Channel to request package details
+/// - `query_tx`: Channel to re-run the current search query
+///
+/// Output:
+/// - None; switches the view, shows an immediate list and re-runs the query.
 ///
 /// Details:
-/// - Toggles between showing all packages and only explicitly installed packages.
+/// - The immediate list (the saved all-view list, or every explicitly installed package)
+///   may not match the query in the box, so the query is re-sent; `handle_search_results`
+///   then applies the view's filter to the current query's results (A.10).
 /// - When enabling, saves installed packages list to config directory.
-fn handle_options_installed_only_toggle(
+/// - Shared by the keyboard options menu and the mouse options menu.
+pub(in crate::events) fn handle_options_installed_only_toggle(
     app: &mut AppState,
     details_tx: &mpsc::UnboundedSender<PackageItem>,
+    query_tx: &mpsc::UnboundedSender<crate::state::QueryInput>,
 ) {
     use std::collections::HashSet;
     if app.installed_only_mode {
@@ -154,6 +162,7 @@ fn handle_options_installed_only_toggle(
         let body = names.join("\n");
         let _ = std::fs::write(path, body);
     }
+    crate::logic::send_query(app, query_tx);
 }
 
 /// What: Handle system update option from options menu.
@@ -709,6 +718,7 @@ fn handle_change_sort(app: &mut AppState, details_tx: &mpsc::UnboundedSender<Pac
 /// - `idx`: Selected menu index (0-based, where '1' key maps to idx 0)
 /// - `app`: Mutable application state
 /// - `details_tx`: Channel to request package details
+/// - `query_tx`: Channel to re-run the search query after a view toggle
 ///
 /// Output:
 /// - `Some(false)` if selection was handled, `None` otherwise
@@ -722,6 +732,7 @@ fn handle_options_menu_numeric(
     idx: usize,
     app: &mut AppState,
     details_tx: &mpsc::UnboundedSender<PackageItem>,
+    query_tx: &mpsc::UnboundedSender<crate::state::QueryInput>,
 ) -> Option<bool> {
     let news_mode = matches!(app.app_mode, crate::state::types::AppMode::News);
     let config_editor_mode = matches!(app.app_mode, crate::state::types::AppMode::ConfigEditor);
@@ -789,7 +800,7 @@ fn handle_options_menu_numeric(
     } else {
         match idx {
             0 => {
-                handle_options_installed_only_toggle(app, details_tx);
+                handle_options_installed_only_toggle(app, details_tx, query_tx);
                 true
             }
             1 => {
@@ -867,6 +878,7 @@ fn handle_config_menu_numeric(
 /// - `ch`: Character pressed (must be '1'-'9')
 /// - `app`: Mutable application state
 /// - `details_tx`: Channel to request package details
+/// - `query_tx`: Channel to re-run the search query after a view toggle
 ///
 /// Output:
 /// - `Some(false)` if a menu selection was handled, `None` otherwise
@@ -877,10 +889,11 @@ fn handle_menu_numeric_selection(
     ch: char,
     app: &mut AppState,
     details_tx: &mpsc::UnboundedSender<PackageItem>,
+    query_tx: &mpsc::UnboundedSender<crate::state::QueryInput>,
 ) -> Option<bool> {
     let idx = (ch as u8 - b'1') as usize; // '1' -> 0
     if app.options_menu_open {
-        handle_options_menu_numeric(idx, app, details_tx)
+        handle_options_menu_numeric(idx, app, details_tx, query_tx)
     } else if app.panels_menu_open {
         Some(handle_panels_menu_numeric(idx, app))
     } else if app.config_menu_open {
@@ -1133,7 +1146,7 @@ pub(super) fn handle_global_key(
     if let KeyCode::Char(ch) = ke.code
         && ch.is_ascii_digit()
         && ch != '0'
-        && let Some(result) = handle_menu_numeric_selection(ch, app, details_tx)
+        && let Some(result) = handle_menu_numeric_selection(ch, app, details_tx, query_tx)
     {
         return Some(result);
     }
@@ -1437,6 +1450,7 @@ mod tests {
     #[test]
     fn options_menu_numeric_opens_pi_scan_from_package_and_news() {
         let (details_tx, _details_rx) = mpsc::unbounded_channel::<PackageItem>();
+        let (query_tx, _query_rx) = mpsc::unbounded_channel::<crate::state::QueryInput>();
         for (mode, index) in [
             (crate::state::types::AppMode::Package, 4),
             (crate::state::types::AppMode::News, 3),
@@ -1445,12 +1459,53 @@ mod tests {
             app.app_mode = mode;
             app.options_menu_open = true;
 
-            let handled = handle_options_menu_numeric(index, &mut app, &details_tx);
+            let handled = handle_options_menu_numeric(index, &mut app, &details_tx, &query_tx);
 
             assert_eq!(handled, Some(false));
             assert!(matches!(app.app_mode, crate::state::types::AppMode::PiScan));
             assert!(!app.options_menu_open);
         }
+    }
+
+    /// What: Leaving the installed-only view re-runs the query shown in the search box.
+    ///
+    /// Inputs:
+    /// - Installed-only view with query `fd`; the saved all-view list holds results of
+    ///   another query (`bat`).
+    ///
+    /// Output:
+    /// - A new query with text `fd` is sent and becomes the latest query id, so the
+    ///   saved `bat` list cannot stay on screen as the result of `fd`.
+    ///
+    /// Details:
+    /// - Regression test for A.10. Only the disable path is exercised; enabling runs
+    ///   `pacman -Qe` and writes `installed_packages.txt`.
+    #[test]
+    fn leaving_installed_view_requeries_current_input() {
+        let (details_tx, _details_rx) = mpsc::unbounded_channel::<PackageItem>();
+        let (query_tx, mut query_rx) = mpsc::unbounded_channel::<crate::state::QueryInput>();
+        let mut app = new_app();
+        app.installed_only_mode = true;
+        app.input = "fd".into();
+        app.results_backup_for_toggle = Some(vec![PackageItem {
+            name: "bat".into(),
+            version: "1".into(),
+            description: String::new(),
+            source: crate::state::Source::Aur,
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        }]);
+        let before = app.latest_query_id;
+
+        handle_options_installed_only_toggle(&mut app, &details_tx, &query_tx);
+
+        assert!(!app.installed_only_mode);
+        let query = query_rx.try_recv().expect("toggle must re-run the query");
+        assert_eq!(query.text, "fd");
+        assert_eq!(query.id, app.latest_query_id);
+        assert_ne!(app.latest_query_id, before);
+        assert!(!crate::logic::results_match_query(&app));
     }
 
     #[test]

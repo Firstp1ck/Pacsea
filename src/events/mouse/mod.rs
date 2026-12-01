@@ -103,7 +103,7 @@ pub fn handle_mouse_event_with_pkgbuild_checks(
     }
     if in_config_editor
         && is_left_down
-        && let Some(handled) = menus::handle_menus_mouse(mx, my, app, details_tx)
+        && let Some(handled) = menus::handle_menus_mouse(mx, my, app, details_tx, query_tx)
     {
         return handled;
     }
@@ -133,7 +133,9 @@ pub fn handle_mouse_event_with_pkgbuild_checks(
     }
 
     // Menu interactions (sort, options, config, panels, import/export)
-    if is_left_down && let Some(handled) = menus::handle_menus_mouse(mx, my, app, details_tx) {
+    if is_left_down
+        && let Some(handled) = menus::handle_menus_mouse(mx, my, app, details_tx, query_tx)
+    {
         return handled;
     }
 
