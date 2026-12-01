@@ -80,6 +80,9 @@ pub(super) fn handle_enter_key(app: &mut AppState) -> bool {
     };
 
     if should_close {
+        if super::command_keys::conflict_confirmation_pending(app) {
+            return false;
+        }
         // Use the same flow as "p" key - delegate to handle_proceed functions
         // This ensures reinstall check and batch update check happen before password prompt
         let (items_clone, action_clone, header_chips_clone, cascade_mode) =

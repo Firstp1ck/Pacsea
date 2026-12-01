@@ -533,6 +533,8 @@ pub struct AppState {
     pub executor_running: bool,
     /// Deadline for a second exit chord that quits while an operation is running (A.7).
     pub exit_confirm_deadline: Option<Instant>,
+    /// Deadline for a second proceed press that installs despite known package conflicts (B.14).
+    pub preflight_conflict_confirm_deadline: Option<Instant>,
 
     // User settings loaded at startup
     /// Left pane width percentage.

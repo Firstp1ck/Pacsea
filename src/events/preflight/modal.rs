@@ -85,6 +85,7 @@ pub(super) fn close_preflight_modal(
     app.preflight_files_items = None;
     app.preflight_services_items = None;
     app.preflight_sandbox_items = None;
+    app.preflight_conflict_confirm_deadline = None;
     app.modal = crate::state::Modal::None;
 }
 

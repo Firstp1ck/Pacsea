@@ -608,6 +608,7 @@ impl Default for AppState {
             password_prompt_faillock_warning: None,
             displayed_query_id: 0,
             exit_confirm_deadline: None,
+            preflight_conflict_confirm_deadline: None,
             layout_left_pct,
             layout_center_pct,
             layout_right_pct,

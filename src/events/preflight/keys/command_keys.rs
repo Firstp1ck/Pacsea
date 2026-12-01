@@ -461,6 +461,48 @@ const fn unresolved_removal_warning(deps_error: Option<&String>) -> &'static str
     }
 }
 
+/// How long a second proceed press confirms an install with known conflicts (B.14).
+pub const CONFLICT_CONFIRM_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What: Hold an install with known package conflicts until the user confirms (B.14).
+///
+/// Inputs:
+/// - `app`: Mutable application state with the Preflight modal.
+///
+/// Output:
+/// - `true` when this proceed press must stop; `false` to proceed.
+///
+/// Details:
+/// - Conflicts never block: the first press switches to the Summary tab, where the conflict
+///   warnings explain what pacman will most likely do, and arms a confirmation window; a
+///   second press within [`CONFLICT_CONFIRM_WINDOW`] proceeds.
+/// - Only install previews hold; removals and downgrades proceed unchanged.
+pub(in crate::events::preflight) fn conflict_confirmation_pending(app: &mut AppState) -> bool {
+    let crate::state::Modal::Preflight {
+        action: crate::state::PreflightAction::Install,
+        dependency_info,
+        tab,
+        ..
+    } = &mut app.modal
+    else {
+        return false;
+    };
+    if crate::logic::preflight::conflict_count(dependency_info) == 0 {
+        return false;
+    }
+    let now = std::time::Instant::now();
+    if app
+        .preflight_conflict_confirm_deadline
+        .take()
+        .is_some_and(|deadline| now <= deadline)
+    {
+        return false;
+    }
+    *tab = crate::state::PreflightTab::Summary;
+    app.preflight_conflict_confirm_deadline = Some(now + CONFLICT_CONFIRM_WINDOW);
+    true
+}
+
 /// What: Handle p key - proceed with install/remove.
 ///
 /// Inputs:
@@ -473,6 +515,9 @@ const fn unresolved_removal_warning(deps_error: Option<&String>) -> &'static str
 /// - Closes the modal if install/remove is triggered, but TUI remains open.
 #[allow(clippy::too_many_lines)] // Function handles complex preflight proceed logic (function has 208 lines)
 pub(super) fn handle_p_key(app: &mut AppState) -> bool {
+    if conflict_confirmation_pending(app) {
+        return false;
+    }
     let new_summary: Option<Vec<crate::state::modal::ReverseRootSummary>> = None;
     let mut blocked_dep_count: Option<usize> = None;
     let mut removal_names: Option<Vec<String>> = None;
