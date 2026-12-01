@@ -51,3 +51,24 @@ pub fn restore_terminal() -> Result<()> {
     execute!(std::io::stdout(), DisableMouseCapture, LeaveAlternateScreen)?;
     Ok(())
 }
+
+/// What: Install a panic hook that restores the terminal before the panic message prints.
+///
+/// Inputs:
+/// - None
+///
+/// Output:
+/// - Replaces the process panic hook; the previous hook still runs afterwards.
+///
+/// Details:
+/// - Without this, the default hook writes the panic text onto the alternate screen and the
+///   restore guard then leaves that screen, so the user saw no explanation (A.1).
+/// - The panic is also written to the log through `tracing::error!`.
+pub fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = restore_terminal();
+        tracing::error!(panic = %info, "Pacsea panicked");
+        previous(info);
+    }));
+}

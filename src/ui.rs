@@ -835,4 +835,43 @@ mod tests {
         assert!(app.results_rect.is_some());
         assert!(app.details_rect.is_some());
     }
+
+    /// What: Verify top-bar dropdown menus never draw outside a tiny terminal (A.1).
+    ///
+    /// Inputs:
+    /// - Terminal sizes 20x5, 20x6 and 20x8 with each of the Config, Panels, Options and
+    ///   collapsed menus open.
+    ///
+    /// Output:
+    /// - Every frame renders without panicking.
+    ///
+    /// Details:
+    /// - Regression guard: `Clear` used to index past the buffer when the menu rect was taller
+    ///   than the terminal, which aborted the process with exit code 101.
+    #[test]
+    fn dropdown_menus_do_not_panic_in_tiny_terminal() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        type MenuFlag = fn(&mut crate::state::AppState);
+        let openers: [MenuFlag; 4] = [
+            |a| a.config_menu_open = true,
+            |a| a.panels_menu_open = true,
+            |a| a.options_menu_open = true,
+            |a| a.collapsed_menu_open = true,
+        ];
+        for (w, h) in [(20u16, 5u16), (20, 6), (20, 8), (12, 3)] {
+            for open in openers {
+                let mut term =
+                    Terminal::new(TestBackend::new(w, h)).expect("failed to create test terminal");
+                let mut app = crate::state::AppState::default();
+                init_test_translations(&mut app);
+                open(&mut app);
+                // Draw twice: the second frame uses button rects recorded by the first.
+                for _ in 0..2 {
+                    term.draw(|f| super::ui(f, &mut app))
+                        .expect("failed to draw tiny terminal frame");
+                }
+            }
+        }
+    }
 }

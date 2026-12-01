@@ -136,6 +136,7 @@ pub async fn run(dry_run_flag: bool) -> Result<()> {
 
     if !headless {
         setup_terminal()?;
+        super::terminal::install_panic_hook();
     }
     let mut terminal_restore_guard = TerminalRestoreGuard::new(!headless);
     let mut terminal = if headless {
