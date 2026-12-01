@@ -839,6 +839,7 @@ en-US:
           options: "Options"
       filters:
         aur: "AUR"
+        aur_offline: "AUR offline"
         core: "core"
         extra: "extra"
         multilib: "multilib"

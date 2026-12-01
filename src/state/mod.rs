@@ -35,9 +35,9 @@ pub use pi_scan_ui::{
     PiScanView, PiScanWorkspaceState,
 };
 pub use types::{
-    ArchStatusColor, Focus, InstalledPackagesMode, NewsItem, PackageDetails, PackageItem,
-    PkgbuildCheckRequest, PkgbuildCheckResponse, QueryInput, RightPaneFocus, SearchResults,
-    SecureString, SortMode, Source,
+    ArchStatusColor, AurSearchStatus, Focus, InstalledPackagesMode, NewsItem, PackageDetails,
+    PackageItem, PkgbuildCheckRequest, PkgbuildCheckResponse, QueryInput, RightPaneFocus,
+    SearchResults, SecureString, SortMode, Source,
 };
 
 #[cfg(test)]

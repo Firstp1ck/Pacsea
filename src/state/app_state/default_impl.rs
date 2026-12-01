@@ -676,6 +676,7 @@ impl Default for AppState {
             installed_only_mode,
             right_pane_focus,
             package_marker,
+            aur_search_offline: false,
             results_filter_show_aur,
             results_filter_show_core,
             results_filter_show_extra,

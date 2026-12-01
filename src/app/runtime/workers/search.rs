@@ -10,8 +10,9 @@ use tokio::{
 
 use crate::index as pkgindex;
 use crate::integrations::arch_toolkit::ToolkitContext;
+use crate::integrations::arch_toolkit::aur::AurSearchReply;
 use crate::sources;
-use crate::state::{PackageItem, QueryInput, SearchResults, Source};
+use crate::state::{AurSearchStatus, PackageItem, QueryInput, SearchResults, Source};
 use crate::util::{fuzzy_match_rank_with_matcher, match_rank, repo_order};
 
 /// What: Spawn background worker for search queries.
@@ -54,6 +55,7 @@ pub fn spawn_search_worker(
                 let _ = search_result_tx.send(SearchResults {
                     id: latest.id,
                     items,
+                    aur_status: AurSearchStatus::NotQueried,
                 });
                 continue;
             }
@@ -105,13 +107,14 @@ fn handle_empty_query(index_path: &Path) -> Vec<PackageItem> {
 /// Inputs:
 /// - `query`: Query being answered (its id tags both result messages)
 /// - `index_path`: Path to official package index
-/// - `aur`: Future that resolves to the AUR rows and any errors
+/// - `aur`: Future that resolves to the AUR search reply
 /// - `tx`: Channel for search results
 /// - `err_tx`: Channel for user-facing errors
 ///
 /// Output:
-/// - Sends the official matches at once, then the merged official + AUR list with the
-///   same id once `aur` resolves; AUR errors go to `err_tx`.
+/// - Sends the official matches at once (`aur_status` `NotQueried`), then the merged
+///   official + AUR list with the same id and the reply's status once `aur` resolves;
+///   AUR errors go to `err_tx`.
 ///
 /// Details:
 /// - The AUR request can take up to its timeout (about 10 s) when offline. Official rows
@@ -125,14 +128,17 @@ async fn send_search_results<F>(
     tx: &mpsc::UnboundedSender<SearchResults>,
     err_tx: &mpsc::UnboundedSender<String>,
 ) where
-    F: std::future::Future<Output = (Vec<PackageItem>, Vec<String>)>,
+    F: std::future::Future<Output = AurSearchReply>,
 {
     let official = official_search_results(&query.text, query.fuzzy, index_path);
     let _ = tx.send(SearchResults {
         id: query.id,
         items: finalize_results(official.clone(), &query.text, query.fuzzy),
+        aur_status: AurSearchStatus::NotQueried,
     });
-    let (aur_items, errors) = aur.await;
+    let reply = aur.await;
+    let aur_status = reply.status();
+    let (aur_items, errors) = reply.into_parts();
     for e in errors {
         let _ = err_tx.send(e);
     }
@@ -141,6 +147,7 @@ async fn send_search_results<F>(
     let _ = tx.send(SearchResults {
         id: query.id,
         items: finalize_results(merged, &query.text, query.fuzzy),
+        aur_status,
     });
 }
 
@@ -472,18 +479,15 @@ mod tests {
         };
         let aur = async move {
             let _ = aur_wait.await;
-            (
-                vec![PackageItem {
-                    name: "zz-a15-git".into(),
-                    version: "1".into(),
-                    description: String::new(),
-                    source: Source::Aur,
-                    popularity: None,
-                    out_of_date: None,
-                    orphaned: false,
-                }],
-                vec!["AUR search unavailable: offline".to_string()],
-            )
+            AurSearchReply::Rows(vec![PackageItem {
+                name: "zz-a15-git".into(),
+                version: "1".into(),
+                description: String::new(),
+                source: Source::Aur,
+                popularity: None,
+                out_of_date: None,
+                orphaned: false,
+            }])
         };
         let index_path = std::env::temp_dir().join("pacsea_a15_missing_index.json");
         let task = tokio::spawn(async move {
@@ -495,6 +499,7 @@ mod tests {
             .expect("official results must not wait for AUR")
             .expect("channel open");
         assert_eq!(first.id, 7);
+        assert_eq!(first.aur_status, AurSearchStatus::NotQueried);
         assert!(first.items.iter().all(|p| !matches!(p.source, Source::Aur)));
 
         let _ = aur_done.send(());
@@ -502,6 +507,43 @@ mod tests {
         let second = rx.recv().await.expect("merged results");
         assert_eq!(second.id, 7);
         assert!(second.items.iter().any(|p| p.name == "zz-a15-git"));
+        assert_eq!(second.aur_status, AurSearchStatus::Answered);
+        assert!(
+            err_rx.try_recv().is_err(),
+            "rows reply must not report an error"
+        );
+    }
+
+    #[tokio::test]
+    /// What: A failed AUR request forwards its error and marks the merged results unreachable.
+    ///
+    /// Inputs:
+    /// - Query `zz-b13` (id 9) whose AUR reply is `Unreachable`.
+    ///
+    /// Output:
+    /// - Two messages with id 9: official-only (`NotQueried`) then merged (`Unreachable`);
+    ///   the error text reaches `err_tx`.
+    ///
+    /// Details:
+    /// - B.13: the event loop uses `aur_status` to show the "AUR offline" chip.
+    async fn unreachable_aur_reply_is_reported_in_results() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (err_tx, mut err_rx) = mpsc::unbounded_channel();
+        let query = QueryInput {
+            id: 9,
+            text: "zz-b13".into(),
+            fuzzy: false,
+        };
+        let aur =
+            async { AurSearchReply::Unreachable("AUR search unavailable: offline".to_string()) };
+        let index_path = std::env::temp_dir().join("pacsea_b13_missing_index.json");
+        send_search_results(&query, &index_path, aur, &tx, &err_tx).await;
+
+        let first = rx.recv().await.expect("official results");
+        assert_eq!(first.aur_status, AurSearchStatus::NotQueried);
+        let second = rx.recv().await.expect("merged results");
+        assert_eq!(second.id, 9);
+        assert_eq!(second.aur_status, AurSearchStatus::Unreachable);
         assert_eq!(
             err_rx.recv().await.as_deref(),
             Some("AUR search unavailable: offline")

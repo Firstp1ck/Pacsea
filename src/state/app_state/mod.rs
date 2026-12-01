@@ -703,6 +703,9 @@ pub struct AppState {
     pub package_marker: crate::theme::PackageMarker,
 
     // Results filters UI
+    /// Whether the last AUR search failed before the AUR answered; marks the AUR filter
+    /// chip as offline until the next AUR answer (B.13).
+    pub aur_search_offline: bool,
     /// Whether to include AUR packages in the Results view.
     pub results_filter_show_aur: bool,
     /// Whether to include packages from the `core` repo in the Results view.

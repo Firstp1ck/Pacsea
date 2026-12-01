@@ -842,6 +842,7 @@ hu-HU:
           options: "Beállítások"
       filters:
         aur: "AUR"
+        aur_offline: "AUR offline"
         core: "core"
         extra: "extra"
         multilib: "multilib"

@@ -1,6 +1,27 @@
 use tokio::sync::mpsc;
 
-use crate::state::{AppState, PackageDetails, PackageItem, SearchResults, Source};
+use crate::state::{AppState, AurSearchStatus, PackageDetails, PackageItem, SearchResults, Source};
+
+/// What: Update the "AUR offline" marker from one search results message.
+///
+/// Inputs:
+/// - `app`: Application state.
+/// - `status`: AUR outcome carried by the message.
+///
+/// Output:
+/// - Sets `app.aur_search_offline` for `Unreachable`, clears it for `Answered`, and leaves
+///   it unchanged for `NotQueried`.
+///
+/// Details:
+/// - B.13: since A.15 an offline AUR only raises a toast per query, so the AUR filter chip
+///   keeps a persistent marker until the AUR answers again.
+const fn record_aur_search_status(app: &mut AppState, status: AurSearchStatus) {
+    match status {
+        AurSearchStatus::Answered => app.aur_search_offline = false,
+        AurSearchStatus::Unreachable => app.aur_search_offline = true,
+        AurSearchStatus::NotQueried => {}
+    }
+}
 
 /// What: Whether two package sources are the same repository (or both AUR).
 ///
@@ -45,6 +66,7 @@ pub fn handle_search_results(
     if new_results.id != app.latest_query_id {
         return;
     }
+    record_aur_search_status(app, new_results.aur_status);
     app.displayed_query_id = new_results.id;
 
     // Always process incoming worker results, even if query text is unchanged.
@@ -254,6 +276,63 @@ mod tests {
     }
 
     #[test]
+    /// What: The AUR offline marker follows the AUR outcome of current results.
+    ///
+    /// Inputs:
+    /// - Results for the latest query with `Unreachable`, then `NotQueried`, then
+    ///   `Answered`; and a stale `Answered` message for an older query.
+    ///
+    /// Output:
+    /// - Marker set by `Unreachable`, kept by `NotQueried` and by the stale message, cleared
+    ///   by `Answered`.
+    ///
+    /// Details:
+    /// - B.13: an offline AUR must stay visible after the per-query toast expires.
+    fn handle_search_results_tracks_aur_offline_marker() {
+        let mut app = new_app();
+        app.latest_query_id = 5;
+        let (details_tx, _details_rx) = mpsc::unbounded_channel();
+        let (index_tx, _index_rx) = mpsc::unbounded_channel();
+        let results = |id: u64, aur_status: AurSearchStatus| SearchResults {
+            id,
+            items: Vec::new(),
+            aur_status,
+        };
+
+        handle_search_results(
+            &mut app,
+            results(5, AurSearchStatus::Unreachable),
+            &details_tx,
+            &index_tx,
+        );
+        assert!(app.aur_search_offline);
+        handle_search_results(
+            &mut app,
+            results(5, AurSearchStatus::NotQueried),
+            &details_tx,
+            &index_tx,
+        );
+        assert!(app.aur_search_offline);
+        handle_search_results(
+            &mut app,
+            results(4, AurSearchStatus::Answered),
+            &details_tx,
+            &index_tx,
+        );
+        assert!(
+            app.aur_search_offline,
+            "stale results must not clear the marker"
+        );
+        handle_search_results(
+            &mut app,
+            results(5, AurSearchStatus::Answered),
+            &details_tx,
+            &index_tx,
+        );
+        assert!(!app.aur_search_offline);
+    }
+
+    #[test]
     /// What: Verify that `handle_search_results` ignores results with mismatched query ID.
     ///
     /// Inputs:
@@ -283,6 +362,7 @@ mod tests {
 
         let stale_results = SearchResults {
             id: 2, // Different from app.latest_query_id
+            aur_status: crate::state::AurSearchStatus::NotQueried,
             items: vec![PackageItem {
                 name: "new-package".to_string(),
                 version: "2.0.0".to_string(),
@@ -333,6 +413,7 @@ mod tests {
 
         let new_results = SearchResults {
             id: 1, // Matches app.latest_query_id
+            aur_status: crate::state::AurSearchStatus::NotQueried,
             items: vec![PackageItem {
                 name: "new-package".to_string(),
                 version: "2.0.0".to_string(),
@@ -393,6 +474,7 @@ mod tests {
             &mut app,
             SearchResults {
                 id: 1,
+                aur_status: crate::state::AurSearchStatus::NotQueried,
                 items: official.clone(),
             },
             &details_tx,
@@ -415,6 +497,7 @@ mod tests {
             &mut app,
             SearchResults {
                 id: 1,
+                aur_status: crate::state::AurSearchStatus::NotQueried,
                 items: merged,
             },
             &details_tx,
@@ -452,6 +535,7 @@ mod tests {
         let (index_tx, _index_rx) = mpsc::unbounded_channel();
         let fresh_results = SearchResults {
             id: 5,
+            aur_status: crate::state::AurSearchStatus::NotQueried,
             items: vec![PackageItem {
                 name: "linux".to_string(),
                 version: "6.0".to_string(),

@@ -1,6 +1,7 @@
 //! AUR search query execution and result parsing.
 
 use crate::integrations::arch_toolkit::ToolkitContext;
+use crate::integrations::arch_toolkit::aur::AurSearchReply;
 use crate::state::PackageItem;
 
 /// What: Fetch search results from AUR and return items along with any error messages.
@@ -19,7 +20,7 @@ pub async fn fetch_all_with_errors(query: String) -> (Vec<PackageItem>, Vec<Stri
         Ok(context) => context,
         Err(error) => return (Vec::new(), vec![error.to_string()]),
     };
-    fetch_all_with_context(&context, query).await
+    fetch_all_with_context(&context, query).await.into_parts()
 }
 
 /// What: Fetch AUR search results with a caller-owned shared toolkit context.
@@ -29,18 +30,12 @@ pub async fn fetch_all_with_errors(query: String) -> (Vec<PackageItem>, Vec<Stri
 /// - `query`: Raw query string.
 ///
 /// Output:
-/// - Pacsea package rows and nonfatal user-facing errors.
+/// - [`AurSearchReply`] with Pacsea package rows or a classified user-facing error.
 ///
 /// Details:
 /// - arch-toolkit owns bounded transport and parsing; Pacsea retains the 200-row cap and UI model.
-pub async fn fetch_all_with_context(
-    context: &ToolkitContext,
-    query: String,
-) -> (Vec<PackageItem>, Vec<String>) {
-    match crate::integrations::arch_toolkit::aur::search(context, &query).await {
-        Ok(items) => (items, Vec::new()),
-        Err(error) => (Vec::new(), vec![error]),
-    }
+pub async fn fetch_all_with_context(context: &ToolkitContext, query: String) -> AurSearchReply {
+    crate::integrations::arch_toolkit::aur::search(context, &query).await
 }
 
 #[cfg(test)]
@@ -59,7 +54,9 @@ mod tests {
     async fn invalid_search_query_returns_nonfatal_error() {
         let context = crate::integrations::arch_toolkit::ToolkitContext::new()
             .expect("toolkit context should construct");
-        let (items, errors) = super::fetch_all_with_context(&context, " \t\n ".to_string()).await;
+        let (items, errors) = super::fetch_all_with_context(&context, " \t\n ".to_string())
+            .await
+            .into_parts();
         assert!(items.is_empty());
         assert_eq!(errors.len(), 1);
         assert_eq!(

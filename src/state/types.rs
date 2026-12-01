@@ -553,6 +553,24 @@ pub struct QueryInput {
     pub fuzzy: bool,
 }
 
+/// What: Outcome of the AUR search behind one [`SearchResults`] message.
+///
+/// Details:
+/// - Drives the "AUR offline" marker on the AUR filter chip (B.13): `Unreachable` sets it,
+///   `Answered` clears it, `NotQueried` leaves it as it was.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AurSearchStatus {
+    /// The message carries no AUR answer: official rows sent ahead of the AUR reply, an
+    /// empty query, or a query outside the AUR RPC limits that was never sent.
+    #[default]
+    NotQueried,
+    /// The AUR answered, with rows or with an RPC rejection of the query.
+    Answered,
+    /// The request failed before the AUR answered (network error, timeout, rate limit, or an
+    /// unreadable response).
+    Unreachable,
+}
+
 /// Results corresponding to a prior [`QueryInput`].
 #[derive(Clone, Debug)]
 pub struct SearchResults {
@@ -560,6 +578,8 @@ pub struct SearchResults {
     pub id: u64,
     /// Matching packages in rank order.
     pub items: Vec<PackageItem>,
+    /// Whether this message reflects an AUR answer, a failed AUR request, or neither.
+    pub aur_status: AurSearchStatus,
 }
 
 /// What: Request payload to run PKGBUILD static checks.

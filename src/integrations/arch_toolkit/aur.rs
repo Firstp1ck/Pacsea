@@ -1,9 +1,72 @@
 //! AUR operations and model conversion through arch-toolkit.
 
 use crate::state::types::AurComment;
-use crate::state::{PackageDetails, PackageItem, Source};
+use crate::state::{AurSearchStatus, PackageDetails, PackageItem, Source};
 
 use super::ToolkitContext;
+
+/// What: Result of one AUR search request.
+///
+/// Details:
+/// - Separates "the AUR answered" from "the request never reached the AUR", which the
+///   results title shows as an "AUR offline" chip (B.13).
+#[derive(Debug)]
+pub enum AurSearchReply {
+    /// The query is outside the AUR RPC limits, so no request was made.
+    NotQueried,
+    /// The query was rejected locally before any request (actionable message).
+    Invalid(String),
+    /// The AUR answered with these rows (already capped and converted).
+    Rows(Vec<PackageItem>),
+    /// The AUR answered but rejected the query (message carries the server text).
+    Rejected(String),
+    /// The request failed before the AUR answered (actionable message).
+    Unreachable(String),
+}
+
+impl AurSearchReply {
+    /// What: Classify the reply for the AUR offline marker.
+    ///
+    /// Inputs:
+    /// - `self`: Search reply.
+    ///
+    /// Output:
+    /// - `Answered` for rows or an RPC rejection, `Unreachable` for a failed request, and
+    ///   `NotQueried` when no request was made.
+    ///
+    /// Details:
+    /// - An RPC rejection proves the AUR is reachable, so it clears the marker.
+    #[must_use]
+    pub const fn status(&self) -> AurSearchStatus {
+        match self {
+            Self::NotQueried | Self::Invalid(_) => AurSearchStatus::NotQueried,
+            Self::Rows(_) | Self::Rejected(_) => AurSearchStatus::Answered,
+            Self::Unreachable(_) => AurSearchStatus::Unreachable,
+        }
+    }
+
+    /// What: Split the reply into rows and user-facing errors.
+    ///
+    /// Inputs:
+    /// - `self`: Search reply.
+    ///
+    /// Output:
+    /// - `(rows, errors)`: rows only for `Rows`, one error for `Invalid`, `Rejected` and
+    ///   `Unreachable`, and neither for `NotQueried`.
+    ///
+    /// Details:
+    /// - Matches the `(items, errors)` shape the search worker and CLI already consume.
+    #[must_use]
+    pub fn into_parts(self) -> (Vec<PackageItem>, Vec<String>) {
+        match self {
+            Self::NotQueried => (Vec::new(), Vec::new()),
+            Self::Rows(items) => (items, Vec::new()),
+            Self::Invalid(message) | Self::Rejected(message) | Self::Unreachable(message) => {
+                (Vec::new(), vec![message])
+            }
+        }
+    }
+}
 
 /// What: Search AUR through arch-toolkit while preserving Pacsea result policy.
 ///
@@ -12,38 +75,62 @@ use super::ToolkitContext;
 /// - `query`: Raw user query.
 ///
 /// Output:
-/// - Up to 200 Pacsea package rows or an actionable error message.
+/// - [`AurSearchReply`]: up to 200 Pacsea package rows, or an actionable error message
+///   classified by whether the AUR answered.
 ///
 /// Details:
 /// - Empty queries are rejected before client access, empty package names are filtered, and
 ///   toolkit models do not cross this boundary.
 /// - Queries the AUR RPC always rejects (see [`aur_accepts_query`]) return no AUR rows without
 ///   a request, so a short query shows official results only instead of an error (A.18).
-pub async fn search(context: &ToolkitContext, query: &str) -> Result<Vec<PackageItem>, String> {
+pub async fn search(context: &ToolkitContext, query: &str) -> AurSearchReply {
     let query = query.trim();
     if query.is_empty() {
-        return Err("AUR search query is empty; enter a package name and retry".to_string());
+        return AurSearchReply::Invalid(
+            "AUR search query is empty; enter a package name and retry".to_string(),
+        );
     }
     if !aur_accepts_query(query) {
         tracing::debug!(
             bytes = query.len(),
             "skipping AUR search: query length outside the RPC limits"
         );
-        return Ok(Vec::new());
+        return AurSearchReply::NotQueried;
     }
-    context
-        .aur_client()
-        .aur()
-        .search(query)
-        .await
-        .map(|packages| {
+    match context.aur_client().aur().search(query).await {
+        Ok(packages) => AurSearchReply::Rows(
             packages
                 .into_iter()
                 .take(200)
                 .filter_map(package_item)
-                .collect()
-        })
-        .map_err(|error| search_error_message(&error))
+                .collect(),
+        ),
+        Err(error) => search_error_reply(&error),
+    }
+}
+
+/// What: Classify a failed AUR search by whether the AUR answered.
+///
+/// Inputs:
+/// - `error`: Toolkit error from the search request.
+///
+/// Output:
+/// - `Rejected` for an RPC rejection, `Invalid` for local input validation, otherwise
+///   `Unreachable`; each carries the [`search_error_message`] text.
+///
+/// Details:
+/// - Rate limits and unreadable responses count as unreachable: no AUR rows can be shown.
+fn search_error_reply(error: &arch_toolkit::Error) -> AurSearchReply {
+    let message = search_error_message(error);
+    match error {
+        arch_toolkit::Error::Parse(_) => AurSearchReply::Rejected(message),
+        arch_toolkit::Error::InvalidInput(_)
+        | arch_toolkit::Error::EmptyInput { .. }
+        | arch_toolkit::Error::InvalidSearchQuery { .. }
+        | arch_toolkit::Error::InputTooLong { .. }
+        | arch_toolkit::Error::InvalidPackageName { .. } => AurSearchReply::Invalid(message),
+        _ => AurSearchReply::Unreachable(message),
+    }
 }
 
 /// Shortest query, in characters, the AUR RPC search accepts ("Query arg too small").
@@ -315,7 +402,7 @@ mod tests {
         for query in ["r", "é", &"a".repeat(257)] {
             let rows = super::search(&context, query).await;
             assert!(
-                matches!(&rows, Ok(rows) if rows.is_empty()),
+                matches!(rows, super::AurSearchReply::NotQueried),
                 "{query:?}: {rows:?}"
             );
         }
@@ -356,6 +443,15 @@ mod tests {
         assert!(
             !search_other.contains("more specific query"),
             "{search_other}"
+        );
+
+        assert_eq!(
+            super::search_error_reply(&rejection).status(),
+            crate::state::AurSearchStatus::Answered
+        );
+        assert_eq!(
+            super::search_error_reply(&other).status(),
+            crate::state::AurSearchStatus::Unreachable
         );
 
         let details =
