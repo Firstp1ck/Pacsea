@@ -1,5 +1,5 @@
 use crossterm::{
-    event::{DisableMouseCapture, EnableMouseCapture},
+    event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
@@ -7,13 +7,18 @@ use crossterm::{
 /// Result type alias for terminal operations.
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// What: Enter raw mode and switch to the alternate screen with mouse capture enabled.
+/// What: Enter raw mode and switch to the alternate screen with mouse capture and
+/// bracketed paste enabled.
 ///
 /// Inputs:
 /// - None
 ///
 /// Output:
 /// - `Ok(())` if the terminal was prepared; `Err` on I/O or terminal backend failure.
+///
+/// Details:
+/// - Bracketed paste makes the terminal deliver a paste as one `Event::Paste`
+///   instead of keystrokes, so a pasted newline cannot act as Enter (A.3).
 ///
 /// # Errors
 ///
@@ -27,7 +32,12 @@ pub fn setup_terminal() -> Result<()> {
         return Ok(());
     }
     enable_raw_mode()?;
-    execute!(std::io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+    execute!(
+        std::io::stdout(),
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        EnableBracketedPaste
+    )?;
     Ok(())
 }
 
@@ -48,7 +58,12 @@ pub fn restore_terminal() -> Result<()> {
         return Ok(());
     }
     disable_raw_mode()?;
-    execute!(std::io::stdout(), DisableMouseCapture, LeaveAlternateScreen)?;
+    execute!(
+        std::io::stdout(),
+        DisableBracketedPaste,
+        DisableMouseCapture,
+        LeaveAlternateScreen
+    )?;
     Ok(())
 }
 

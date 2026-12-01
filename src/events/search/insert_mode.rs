@@ -20,15 +20,34 @@ use crate::logic::send_query;
 /// Output: None (modifies app state in place).
 ///
 /// Details:
-/// - Handles both News mode and normal search mode.
-/// - Updates input, caret position, and triggers search queries.
+/// - Delegates to [`insert_text`] with the single character.
 fn handle_character_input(
     ch: char,
     app: &mut AppState,
     query_tx: &mpsc::UnboundedSender<QueryInput>,
 ) {
+    insert_text(ch.encode_utf8(&mut [0; 4]), app, query_tx);
+}
+
+/// What: Append text to the active search input.
+///
+/// Inputs:
+/// - `text`: Text to append (one typed character or a sanitized paste).
+/// - `app`: Mutable application state.
+/// - `query_tx`: Channel to send debounced search queries.
+///
+/// Output: None (modifies app state in place).
+///
+/// Details:
+/// - Handles both News mode and normal search mode.
+/// - Updates input and caret, then refreshes results or sends one query.
+pub(in crate::events) fn insert_text(
+    text: &str,
+    app: &mut AppState,
+    query_tx: &mpsc::UnboundedSender<QueryInput>,
+) {
     if matches!(app.app_mode, crate::state::types::AppMode::News) {
-        app.news_search_input.push(ch);
+        app.news_search_input.push_str(text);
         app.last_input_change = std::time::Instant::now();
         app.last_saved_value = None;
         let caret = char_count(&app.news_search_input);
@@ -36,7 +55,7 @@ fn handle_character_input(
         app.news_search_select_anchor = None;
         app.refresh_news_results();
     } else {
-        app.input.push(ch);
+        app.input.push_str(text);
         app.last_input_change = std::time::Instant::now();
         app.last_saved_value = None;
         app.search_caret = char_count(&app.input);

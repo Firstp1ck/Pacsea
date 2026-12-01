@@ -17,6 +17,8 @@ mod guardrails;
 mod install;
 mod modals;
 mod mouse;
+/// Bracketed-paste routing to focused text fields.
+mod paste;
 /// Optional Pi Scan workspace input handling.
 pub mod pi_scan;
 mod preflight;
@@ -368,6 +370,12 @@ pub fn handle_event_with_pkgbuild_checks(
         return false;
     }
 
+    // Bracketed paste: insert as text into a focused field, never as keys (A.3).
+    if let CEvent::Paste(text) = ev {
+        paste::handle_paste(text, app, query_tx);
+        return false;
+    }
+
     // Mouse handling delegated
     if let CEvent::Mouse(m) = ev {
         return mouse::handle_mouse_event_with_pkgbuild_checks(
@@ -430,6 +438,47 @@ mod tests {
             ""
         );
         assert!(matches!(app.modal, crate::state::Modal::ClosingPiScan));
+    }
+
+    /// What: A bracketed paste reaches the search box as text through the dispatcher.
+    ///
+    /// Inputs:
+    /// - Search insert mode with query `nano`; `Event::Paste("zz\n")`.
+    ///
+    /// Output:
+    /// - Query `nanozz`, no modal opened, no exit requested.
+    ///
+    /// Details:
+    /// - Regression test for A.3: paste events were dropped, and without
+    ///   bracketed paste the newline opened the install preflight.
+    #[test]
+    fn paste_event_is_inserted_as_text() {
+        let mut app = AppState {
+            focus: Focus::Search,
+            search_normal_mode: false,
+            input: "nano".into(),
+            ..AppState::default()
+        };
+        let (qtx, _qrx) = mpsc::unbounded_channel();
+        let (dtx, _drx) = mpsc::unbounded_channel();
+        let (ptx, _prx) = mpsc::unbounded_channel();
+        let (atx, _arx) = mpsc::unbounded_channel();
+        let (pkgb_tx, _pkgb_rx) = mpsc::unbounded_channel();
+        let (comments_tx, _comments_rx) = mpsc::unbounded_channel();
+        let (pkgb_check_tx, _pkgb_check_rx) = mpsc::unbounded_channel();
+        assert!(!handle_event_with_pkgbuild_checks(
+            &CEvent::Paste("zz\n".into()),
+            &mut app,
+            &qtx,
+            &dtx,
+            &ptx,
+            &atx,
+            &pkgb_tx,
+            &comments_tx,
+            &pkgb_check_tx,
+        ));
+        assert_eq!(app.input, "nanozz");
+        assert!(matches!(app.modal, crate::state::Modal::None));
     }
 
     /// Only plain x and shifted X retain a pending scan cancellation through global routing.

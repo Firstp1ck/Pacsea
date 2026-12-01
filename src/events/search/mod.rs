@@ -29,6 +29,8 @@ mod preflight_helpers;
 pub use preflight_helpers::open_preflight_modal;
 // Re-export shift keybind handler for use in other modules
 pub use helpers::handle_shift_keybinds;
+/// Appends sanitized pasted text to the search input.
+pub(in crate::events) use insert_mode::insert_text;
 
 #[cfg(test)]
 mod tests;
