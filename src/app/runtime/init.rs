@@ -706,6 +706,33 @@ pub fn warn_if_config_dir_read_only(app: &mut AppState, dir: &std::path::Path) -
     true
 }
 
+/// What: Warn once at startup when `settings.conf` exists but cannot be read.
+///
+/// Inputs:
+/// - `app`: Application state with translations loaded.
+/// - `dir`: Pacsea config directory.
+///
+/// Output:
+/// - `true` if a warning toast was set.
+///
+/// Details:
+/// - The settings loader then uses defaults and only logs a warning, so the user's settings
+///   seemed to vanish without a reason (B.12).
+/// - Keeps an earlier startup toast, such as the read-only directory warning.
+pub fn warn_if_settings_unreadable(app: &mut AppState, dir: &std::path::Path) -> bool {
+    let path = dir.join("settings.conf");
+    if app.toast_message.is_some() || !path.is_file() || std::fs::read_to_string(&path).is_ok() {
+        return false;
+    }
+    app.toast_message = Some(crate::i18n::t_fmt1(
+        app,
+        "app.toasts.settings_unreadable",
+        path.display(),
+    ));
+    app.toast_expires_at = Some(Instant::now() + std::time::Duration::from_secs(10));
+    true
+}
+
 /// What: Initialize application state by loading settings, caches, and persisted data.
 ///
 /// Inputs:
@@ -1037,6 +1064,47 @@ mod tests {
         assert!(!warned_writable);
         assert!(writable_app.toast_message.is_none());
         assert_eq!(leftovers, usize::from(is_root), "probe file left behind");
+    }
+
+    #[test]
+    /// What: An unreadable `settings.conf` produces one warning toast.
+    ///
+    /// Inputs:
+    /// - Temporary config directory whose `settings.conf` holds invalid UTF-8, then valid text.
+    ///
+    /// Output:
+    /// - Invalid: `true` and a toast naming the file. Valid: `false` and no toast.
+    ///
+    /// Details:
+    /// - Regression test for B.12: defaults were loaded with only a log line.
+    fn unreadable_settings_show_warning_toast() {
+        let dir = std::env::temp_dir().join(format!(
+            "pacsea_test_bad_settings_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("System time is before UNIX epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let settings = dir.join("settings.conf");
+        std::fs::write(&settings, [0xff_u8, 0xfe, 0x00, 0x9f]).expect("write binary settings");
+        let mut app = new_app();
+        let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        app.translations =
+            crate::i18n::load_locale_file("en-US", &locales).expect("load en-US locale");
+        let warned = warn_if_settings_unreadable(&mut app, &dir);
+        let toast = app.toast_message.clone();
+
+        std::fs::write(&settings, "sort_mode = best_matches\n").expect("write text settings");
+        let mut valid_app = new_app();
+        let warned_valid = warn_if_settings_unreadable(&mut valid_app, &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(warned, "unreadable settings not reported");
+        assert!(toast.is_some_and(|t| t.contains("settings.conf")));
+        assert!(!warned_valid);
+        assert!(valid_app.toast_message.is_none());
     }
 
     #[test]

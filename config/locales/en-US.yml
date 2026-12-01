@@ -677,6 +677,7 @@ en-US:
       no_terminal_found: "No terminal emulator found, so nothing was run. Install one (for example alacritty, kitty or xterm) or set preferred_terminal in settings.conf."
       operation_already_running: "Pacsea is still running another operation. Wait for it to finish, then try again."
       config_dir_read_only: "Cannot write to {}: lists, settings and logs will not be saved."
+      settings_unreadable: "{} could not be read (not valid text): using default settings. See pacsea.log for details."
       installing_skipped: "Installing (preflight skipped)"
       preflight_opened: "Preflight opened"
       no_new_news: "No new News today"
