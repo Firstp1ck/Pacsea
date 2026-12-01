@@ -120,10 +120,14 @@ pub async fn search(context: &ToolkitContext, query: &str) -> AurSearchReply {
 ///
 /// Details:
 /// - Rate limits and unreadable responses count as unreachable: no AUR rows can be shown.
+/// - Only an [`is_aur_rpc_rejection`] error counts as an answer; an undecodable body (for
+///   example a captive portal's HTML page) is unreachable (B.13).
 fn search_error_reply(error: &arch_toolkit::Error) -> AurSearchReply {
     let message = search_error_message(error);
+    if is_aur_rpc_rejection(error) {
+        return AurSearchReply::Rejected(message);
+    }
     match error {
-        arch_toolkit::Error::Parse(_) => AurSearchReply::Rejected(message),
         arch_toolkit::Error::InvalidInput(_)
         | arch_toolkit::Error::EmptyInput { .. }
         | arch_toolkit::Error::InvalidSearchQuery { .. }
@@ -167,12 +171,35 @@ fn aur_accepts_query(query: &str) -> bool {
 /// Details:
 /// - Since arch-toolkit 0.4.0 an RPC rejection (for example "Too many package results.") arrives
 ///   as `Error::Parse` carrying the server's message; telling the user to check the network
-///   would be wrong there. Every other variant keeps the network hint (D2).
+///   would be wrong there. Every other error, including an undecodable body, keeps the
+///   network hint (D2).
 fn aur_error_message(operation: &str, error: &arch_toolkit::Error) -> String {
     match error {
-        arch_toolkit::Error::Parse(message) => format!("{operation}: {message}"),
+        arch_toolkit::Error::Parse(message) if is_aur_rpc_rejection(error) => {
+            format!("{operation}: {message}")
+        }
         _ => format!("{operation}: {error}; check the network and retry"),
     }
+}
+
+/// Text arch-toolkit 0.4.0 puts in `Error::Parse` when the AUR RPC returned an error envelope.
+const AUR_RPC_REJECTION_MARKER: &str = "was rejected by the AUR RPC";
+
+/// What: Whether a toolkit error is the AUR RPC refusing the request.
+///
+/// Inputs:
+/// - `error`: Toolkit error from an AUR request.
+///
+/// Output:
+/// - `true` only for `Error::Parse` carrying arch-toolkit's RPC rejection text.
+///
+/// Details:
+/// - arch-toolkit 0.4.0 also uses `Error::Parse` for bodies that are not JSON or lack the
+///   `results` array; those did not come from a working AUR RPC, so they return `false`.
+/// - The variant has no structured field for this, so the check matches the message that
+///   `rpc_results` in arch-toolkit builds for the `type: "error"` envelope.
+fn is_aur_rpc_rejection(error: &arch_toolkit::Error) -> bool {
+    matches!(error, arch_toolkit::Error::Parse(message) if message.contains(AUR_RPC_REJECTION_MARKER))
 }
 
 /// What: Build the user-facing message for a failed AUR search.
@@ -187,7 +214,7 @@ fn aur_error_message(operation: &str, error: &arch_toolkit::Error) -> String {
 /// - The usual rejection for searches is "Too many package results." for short queries.
 fn search_error_message(error: &arch_toolkit::Error) -> String {
     let message = aur_error_message("AUR search unavailable", error);
-    if matches!(error, arch_toolkit::Error::Parse(_)) {
+    if is_aur_rpc_rejection(error) {
         format!("{message}; use a longer or more specific query")
     } else {
         message
@@ -458,6 +485,37 @@ mod tests {
             super::aur_error_message("AUR package details unavailable for paru", &rejection);
         assert!(details.starts_with("AUR package details unavailable for paru"));
         assert!(!details.contains("check the network"), "{details}");
+    }
+
+    /// What: An undecodable or malformed AUR body counts as unreachable, not as an answer.
+    ///
+    /// Inputs:
+    /// - arch-toolkit 0.4.0's `Error::Parse` text for a non-JSON body (for example a captive
+    ///   portal's HTTP-200 HTML page) and for a JSON body without a `results` array.
+    ///
+    /// Output:
+    /// - `Unreachable` status, a "check the network" hint and no "more specific query" hint.
+    ///
+    /// Details:
+    /// - Regression test for B.13: every `Parse` error used to clear the "AUR offline" marker.
+    #[test]
+    fn search_error_reply_treats_undecodable_body_as_unreachable() {
+        for text in [
+            "failed to parse AUR search JSON for 'firefox': expected value at line 1 column 1",
+            "AUR search for query 'firefox' returned an invalid AUR RPC response: missing or \
+             non-array \"results\"",
+        ] {
+            let error = arch_toolkit::Error::Parse(text.to_string());
+            let reply = super::search_error_reply(&error);
+            assert_eq!(
+                reply.status(),
+                crate::state::AurSearchStatus::Unreachable,
+                "{text}"
+            );
+            let message = super::search_error_message(&error);
+            assert!(message.contains("check the network"), "{message}");
+            assert!(!message.contains("more specific query"), "{message}");
+        }
     }
 
     /// What: Verify toolkit AUR search rows preserve Pacsea status fields.
