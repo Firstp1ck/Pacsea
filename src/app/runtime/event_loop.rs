@@ -7224,6 +7224,80 @@ mod tests {
         assert!(app.hidden_operation_modal.is_none());
     }
 
+    /// What: A repository apply hidden while running keeps its follow-up steps for completion.
+    ///
+    /// Inputs:
+    /// - Running repository-apply window (no items) with a pending overlap check and a pending
+    ///   "reopen Repositories" step; Esc; an Alert opened and closed; successful `Finished`;
+    ///   Ctrl+O; Esc on the finished window.
+    ///
+    /// Output:
+    /// - Both steps survive hiding and the unrelated Alert; Ctrl+O shows the finished window and
+    ///   Esc there reopens the Repositories modal, as it does when the window stayed visible.
+    ///
+    /// Details:
+    /// - B.4 follow-up: hiding used to clear both steps, so they never ran after a hidden apply.
+    #[test]
+    fn hidden_repo_apply_keeps_follow_up_steps_until_finished_window_closes() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = failing_install_app(vec![":: Synchronizing package databases…".into()]);
+        app.executor_install_sync_retry_eligible = false;
+        if let crate::state::Modal::PreflightExec { items, .. } = &mut app.modal {
+            items.clear();
+        }
+        app.pending_repo_apply_overlap_check = Some(crate::state::modal::RepoOverlapApplyPending {
+            repo_section: "chaotic-aur".into(),
+            pre_apply_foreign_snapshot: None,
+        });
+        app.pending_repositories_modal_resume =
+            Some(crate::state::modal::RepositoriesModalResume {
+                section_name: "chaotic-aur".into(),
+                scroll: 0,
+            });
+
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(matches!(app.modal, crate::state::Modal::None));
+        assert!(app.pending_repo_apply_overlap_check.is_some());
+        assert!(app.pending_repositories_modal_resume.is_some());
+
+        app.modal = crate::state::Modal::Alert {
+            message: "unrelated".into(),
+        };
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(
+            matches!(app.modal, crate::state::Modal::None),
+            "closing an unrelated alert must not reopen Repositories mid-operation"
+        );
+        assert!(app.pending_repositories_modal_resume.is_some());
+
+        handle_executor_output(
+            &mut app,
+            crate::install::ExecutorOutput::Finished {
+                success: true,
+                exit_code: Some(0),
+                failed_command: None,
+            },
+        );
+        assert!(matches!(app.modal, crate::state::Modal::None));
+        assert!(app.pending_repo_apply_overlap_check.is_some());
+
+        press_key(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
+        assert!(matches!(
+            app.modal,
+            crate::state::Modal::PreflightExec {
+                success: Some(true),
+                ..
+            }
+        ));
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(
+            matches!(app.modal, crate::state::Modal::Repositories { .. }),
+            "expected Repositories, got {:?}",
+            std::mem::discriminant(&app.modal)
+        );
+        assert!(app.pending_repositories_modal_resume.is_none());
+    }
+
     /// What: An AUR search error is a toast, other network errors stay alerts.
     ///
     /// Inputs:

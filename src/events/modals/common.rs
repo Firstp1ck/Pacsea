@@ -347,6 +347,8 @@ fn consume_repo_apply_overlap_on_preflight_exec_enter(
 ///
 /// Details:
 /// - Handles Esc/q to close, Enter to show summary, l to toggle verbose, x to abort
+/// - Esc/q while the operation is in progress only hides the window (B.4) and keeps the
+///   repository overlap check and Repositories reopen step for the finished window
 /// - Success must be passed in since app.modal is taken during dispatch
 pub(super) fn handle_preflight_exec(
     ke: KeyEvent,
@@ -358,6 +360,12 @@ pub(super) fn handle_preflight_exec(
 ) -> bool {
     match ke.code {
         KeyCode::Esc | KeyCode::Char('q') => {
+            if app.operation_in_progress() {
+                // B.4: this only hides the window; the repository follow-up steps run when the
+                // finished window is shown again (`keybind_show_operation`) and closed.
+                app.modal = crate::state::Modal::None;
+                return true;
+            }
             app.pending_repo_apply_overlap_check = None;
             let reopen_ok = success == Some(true);
             if !reopen_ok {
