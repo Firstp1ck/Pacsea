@@ -273,9 +273,18 @@ fn render_log_panel(
     visible_lines.reverse();
     visible_lines.push(footer_line);
 
+    // The newest line is always kept, even when it alone is taller than the panel; scroll to
+    // the bottom so its end and the footer hint stay visible.
+    let total_rows: usize = visible_lines
+        .iter()
+        .map(|line| wrapped_line_count(line, inner_width))
+        .sum();
+    let overflow = u16::try_from(total_rows.saturating_sub(inner_height)).unwrap_or(u16::MAX);
+
     Paragraph::new(visible_lines)
         .style(Style::default().fg(th.text).bg(th.base))
         .wrap(Wrap { trim: false })
+        .scroll((overflow, 0))
         .block(block)
 }
 
@@ -553,5 +562,49 @@ mod tests {
             .map(ratatui::buffer::Cell::symbol)
             .collect();
         assert!(screen.contains("are in conflict"), "{screen}");
+    }
+
+    #[test]
+    /// What: A log line taller than the panel still shows its end and the footer hint.
+    ///
+    /// Inputs:
+    /// - One log line of about 4,000 characters at 100x30.
+    ///
+    /// Output:
+    /// - The line's last word and the close hint are on screen.
+    ///
+    /// Details:
+    /// - Regression test for the Sol review of A.21: the paragraph was not scrolled, so the
+    ///   end of an oversized line and the footer fell below the panel.
+    fn oversized_log_line_keeps_end_and_footer() {
+        let app = english_app();
+        let long = format!("{} END-MARKER", "pkgname-1.0-1 ".repeat(290));
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).expect("terminal");
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_preflight_exec(
+                    f,
+                    &app,
+                    area,
+                    &[],
+                    PreflightAction::Install,
+                    PreflightTab::Summary,
+                    false,
+                    std::slice::from_ref(&long),
+                    &PreflightHeaderChips::default(),
+                );
+            })
+            .expect("draw");
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        let hint = crate::i18n::t(&app, "app.modals.preflight_exec.footer_done");
+        assert!(screen.contains("END-MARKER"), "{screen}");
+        assert!(screen.contains(hint.trim()), "{screen}");
     }
 }
