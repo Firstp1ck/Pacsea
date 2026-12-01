@@ -366,9 +366,10 @@ fn extract_failed_packages(output: &str, helper: &str) -> Vec<String> {
 /// - Shell command text; every interpolated value is single-quoted.
 ///
 /// Details:
-/// - `stdbuf -oL -eL` wraps the program that produces output, never the password pipe:
+/// - `stdbuf -oL -eL` wraps the privilege tool after the password pipe, never the `printf`:
 ///   `stdbuf printf …` would exec `/usr/bin/printf` with the expanded password in its argv
-///   (Sol review of A.2). The password pipe keeps `printf` as a bash builtin.
+///   (Sol review of A.2). It also stays outside `sudo`, so sudoers rules that allow only
+///   `pacman` keep matching (Sol round 2).
 /// - When `with_password` is set the caller must add the stdin prelude and write the password.
 #[cfg(not(target_os = "windows"))]
 fn build_update_command(
@@ -385,10 +386,13 @@ fn build_update_command(
     if program != tool.binary_name() {
         return format!("stdbuf -oL -eL {} {args_str}", shell_single_quote(program));
     }
-    let buffered = format!("stdbuf -oL -eL {args_str}");
     with_password
-        .then(|| pacsea::logic::privilege::build_password_pipe(tool, &buffered))
+        .then(|| pacsea::logic::privilege::build_password_pipe(tool, &args_str))
         .flatten()
+        .and_then(|pipe| {
+            pipe.split_once(" | ")
+                .map(|(feed, privileged)| format!("{feed} | stdbuf -oL -eL {privileged}"))
+        })
         .unwrap_or_else(|| {
             format!(
                 "stdbuf -oL -eL {}",
@@ -1378,8 +1382,8 @@ mod tests {
     /// - Sudo update command for `pacman -Syu` with a password on stdin.
     ///
     /// Output:
-    /// - The command starts with the bare builtin `printf` of the shell variable, and
-    ///   `stdbuf` wraps only the privileged program after `sudo`.
+    /// - The command starts with the bare builtin `printf` of the shell variable;
+    ///   `stdbuf` wraps `sudo`, so sudo still authorizes `pacman` itself.
     ///
     /// Details:
     /// - Regression test for the Sol review of A.2: `stdbuf -oL -eL printf "$pw"` executed
@@ -1387,15 +1391,11 @@ mod tests {
     #[test]
     fn update_password_pipe_keeps_printf_builtin() {
         let cmd = build_update_command(PrivilegeTool::Sudo, "sudo", &["pacman", "-Syu"], true);
-        assert!(
-            cmd.starts_with(&format!(
-                "printf '%s\\n' \"${PASSWORD_SHELL_VAR}\" | sudo -S -p '' "
-            )),
-            "cmd: {cmd}"
-        );
-        assert!(
-            cmd.ends_with("stdbuf -oL -eL 'pacman' '-Syu'"),
-            "cmd: {cmd}"
+        assert_eq!(
+            cmd,
+            format!(
+                "printf '%s\\n' \"${PASSWORD_SHELL_VAR}\" | stdbuf -oL -eL sudo -S -p '' 'pacman' '-Syu'"
+            )
         );
     }
 
