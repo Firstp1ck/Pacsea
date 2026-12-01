@@ -232,7 +232,15 @@ fn build_globals_section(
         &mut spans,
         km.search_normal_toggle.first(),
         key_style,
-        &i18n::t(app, "app.actions.insert_mode"),
+        // Name the mode the toggle switches to, not a fixed "Insert Mode" (B.1).
+        &i18n::t(
+            app,
+            if app.search_normal_mode {
+                "app.actions.insert_mode"
+            } else {
+                "app.actions.normal_mode"
+            },
+        ),
         sep_style,
     );
 
@@ -1493,5 +1501,36 @@ mod tests {
         assert!(editor_row.contains("[Esc]"));
         assert!(!editor_row.contains("Ctrl+S"));
         assert!(!editor_row.contains("Ctrl+K"));
+    }
+
+    #[test]
+    /// What: The mode-toggle hint names the mode the key switches to.
+    ///
+    /// Inputs:
+    /// - Search in insert mode, then in normal mode, with the English locale.
+    ///
+    /// Output:
+    /// - `[Esc] Normal Mode` while inserting and `[Esc] Insert Mode` in normal mode.
+    ///
+    /// Details:
+    /// - Regression test for B.1: the footer always said `[Esc] Insert Mode`.
+    fn toggle_hint_names_target_mode() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let translations = crate::i18n::load_locale_file("en-US", &dir).expect("load en-US locale");
+        let globals = |normal_mode: bool| {
+            let mut app = AppState {
+                search_normal_mode: normal_mode,
+                ..AppState::default()
+            };
+            app.translations.clone_from(&translations);
+            app.translations_fallback.clone_from(&translations);
+            build_globals_section(&app, &theme(), Style::default(), Style::default())
+                .iter()
+                .flat_map(|line| line.spans.iter())
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        };
+        assert!(globals(false).contains("[Esc] Normal Mode"));
+        assert!(globals(true).contains("[Esc] Insert Mode"));
     }
 }

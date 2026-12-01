@@ -57,8 +57,10 @@ de-DE:
       items:
         sudo_timestamp_setup: "sudo-Anmelde-Cache (sudoers)"
         doas_persist_setup: "doas-Persistenzrichtlinie"
-    search_mode_fuzzy: "FUZZY"
-    search_mode_normal: "NORMAL"
+    search_mode_fuzzy: "Treffer: unscharf"
+    search_mode_normal: "Treffer: exakt"
+    search_edit_insert: "EINFÜGEN"
+    search_edit_normal: "NORMAL"
 
     pi_scan:
       title: "Pi-Scan"

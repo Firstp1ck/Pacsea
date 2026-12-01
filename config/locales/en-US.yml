@@ -57,8 +57,10 @@ en-US:
       items:
         sudo_timestamp_setup: "sudo credential cache (sudoers)"
         doas_persist_setup: "doas persist policy setup"
-    search_mode_fuzzy: "FUZZY"
-    search_mode_normal: "NORMAL"
+    search_mode_fuzzy: "match: fuzzy"
+    search_mode_normal: "match: exact"
+    search_edit_insert: "INSERT"
+    search_edit_normal: "NORMAL"
 
     pi_scan:
       title: "Pi Scan"

@@ -60,8 +60,10 @@ hu-HU:
       items:
         sudo_timestamp_setup: "sudo hitelesítési gyorsítótár (sudoers)"
         doas_persist_setup: "doas persist házirend beállítása"
-    search_mode_fuzzy: "KÖZELÍTŐ"
-    search_mode_normal: "NORMÁL"
+    search_mode_fuzzy: "egyezés: közelítő"
+    search_mode_normal: "egyezés: pontos"
+    search_edit_insert: "INSERT"
+    search_edit_normal: "NORMAL"
 
     pi_scan:
       title: "Pi Scan" # TODO: translate to Hungarian
