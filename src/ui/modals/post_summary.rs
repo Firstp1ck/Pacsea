@@ -10,6 +10,27 @@ use crate::i18n;
 use crate::state::AppState;
 use crate::theme::theme;
 
+/// What: Build the summary footer from the actions that are available.
+///
+/// Inputs:
+/// - `app`: Application state (translations).
+/// - `can_restart`: Whether `s` would offer at least one service.
+///
+/// Output:
+/// - Footer text such as `s: restart services  •  Enter/Esc: close`.
+///
+/// Details:
+/// - Each action has its own locale part, so an unavailable action is never advertised
+///   (A.16). Rollback is not offered yet.
+fn post_summary_footer(app: &AppState, can_restart: bool) -> String {
+    let mut parts = Vec::with_capacity(2);
+    if can_restart {
+        parts.push(i18n::t(app, "app.modals.post_summary.footer_restart"));
+    }
+    parts.push(i18n::t(app, "app.modals.post_summary.footer_close"));
+    parts.join("  •  ")
+}
+
 #[allow(clippy::too_many_arguments)]
 /// What: Render the post-transaction summary modal summarizing results and follow-up actions.
 ///
@@ -25,8 +46,8 @@ use crate::theme::theme;
 /// - Draws the summary dialog highlighting status, file counts, and optional services list.
 ///
 /// Details:
-/// - Colors border based on success, truncates service lines to fit, and advertises rollback/service
-///   restart shortcuts.
+/// - Colors border based on success, truncates service lines to fit, and advertises only the
+///   follow-up actions that are available (see [`post_summary_footer`]).
 #[allow(clippy::many_single_char_names)]
 pub fn render_post_summary(
     f: &mut Frame,
@@ -125,7 +146,7 @@ pub fn render_post_summary(
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        i18n::t(app, "app.modals.post_summary.footer_hint"),
+        post_summary_footer(app, !services_pending.is_empty()),
         Style::default()
             .fg(th.subtext1)
             .add_modifier(Modifier::BOLD),
@@ -148,4 +169,78 @@ pub fn render_post_summary(
                 .style(Style::default().bg(th.mantle)),
         );
     f.render_widget(boxw, rect);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_post_summary;
+    use crate::state::AppState;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    /// What: Build an app with the English translations loaded.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - Default `AppState` with en-US strings.
+    ///
+    /// Details:
+    /// - Lets assertions match the user-visible footer text.
+    fn english_app() -> AppState {
+        let mut app = AppState::default();
+        let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        app.translations =
+            crate::i18n::load_locale_file("en-US", &locales).expect("English locale");
+        app
+    }
+
+    /// What: Render the summary and return the screen text.
+    ///
+    /// Inputs:
+    /// - `app`: Application state with translations.
+    /// - `services`: Services listed as pending restart.
+    ///
+    /// Output:
+    /// - The rendered buffer as one string.
+    ///
+    /// Details:
+    /// - Uses a 100x30 test backend.
+    fn render_screen(app: &AppState, services: &[String]) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).expect("terminal");
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_post_summary(f, app, area, true, 3, 0, 0, services, None);
+            })
+            .expect("draw");
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect()
+    }
+
+    #[test]
+    /// What: The footer never advertises rollback, and restart only with services.
+    ///
+    /// Inputs:
+    /// - Summary without services, then with one service.
+    ///
+    /// Output:
+    /// - No `r: rollback` in either; `s: restart services` only in the second.
+    ///
+    /// Details:
+    /// - Regression test for A.16 wave 0: placeholders must not be advertised.
+    fn footer_shows_only_available_actions() {
+        let app = english_app();
+        let none = render_screen(&app, &[]);
+        assert!(!none.contains("rollback"), "{none}");
+        assert!(!none.contains("restart services"), "{none}");
+        assert!(none.contains("Enter/Esc: close"), "{none}");
+        let some = render_screen(&app, &["sshd.service".to_string()]);
+        assert!(!some.contains("rollback"), "{some}");
+        assert!(some.contains("s: restart services"), "{some}");
+    }
 }

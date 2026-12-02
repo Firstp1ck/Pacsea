@@ -338,7 +338,6 @@ fn consume_repo_apply_overlap_on_preflight_exec_enter(
 /// - `ke`: Key event
 /// - `app`: Mutable application state
 /// - `verbose`: Mutable reference to verbose flag
-/// - `abortable`: Whether execution can be aborted
 /// - `items`: Package items being processed
 /// - `success`: Execution success status from the modal
 ///
@@ -346,7 +345,7 @@ fn consume_repo_apply_overlap_on_preflight_exec_enter(
 /// - `true` when modal is closed/transitioned to stop propagation, `false` otherwise
 ///
 /// Details:
-/// - Handles Esc/q to close, Enter to show summary, l to toggle verbose, x to abort
+/// - Handles Esc/q to close, Enter to show summary, l to toggle verbose; `x` is a no-op
 /// - Esc/q while the operation is in progress only hides the window (B.4) and keeps the
 ///   repository overlap check and Repositories reopen step for the finished window
 /// - Success must be passed in since app.modal is taken during dispatch
@@ -354,7 +353,6 @@ pub(super) fn handle_preflight_exec(
     ke: KeyEvent,
     app: &mut AppState,
     verbose: &mut bool,
-    abortable: bool,
     items: &[crate::state::PackageItem],
     success: Option<bool>,
 ) -> bool {
@@ -416,13 +414,8 @@ pub(super) fn handle_preflight_exec(
             app.toast_message = Some(format!("Verbose: {verbose_status}"));
             false
         }
-        // TODO: implement Logic for aborting the transaction
-        KeyCode::Char('x') => {
-            if abortable {
-                app.toast_message = Some(crate::i18n::t(app, "app.toasts.abort_requested"));
-            }
-            false
-        }
+        // `x` (abort) stays a silent no-op until interruptible steps exist (A.16 wave 2);
+        // a placeholder toast made users believe the run was being stopped.
         _ => false,
     }
 }
@@ -438,7 +431,8 @@ pub(super) fn handle_preflight_exec(
 /// - `false` (never stops propagation)
 ///
 /// Details:
-/// - Handles Esc/Enter/q to close, r for rollback, s for service restart
+/// - Handles Esc/Enter/q to close; `s` without pending services shows a toast
+/// - `r` (rollback) is a silent no-op until rollback exists
 /// - Returns `true` when closing modal to stop key propagation
 pub(super) fn handle_post_summary(
     ke: KeyEvent,
@@ -456,17 +450,10 @@ pub(super) fn handle_post_summary(
             super::repositories::reopen_repositories_modal_if_pending(app);
             true // Stop propagation - prevents Enter from opening preflight again
         }
-        KeyCode::Char('r') => {
-            app.toast_message = Some(crate::i18n::t(app, "app.toasts.rollback"));
-            false
-        }
-        // TODO: implement Logic for restarting the services
-        KeyCode::Char('s') => {
-            if services_pending.is_empty() {
-                app.toast_message = Some(crate::i18n::t(app, "app.toasts.no_services_to_restart"));
-            } else {
-                app.toast_message = Some(crate::i18n::t(app, "app.toasts.restart_services"));
-            }
+        // `r` (rollback) stays a silent no-op until rollback exists (A.16 wave 3): an
+        // advertised undo that does nothing makes users assume they can undo.
+        KeyCode::Char('s') if services_pending.is_empty() => {
+            app.toast_message = Some(crate::i18n::t(app, "app.toasts.no_services_to_restart"));
             false
         }
         _ => false,

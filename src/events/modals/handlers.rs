@@ -110,8 +110,7 @@ pub(super) fn handle_preflight_exec_modal(
         }
         let was_in_progress = app.operation_in_progress();
         // Pass success to the handler since app.modal is taken during dispatch
-        let should_stop =
-            super::common::handle_preflight_exec(ke, app, verbose, *abortable, items, *success);
+        let should_stop = super::common::handle_preflight_exec(ke, app, verbose, items, *success);
         let current = Modal::PreflightExec {
             verbose: *verbose,
             log_lines: log_lines.clone(),

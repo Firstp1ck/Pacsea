@@ -687,10 +687,7 @@ hu-HU:
       preflight_opened: "Előzetes ellenőrzés megnyitva"
       no_new_news: "Ma nincsenek új hírek"
       copied_to_clipboard: "Másolva a vágólapra"
-      abort_requested: "Megszakítás kérve (helyőrző)"
-      rollback: "Visszaállítás (helyőrző)"
       no_services_to_restart: "Nincsenek újraindítandó szolgáltatások"
-      restart_services: "Szolgáltatások újraindítása (helyőrző)"
       snapshot_placeholder: "Pillanatkép (helyőrző)"
       dry_run_enabled: "Próbafuttatás engedélyezve"
       dry_run_disabled: "Próbafuttatás letiltva"
@@ -2120,7 +2117,8 @@ hu-HU:
         changed_files: "Módosult fájlok: {} (pacnew: {}, pacsave: {})"
         snapshot: "Pillanatkép: {}"
         services_pending: "Újraindításra váró szolgáltatások:"
-        footer_hint: "r: visszaállítás • s: szolgáltatások újraindítása • Enter/Esc: bezárás"
+        footer_close: "Enter/Esc: bezárás"
+        footer_restart: "s: szolgáltatások újraindítása"
 
     cli:
       guardrails:

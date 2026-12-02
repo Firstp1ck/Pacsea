@@ -684,10 +684,7 @@ de-DE:
       preflight_opened: "Preflight geöffnet"
       no_new_news: "Keine neuen Neuigkeiten heute"
       copied_to_clipboard: "In Zwischenablage kopiert"
-      abort_requested: "Abbruch angefordert (Platzhalter)"
-      rollback: "Zurücksetzen (Platzhalter)"
       no_services_to_restart: "Keine Dienste zum Neustarten"
-      restart_services: "Dienste neu starten (Platzhalter)"
       snapshot_placeholder: "Schnappschuss (Platzhalter)"
       dry_run_enabled: "Trockenlaufmodus aktiviert"
       dry_run_disabled: "Trockenlaufmodus deaktiviert"
@@ -2116,7 +2113,8 @@ de-DE:
         changed_files: "Geänderte Dateien: {} (pacnew: {}, pacsave: {})"
         snapshot: "Schnappschuss: {}"
         services_pending: "Dienste mit ausstehendem Neustart:"
-        footer_hint: "r: zurücksetzen  •  s: Dienste neu starten  •  Enter/Esc: schließen"
+        footer_close: "Enter/Esc: schließen"
+        footer_restart: "s: Dienste neu starten"
 
     cli:
       guardrails:

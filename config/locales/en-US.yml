@@ -684,10 +684,7 @@ en-US:
       preflight_opened: "Preflight opened"
       no_new_news: "No new News today"
       copied_to_clipboard: "Copied to clipboard"
-      abort_requested: "Abort requested (placeholder)"
-      rollback: "Rollback (placeholder)"
       no_services_to_restart: "No services to restart"
-      restart_services: "Restart services (placeholder)"
       snapshot_placeholder: "Snapshot (placeholder)"
       dry_run_enabled: "Dry-run mode enabled"
       dry_run_disabled: "Dry-run mode disabled"
@@ -2116,7 +2113,8 @@ en-US:
         changed_files: "Changed files: {} (pacnew: {}, pacsave: {})"
         snapshot: "Snapshot: {}"
         services_pending: "Services pending restart:"
-        footer_hint: "r: rollback  •  s: restart services  •  Enter/Esc: close"
+        footer_close: "Enter/Esc: close"
+        footer_restart: "s: restart services"
 
     cli:
       guardrails:

@@ -158,3 +158,41 @@ fn preflight_exec_enter_loading_when_no_repo_overlap_pending() {
     assert!(matches!(app.modal, crate::state::Modal::Loading { .. }));
     assert!(app.pending_post_summary_items.is_some());
 }
+
+#[test]
+/// What: `x` in the progress modal does nothing visible until abort exists (wave 0).
+///
+/// Inputs:
+/// - Running `PreflightExec` modal marked `abortable`, `x` key.
+///
+/// Output:
+/// - No toast, no queued executor request, the modal stays open.
+///
+/// Details:
+/// - The key used to show "Abort requested (placeholder)" without stopping anything (A.16).
+fn preflight_exec_x_is_silent_noop() {
+    let mut app = new_app();
+    app.executor_running = true;
+    app.modal = crate::state::Modal::PreflightExec {
+        verbose: false,
+        log_lines: vec![],
+        abortable: true,
+        items: vec![],
+        action: PreflightAction::Install,
+        tab: PreflightTab::Summary,
+        success: None,
+        header_chips: PreflightHeaderChips::default(),
+    };
+    let (add_tx, _add_rx) = mpsc::unbounded_channel::<PackageItem>();
+    handle_modal_key(
+        key_event(KeyCode::Char('x'), KeyModifiers::empty()),
+        &mut app,
+        &add_tx,
+    );
+    assert!(app.toast_message.is_none());
+    assert!(app.pending_executor_request.is_none());
+    assert!(matches!(
+        app.modal,
+        crate::state::Modal::PreflightExec { .. }
+    ));
+}

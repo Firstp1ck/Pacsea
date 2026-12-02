@@ -125,3 +125,36 @@ fn post_summary_numpad_enter_newline_closes_modal() {
     handle_modal_key(ke, &mut app, &add_tx);
     assert!(matches!(app.modal, crate::state::Modal::None));
 }
+
+#[test]
+/// What: `r` on the post-transaction summary does nothing visible (wave 0).
+///
+/// Inputs:
+/// - `PostSummary` modal of a successful run, `r` key.
+///
+/// Output:
+/// - No toast, no queued executor request, the summary stays open.
+///
+/// Details:
+/// - Rollback is not implemented yet; the key used to show a placeholder toast that made
+///   users think an undo existed (A.16).
+fn post_summary_r_is_silent_noop() {
+    let mut app = new_app();
+    app.modal = crate::state::Modal::PostSummary {
+        success: true,
+        changed_files: 0,
+        pacnew_count: 0,
+        pacsave_count: 0,
+        services_pending: vec![],
+        snapshot_label: None,
+    };
+    let (add_tx, _add_rx) = mpsc::unbounded_channel::<PackageItem>();
+    handle_modal_key(
+        key_event(KeyCode::Char('r'), KeyModifiers::empty()),
+        &mut app,
+        &add_tx,
+    );
+    assert!(app.toast_message.is_none());
+    assert!(app.pending_executor_request.is_none());
+    assert!(matches!(app.modal, crate::state::Modal::PostSummary { .. }));
+}
