@@ -3308,6 +3308,8 @@ const PREFLIGHT_EXEC_LOG_LINE_LIMIT: usize = 1000;
 /// - When completion opens a follow-up dialog (stale-db `-Sy` retry, AUR update prompt) and no
 ///   other modal is shown, the dialog stays visible, as with a shown window. When the user is
 ///   in another modal, the dialog is hidden in its place and `keybind_show_operation` shows it.
+/// - A window that stays hidden after its operation ended takes the repository follow-up steps
+///   with it ([`AppState::park_hidden_operation_repo_follow_ups`]).
 fn handle_executor_output(app: &mut AppState, output: crate::install::ExecutorOutput) {
     let modal_shown_instead = show_hidden_exec_modal_for_output(app);
     apply_executor_output(app, output);
@@ -3318,6 +3320,9 @@ fn handle_executor_output(app: &mut AppState, output: crate::install::ExecutorOu
             return;
         }
         app.hidden_operation_modal = Some(std::mem::replace(&mut app.modal, other_modal));
+        if !app.executor_running {
+            app.park_hidden_operation_repo_follow_ups();
+        }
     }
 }
 
@@ -7329,7 +7334,13 @@ mod tests {
             },
         );
         assert!(matches!(app.modal, crate::state::Modal::None));
-        assert!(app.pending_repo_apply_overlap_check.is_some());
+        assert!(
+            app.hidden_operation_repo_follow_ups
+                .as_ref()
+                .is_some_and(
+                    |parked| parked.overlap_check.is_some() && parked.repositories_resume.is_some()
+                )
+        );
 
         press_key(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
         assert!(matches!(
@@ -7346,6 +7357,160 @@ mod tests {
             std::mem::discriminant(&app.modal)
         );
         assert!(app.pending_repositories_modal_resume.is_none());
+    }
+
+    /// What: A new operation that replaces a hidden repository apply does not inherit its
+    /// follow-up steps.
+    ///
+    /// Inputs:
+    /// - Running repository-apply window (A) with a pending overlap check and a pending
+    ///   "reopen Repositories" step; Esc hides it; it finishes successfully while hidden.
+    /// - A new install window (B) is shown and its request is sent; B finishes; Esc.
+    ///
+    /// Output:
+    /// - Sending B drops A's hidden window together with A's overlap check and reopen step;
+    ///   closing B's finished window leaves no modal instead of reopening Repositories.
+    ///
+    /// Details:
+    /// - B.4 follow-up: replacing the hidden window used to leave A's steps behind, so B's
+    ///   window ran them as if they were its own.
+    #[test]
+    fn new_operation_does_not_inherit_replaced_hidden_repo_apply_follow_ups() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let finished_ok = || crate::install::ExecutorOutput::Finished {
+            success: true,
+            exit_code: Some(0),
+            failed_command: None,
+        };
+        let mut app = failing_install_app(Vec::new());
+        app.executor_install_sync_retry_eligible = false;
+        let crate::state::Modal::PreflightExec { items, .. } = &mut app.modal else {
+            panic!("failing_install_app should show a PreflightExec window");
+        };
+        let install_items = std::mem::take(items);
+        app.pending_repo_apply_overlap_check = Some(crate::state::modal::RepoOverlapApplyPending {
+            repo_section: "chaotic-aur".into(),
+            pre_apply_foreign_snapshot: None,
+        });
+        app.pending_repositories_modal_resume =
+            Some(crate::state::modal::RepositoriesModalResume {
+                section_name: "chaotic-aur".into(),
+                scroll: 0,
+            });
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        handle_executor_output(&mut app, finished_ok());
+        assert!(app.hidden_operation_modal.is_some());
+
+        app.modal = crate::state::Modal::PreflightExec {
+            items: install_items,
+            action: crate::state::PreflightAction::Install,
+            tab: crate::state::PreflightTab::Summary,
+            verbose: false,
+            log_lines: Vec::new(),
+            abortable: false,
+            header_chips: crate::state::modal::PreflightHeaderChips::default(),
+            success: None,
+        };
+        app.pending_executor_request = Some(crate::install::ExecutorRequest::CustomCommand {
+            command: "true".to_string(),
+            password: None,
+            dry_run: true,
+        });
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        super::super::tick_handler::send_pending_executor_request(&mut app, &tx);
+        assert!(rx.try_recv().is_ok(), "operation B was not sent");
+        assert!(app.hidden_operation_modal.is_none());
+        assert!(
+            app.pending_repo_apply_overlap_check.is_none(),
+            "operation B inherited the replaced window's overlap check"
+        );
+
+        handle_executor_output(&mut app, finished_ok());
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(
+            matches!(app.modal, crate::state::Modal::None),
+            "closing B's window must not reopen Repositories, got {:?}",
+            std::mem::discriminant(&app.modal)
+        );
+        assert!(app.pending_repositories_modal_resume.is_none());
+    }
+
+    /// What: A new repository apply that replaces a hidden one keeps its own follow-up steps.
+    ///
+    /// Inputs:
+    /// - Repository apply A for `chaotic-aur` hidden and finished successfully; a new apply B
+    ///   for `endeavouros` sets its overlap check and reopen step, shows its window and sends.
+    ///
+    /// Output:
+    /// - A's parked steps are dropped; the live steps are still B's (`endeavouros`).
+    ///
+    /// Details:
+    /// - B.4: B sets its steps before its request is sent, so dropping A's steps must not touch
+    ///   the live fields.
+    #[test]
+    fn new_repo_apply_keeps_own_follow_ups_when_replacing_hidden_repo_apply() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let repo_steps = |app: &mut AppState, section: &str| {
+            app.pending_repo_apply_overlap_check =
+                Some(crate::state::modal::RepoOverlapApplyPending {
+                    repo_section: section.into(),
+                    pre_apply_foreign_snapshot: None,
+                });
+            app.pending_repositories_modal_resume =
+                Some(crate::state::modal::RepositoriesModalResume {
+                    section_name: section.into(),
+                    scroll: 0,
+                });
+        };
+        let mut app = failing_install_app(Vec::new());
+        app.executor_install_sync_retry_eligible = false;
+        if let crate::state::Modal::PreflightExec { items, .. } = &mut app.modal {
+            items.clear();
+        }
+        repo_steps(&mut app, "chaotic-aur");
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        handle_executor_output(
+            &mut app,
+            crate::install::ExecutorOutput::Finished {
+                success: true,
+                exit_code: Some(0),
+                failed_command: None,
+            },
+        );
+
+        repo_steps(&mut app, "endeavouros");
+        app.modal = crate::state::Modal::PreflightExec {
+            items: Vec::new(),
+            action: crate::state::PreflightAction::Install,
+            tab: crate::state::PreflightTab::Summary,
+            verbose: false,
+            log_lines: Vec::new(),
+            abortable: false,
+            header_chips: crate::state::modal::PreflightHeaderChips::default(),
+            success: None,
+        };
+        app.pending_executor_request = Some(crate::install::ExecutorRequest::CustomCommand {
+            command: "true".to_string(),
+            password: None,
+            dry_run: true,
+        });
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        super::super::tick_handler::send_pending_executor_request(&mut app, &tx);
+        assert!(rx.try_recv().is_ok(), "operation B was not sent");
+        assert!(app.hidden_operation_modal.is_none());
+        assert!(app.hidden_operation_repo_follow_ups.is_none());
+        assert_eq!(
+            app.pending_repo_apply_overlap_check
+                .as_ref()
+                .map(|pending| pending.repo_section.as_str()),
+            Some("endeavouros")
+        );
+        assert_eq!(
+            app.pending_repositories_modal_resume
+                .as_ref()
+                .map(|resume| resume.section_name.as_str()),
+            Some("endeavouros")
+        );
     }
 
     /// What: An AUR search error is a toast, other network errors stay alerts.

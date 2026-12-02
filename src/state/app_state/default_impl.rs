@@ -605,6 +605,7 @@ impl Default for AppState {
             toast_expires_at,
             executor_running: false,
             hidden_operation_modal: None,
+            hidden_operation_repo_follow_ups: None,
             last_operation_success: None,
             password_prompt_faillock_checked: false,
             password_prompt_faillock_warning: None,

@@ -2,6 +2,7 @@
 
 use crate::state::Modal;
 use crate::state::app_state::{AppState, recent_capacity};
+use crate::state::modal::HiddenRepoApplyFollowUps;
 use crate::state::types::{
     NewsBookmark, NewsFeedItem, NewsReadFilter, NewsSortMode, severity_rank,
 };
@@ -43,6 +44,71 @@ impl AppState {
             Some(hidden @ Modal::PreflightExec { .. }) => Some(hidden),
             _ => None,
         }
+    }
+
+    /// What: Park the live repository follow-up steps with the finished, hidden operation window.
+    ///
+    /// Inputs:
+    /// - `self`: Application state whose operation just finished while its window is hidden.
+    ///
+    /// Output:
+    /// - Moves `pending_repo_apply_overlap_check` and `pending_repositories_modal_resume` into
+    ///   `hidden_operation_repo_follow_ups` when either is set; otherwise leaves both alone.
+    ///
+    /// Details:
+    /// - B.4: the steps belong to that window, not to whatever operation the user starts next.
+    pub fn park_hidden_operation_repo_follow_ups(&mut self) {
+        if self.pending_repo_apply_overlap_check.is_none()
+            && self.pending_repositories_modal_resume.is_none()
+        {
+            return;
+        }
+        self.hidden_operation_repo_follow_ups = Some(HiddenRepoApplyFollowUps {
+            overlap_check: self.pending_repo_apply_overlap_check.take(),
+            repositories_resume: self.pending_repositories_modal_resume.take(),
+        });
+    }
+
+    /// What: Show the hidden operation window again together with its repository follow-ups.
+    ///
+    /// Inputs:
+    /// - `self`: Application state with a hidden operation window.
+    ///
+    /// Output:
+    /// - `true` when a hidden window was moved into `modal`; `false` when nothing was hidden.
+    ///
+    /// Details:
+    /// - B.4: parked follow-up steps return to the live fields, so closing the window runs
+    ///   them exactly as for a window that stayed visible.
+    pub fn show_hidden_operation_modal(&mut self) -> bool {
+        let Some(hidden) = self.hidden_operation_modal.take() else {
+            return false;
+        };
+        self.modal = hidden;
+        if let Some(follow_ups) = self.hidden_operation_repo_follow_ups.take() {
+            self.pending_repo_apply_overlap_check = follow_ups.overlap_check;
+            self.pending_repositories_modal_resume = follow_ups.repositories_resume;
+        }
+        true
+    }
+
+    /// What: Drop the hidden operation window because a new operation replaces it.
+    ///
+    /// Inputs:
+    /// - `self`: Application state about to start a new operation from a shown window.
+    ///
+    /// Output:
+    /// - Clears `hidden_operation_modal` and its parked repository follow-up steps.
+    ///
+    /// Details:
+    /// - B.4: the parked steps are dropped, not run, as when the user closes a finished apply
+    ///   window with Esc: the overlap check only runs on an explicit Enter, and reopening
+    ///   Repositories after the user moved on to an unrelated operation would come out of
+    ///   nowhere. A new repository apply has already set its own steps in the live fields,
+    ///   which this leaves untouched.
+    pub fn discard_hidden_operation_modal(&mut self) {
+        self.hidden_operation_modal = None;
+        self.hidden_operation_repo_follow_ups = None;
     }
 
     /// What: Return recent searches in most-recent-first order.

@@ -1125,7 +1125,7 @@ pub fn handle_status(app: &mut AppState, txt: &str, color: ArchStatusColor) {
 ///   Pacsea's own operation instead of "another package manager" (A.17).
 /// - A request sent from a shown window starts a new operation, so the hidden window of the
 ///   previous one is dropped.
-fn send_pending_executor_request(
+pub(super) fn send_pending_executor_request(
     app: &mut AppState,
     executor_req_tx: &mpsc::UnboundedSender<crate::install::ExecutorRequest>,
 ) {
@@ -1151,7 +1151,7 @@ fn send_pending_executor_request(
             app.executor_install_sync_retry_eligible = sync_retry_eligible;
             app.last_operation_success = None;
             if exec_shown {
-                app.hidden_operation_modal = None;
+                app.discard_hidden_operation_modal();
             }
         }
         Err(e) => tracing::error!("Failed to send executor request: {:?}", e),

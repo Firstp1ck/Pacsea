@@ -393,12 +393,11 @@ fn handle_escape(app: &mut AppState) -> Option<bool> {
 ///
 /// Details:
 /// - Moves `app.hidden_operation_modal` back into `app.modal`: the progress window with its
-///   full buffered log, or the follow-up dialog its completion opened.
+///   full buffered log, or the follow-up dialog its completion opened, together with its parked
+///   repository follow-up steps.
 /// - With nothing hidden, a short toast says so instead of doing nothing silently.
 fn handle_show_hidden_operation(app: &mut AppState) -> bool {
-    if let Some(hidden) = app.hidden_operation_modal.take() {
-        app.modal = hidden;
-    } else {
+    if !app.show_hidden_operation_modal() {
         app.toast_message = Some(crate::i18n::t(app, "app.toasts.no_hidden_operation"));
         app.toast_expires_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
     }

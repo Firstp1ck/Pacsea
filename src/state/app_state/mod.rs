@@ -9,8 +9,8 @@ use std::{
 use crate::sources::VoteAction;
 use crate::state::config_editor::ConfigEditorState;
 use crate::state::modal::{
-    CascadeMode, Modal, PreflightAction, RepoOverlapApplyPending, RepositoriesModalResume,
-    ServiceImpact,
+    CascadeMode, HiddenRepoApplyFollowUps, Modal, PreflightAction, RepoOverlapApplyPending,
+    RepositoriesModalResume, ServiceImpact,
 };
 use crate::state::types::{
     AppMode, ArchStatusColor, Focus, InstalledPackagesMode, NewsFeedItem, NewsReadFilter,
@@ -536,6 +536,9 @@ pub struct AppState {
     /// output keeps updating it; `keybind_show_operation` shows it again. Cleared when that
     /// window is dismissed after the operation ended or a new operation starts.
     pub hidden_operation_modal: Option<Modal>,
+    /// Repository follow-up steps of the hidden window's operation, parked when it finished
+    /// while hidden (B.4). Restored when the window is shown again, dropped with the window.
+    pub hidden_operation_repo_follow_ups: Option<HiddenRepoApplyFollowUps>,
     /// Exit result of the last executor operation (B.4): `Some(true)` for a successful exit,
     /// `Some(false)` for a non-zero exit or an executor error, `None` while one runs or before
     /// the first one finished. Drives the success/failure mark on the top-bar indicator for a

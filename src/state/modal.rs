@@ -92,6 +92,27 @@ pub struct RepositoriesModalResume {
     pub scroll: u16,
 }
 
+/// What: Repository follow-up steps that belong to a finished, hidden operation window (B.4).
+///
+/// Inputs:
+/// - Moved out of `AppState::pending_repo_apply_overlap_check` and
+///   `AppState::pending_repositories_modal_resume` when the operation finishes while hidden.
+///
+/// Output:
+/// - Moved back when `keybind_show_operation` shows the window again; dropped with the window
+///   when a new operation replaces it.
+///
+/// Details:
+/// - Parking them lets a new repository apply set its own steps in the live fields without
+///   the replaced window's steps being mistaken for them, or the other way round.
+#[derive(Debug, Clone)]
+pub struct HiddenRepoApplyFollowUps {
+    /// Parked foreign overlap check of the hidden repository apply.
+    pub overlap_check: Option<RepoOverlapApplyPending>,
+    /// Parked "reopen Repositories" step of the hidden repository apply.
+    pub repositories_resume: Option<RepositoriesModalResume>,
+}
+
 /// What: Step state for the post-apply foreign vs sync overlap workflow.
 ///
 /// Inputs:
