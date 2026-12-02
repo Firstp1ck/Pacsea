@@ -1,0 +1,1064 @@
+//! Post-transaction service restart detection and classification (A.16 wave 1).
+//!
+//! Read-only: finds running units that a finished run touched, classifies them, and leaves
+//! the restart itself to the executor.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use crate::logic::summary::Coverage;
+
+use super::binaries::extract_binaries_from_file_list;
+use super::systemd::parse_show_blocks;
+use super::units::extract_service_units_from_file_list;
+
+/// What: Why a unit is offered only behind a second confirmation.
+///
+/// Inputs:
+/// - Chosen by [`classify_block`].
+///
+/// Output:
+/// - Rendered as the interruption the restart may cause.
+///
+/// Details:
+/// - `Unknown` covers failed or incomplete classification (treated as critical on purpose).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CriticalReason {
+    /// Display managers: restarting may end the graphical session.
+    GraphicalSession,
+    /// `sshd`: restarting may drop SSH connections.
+    RemoteSession,
+    /// Network managers and resolvers: restarting may drop the network.
+    Network,
+    /// D-Bus, logind, polkit, gettys: restarting may end login sessions.
+    Session,
+    /// Classification failed or was incomplete.
+    Unknown,
+}
+
+/// What: Why a unit is never offered for restart.
+///
+/// Inputs:
+/// - Chosen by [`classify_block`].
+///
+/// Output:
+/// - Shown as a dimmed, non-selectable row.
+///
+/// Details:
+/// - systemd itself refuses these, or restarting them breaks the running system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ExcludedReason {
+    /// `CanRestart=no`.
+    CannotRestart,
+    /// `RefuseManualStop=yes`.
+    RefusesManualStop,
+    /// `user@*`, `systemd-journald`, `systemd-udevd`.
+    CoreSystem,
+}
+
+/// What: Restart class of a unit.
+///
+/// Inputs:
+/// - Produced by [`classify_block`].
+///
+/// Output:
+/// - Drives preselection, the second confirmation, and whether a row is selectable.
+///
+/// Details:
+/// - Ordered so `Normal` rows sort before `Critical` and `Excluded`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ServiceClass {
+    /// Safe to restart; preselected unless deferred in preflight.
+    Normal,
+    /// Offered, never preselected, needs a second confirmation.
+    Critical(CriticalReason),
+    /// Listed for transparency, never selectable.
+    Excluded(ExcludedReason),
+}
+
+/// What: One unit offered in the restart dialog.
+///
+/// Inputs:
+/// - Built by [`discover_restart_candidates`].
+///
+/// Output:
+/// - Row of `Modal::ServiceRestart`.
+///
+/// Details:
+/// - `package` is the changed package that caused the match, so heuristic matches are
+///   explainable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceCandidate {
+    /// Unit name (`foo.service`, or an expanded `foo@bar.service` instance).
+    pub unit: String,
+    /// Package that shipped the unit or the unit's binary.
+    pub package: String,
+    /// Restart class.
+    pub class: ServiceClass,
+    /// Whether the row starts selected.
+    pub preselected: bool,
+}
+
+/// What: Successful service discovery.
+///
+/// Inputs:
+/// - Built by [`discover_restart_candidates`].
+///
+/// Output:
+/// - Candidates and how complete the package view was.
+///
+/// Details:
+/// - An empty `candidates` list means "no services", unlike a [`DiscoveryError`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceDiscovery {
+    /// Units offered for restart (including excluded rows).
+    pub candidates: Vec<ServiceCandidate>,
+    /// Whether the run's package set came from the `pacman.log` delta.
+    pub coverage: Coverage,
+}
+
+impl ServiceDiscovery {
+    /// What: Whether any unit can be selected for restart.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - `true` when at least one candidate is not excluded.
+    ///
+    /// Details:
+    /// - Drives the `s` footer hint and the "no services" toast.
+    #[must_use]
+    pub fn has_selectable(&self) -> bool {
+        self.candidates
+            .iter()
+            .any(|c| !matches!(c.class, ServiceClass::Excluded(_)))
+    }
+}
+
+/// What: Why service discovery could not run.
+///
+/// Inputs:
+/// - Returned by [`discover_restart_candidates`].
+///
+/// Output:
+/// - Rendered as "discovery failed" or the systemd-missing toast, never as "no services".
+///
+/// Details:
+/// - `Failed` carries a short technical reason for the toast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiscoveryError {
+    /// No `systemctl` or no `/run/systemd/system` (Artix, containers).
+    SystemdMissing,
+    /// A read-only query failed.
+    Failed(String),
+}
+
+/// What: Read-only system queries used by service discovery.
+///
+/// Inputs:
+/// - Implemented by [`SystemProbe`] and by test fakes.
+///
+/// Output:
+/// - Raw command output or parsed sets.
+///
+/// Details:
+/// - Lets tests run discovery without calling real `systemctl` or `pacman`.
+pub trait ServiceProbe {
+    /// What: Whether systemd manages this system.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - `true` when `systemctl` exists and `/run/systemd/system` is present.
+    ///
+    /// Details:
+    /// - Read-only check.
+    fn systemd_available(&self) -> bool;
+
+    /// What: Local file lists for packages.
+    ///
+    /// Inputs:
+    /// - `packages`: Installed package names.
+    ///
+    /// Output:
+    /// - `pacman -Ql` style `<pkg> <path>` lines, or `None` on failure.
+    ///
+    /// Details:
+    /// - Reads the local package database.
+    fn local_file_lists(&self, packages: &[String]) -> Option<String>;
+
+    /// What: Units in the `running` sub-state.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - Unit names, or an error description.
+    ///
+    /// Details:
+    /// - `systemctl list-units --type=service --state=running`.
+    ///
+    /// # Errors
+    /// - When the query fails.
+    fn running_units(&self) -> Result<BTreeSet<String>, String>;
+
+    /// What: `ExecStart*` binaries of units.
+    ///
+    /// Inputs:
+    /// - `units`: Units to inspect.
+    ///
+    /// Output:
+    /// - Unit → binary paths (best effort; may be empty).
+    ///
+    /// Details:
+    /// - Shared with preflight via `fetch_active_service_binaries`.
+    fn unit_exec_binaries(&self, units: &BTreeSet<String>) -> BTreeMap<String, Vec<String>>;
+
+    /// What: Classification properties of units.
+    ///
+    /// Inputs:
+    /// - `units`: Units to classify.
+    ///
+    /// Output:
+    /// - Raw `systemctl show -p Id,Names,CanRestart,RefuseManualStop` output, or an error.
+    ///
+    /// Details:
+    /// - Units are passed as separate arguments after `--`.
+    ///
+    /// # Errors
+    /// - When the query fails.
+    fn show_classification(&self, units: &[String]) -> Result<String, String>;
+}
+
+/// What: [`ServiceProbe`] backed by the real `pacman` and `systemctl`.
+///
+/// Inputs: None.
+///
+/// Output:
+/// - Read-only queries against the running system.
+///
+/// Details:
+/// - Never used in unit tests.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemProbe;
+
+impl ServiceProbe for SystemProbe {
+    fn systemd_available(&self) -> bool {
+        crate::util::command::binary_available("systemctl")
+            && Path::new("/run/systemd/system").is_dir()
+    }
+
+    fn local_file_lists(&self, packages: &[String]) -> Option<String> {
+        super::local_file_lists(packages)
+    }
+
+    fn running_units(&self) -> Result<BTreeSet<String>, String> {
+        super::systemd::fetch_running_units()
+    }
+
+    fn unit_exec_binaries(&self, units: &BTreeSet<String>) -> BTreeMap<String, Vec<String>> {
+        super::systemd::fetch_active_service_binaries(units)
+    }
+
+    fn show_classification(&self, units: &[String]) -> Result<String, String> {
+        let mut args = vec!["show", "-p", "Id,Names,CanRestart,RefuseManualStop", "--"];
+        args.extend(units.iter().map(String::as_str));
+        super::command::run_command(
+            "systemctl",
+            &args,
+            "systemctl show -p Id,Names,CanRestart,RefuseManualStop",
+        )
+    }
+}
+
+/// What: Whether a unit name is safe to pass to `systemctl` in a shell command.
+///
+/// Inputs:
+/// - `unit`: Candidate unit name.
+///
+/// Output:
+/// - `true` when it matches `^[A-Za-z0-9:_.\\@-]+\.service$`.
+///
+/// Details:
+/// - Checked again by the restart command builder before quoting.
+#[must_use]
+pub fn is_valid_service_unit_name(unit: &str) -> bool {
+    unit.strip_suffix(".service").is_some_and(|stem| {
+        !stem.is_empty()
+            && stem.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '.' | '\\' | '@' | '-')
+            })
+    })
+}
+
+/// What: Whether a unit's binary and a package's binary are the same program.
+///
+/// Inputs:
+/// - `service_binary`: Path from the unit's `ExecStart`.
+/// - `package_binary`: Path or bare name from the package file list.
+///
+/// Output:
+/// - `true` when the file names are equal.
+///
+/// Details:
+/// - Shared by preflight and post-transaction detection. Replaces the old suffix match,
+///   which matched a package's `sh` against a unit running `/usr/bin/bash`.
+#[must_use]
+pub(super) fn binary_matches(service_binary: &str, package_binary: &str) -> bool {
+    let service_name = Path::new(service_binary).file_name();
+    service_name.is_some() && service_name == Path::new(package_binary).file_name()
+}
+
+/// What: Units whose `ExecStart` binaries come from a package.
+///
+/// Inputs:
+/// - `unit_binaries`: Unit → `ExecStart` binaries.
+/// - `package_binaries`: Binaries shipped by one package.
+///
+/// Output:
+/// - `(unit, matched package binary)` pairs in unit order.
+///
+/// Details:
+/// - Pure; preflight and post-transaction detection both call it.
+#[must_use]
+pub(super) fn units_using_binaries<'a>(
+    unit_binaries: &'a BTreeMap<String, Vec<String>>,
+    package_binaries: &'a [String],
+) -> Vec<(&'a str, &'a str)> {
+    unit_binaries
+        .iter()
+        .filter_map(|(unit, service_binaries)| {
+            package_binaries
+                .iter()
+                .find(|pb| service_binaries.iter().any(|sb| binary_matches(sb, pb)))
+                .map(|pb| (unit.as_str(), pb.as_str()))
+        })
+        .collect()
+}
+
+/// What: Running instances of a unit file name.
+///
+/// Inputs:
+/// - `unit_file`: `foo.service` or a template `foo@.service`.
+/// - `running`: Running unit names.
+///
+/// Output:
+/// - The unit itself when running, or every running `foo@*.service` for a template.
+///
+/// Details:
+/// - Template files are never running themselves; only their instances are.
+#[must_use]
+pub(super) fn expand_running_instances(unit_file: &str, running: &BTreeSet<String>) -> Vec<String> {
+    if let Some(prefix) = unit_file.strip_suffix("@.service") {
+        let instance_prefix = format!("{prefix}@");
+        return running
+            .iter()
+            .filter(|u| u.starts_with(&instance_prefix) && u.ends_with(".service"))
+            .cloned()
+            .collect();
+    }
+    if running.contains(unit_file) {
+        vec![unit_file.to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// What: Critical reason for one unit name, if any.
+///
+/// Inputs:
+/// - `name`: A unit name (`Id` or an alias from `Names`).
+///
+/// Output:
+/// - The reason when the name is on the critical list.
+///
+/// Details:
+/// - Table from the plan (A.16 wave 1, Detection step 3).
+fn critical_reason_for_name(name: &str) -> Option<CriticalReason> {
+    const GRAPHICAL: [&str; 7] = [
+        "display-manager.service",
+        "gdm.service",
+        "sddm.service",
+        "lightdm.service",
+        "lxdm.service",
+        "ly.service",
+        "greetd.service",
+    ];
+    const NETWORK: [&str; 6] = [
+        "NetworkManager.service",
+        "systemd-networkd.service",
+        "systemd-resolved.service",
+        "iwd.service",
+        "dhcpcd.service",
+        "connman.service",
+    ];
+    const SESSION: [&str; 4] = [
+        "dbus.service",
+        "dbus-broker.service",
+        "systemd-logind.service",
+        "polkit.service",
+    ];
+    if GRAPHICAL.contains(&name) {
+        return Some(CriticalReason::GraphicalSession);
+    }
+    if name == "sshd.service" || name.starts_with("sshd@") {
+        return Some(CriticalReason::RemoteSession);
+    }
+    if NETWORK.contains(&name) || name.starts_with("wpa_supplicant") || name.starts_with("dhcpcd@")
+    {
+        return Some(CriticalReason::Network);
+    }
+    if SESSION.contains(&name) || name.starts_with("getty@") {
+        return Some(CriticalReason::Session);
+    }
+    None
+}
+
+/// What: Whether a unit name is on the never-restart list.
+///
+/// Inputs:
+/// - `name`: A unit name (`Id` or alias).
+///
+/// Output:
+/// - `true` for `user@*`, `systemd-journald` and `systemd-udevd`.
+///
+/// Details:
+/// - Matches the plan's Excluded list.
+fn is_core_system_name(name: &str) -> bool {
+    name.starts_with("user@")
+        || name == "systemd-journald.service"
+        || name == "systemd-udevd.service"
+}
+
+/// What: Classify one unit from its `systemctl show` properties.
+///
+/// Inputs:
+/// - `block`: `Id`, `Names`, `CanRestart`, `RefuseManualStop` of one unit, or `None` when
+///   the unit was missing from the output.
+///
+/// Output:
+/// - [`ServiceClass`]; missing data is `Critical(Unknown)`.
+///
+/// Details:
+/// - Excluded rules run first, then the critical table over `Id` and every alias.
+#[must_use]
+pub fn classify_block(block: Option<&BTreeMap<String, String>>) -> ServiceClass {
+    let Some(block) = block else {
+        return ServiceClass::Critical(CriticalReason::Unknown);
+    };
+    let (Some(id), Some(can_restart), Some(refuse_stop)) = (
+        block.get("Id"),
+        block.get("CanRestart"),
+        block.get("RefuseManualStop"),
+    ) else {
+        return ServiceClass::Critical(CriticalReason::Unknown);
+    };
+    if can_restart.trim() == "no" {
+        return ServiceClass::Excluded(ExcludedReason::CannotRestart);
+    }
+    if refuse_stop.trim() == "yes" {
+        return ServiceClass::Excluded(ExcludedReason::RefusesManualStop);
+    }
+    if can_restart.trim() != "yes" || refuse_stop.trim() != "no" {
+        return ServiceClass::Critical(CriticalReason::Unknown);
+    }
+    let names: Vec<&str> = std::iter::once(id.as_str())
+        .chain(
+            block
+                .get("Names")
+                .map_or("", String::as_str)
+                .split_whitespace(),
+        )
+        .collect();
+    if names.iter().any(|n| is_core_system_name(n)) {
+        return ServiceClass::Excluded(ExcludedReason::CoreSystem);
+    }
+    names
+        .iter()
+        .filter_map(|n| critical_reason_for_name(n))
+        .min()
+        .map_or(ServiceClass::Normal, ServiceClass::Critical)
+}
+
+/// What: Classify units from batched `systemctl show` output.
+///
+/// Inputs:
+/// - `show_output`: Output of `systemctl show -p Id,Names,CanRestart,RefuseManualStop -- …`.
+/// - `units`: Units that were queried.
+///
+/// Output:
+/// - Unit → [`ServiceClass`] for every queried unit.
+///
+/// Details:
+/// - Blocks are matched by `Id`, or by an alias in `Names`; a unit with no block is
+///   `Critical(Unknown)`.
+#[must_use]
+pub fn classify(show_output: &str, units: &[String]) -> BTreeMap<String, ServiceClass> {
+    let blocks = parse_show_blocks(show_output);
+    units
+        .iter()
+        .map(|unit| {
+            let block = blocks.iter().find(|b| {
+                b.get("Id").is_some_and(|id| id == unit)
+                    || b.get("Names")
+                        .is_some_and(|names| names.split_whitespace().any(|n| n == unit))
+            });
+            (unit.clone(), classify_block(block))
+        })
+        .collect()
+}
+
+/// What: Map running units to the changed package that caused them.
+///
+/// Inputs:
+/// - `probe`: System queries.
+/// - `packages`: Packages present after the run.
+/// - `file_lists`: Their local file lists.
+/// - `running`: Running units.
+///
+/// Output:
+/// - Unit → package, first match wins (shipped unit files before binary matches).
+///
+/// Details:
+/// - Shipped `.service` files are expanded to running template instances.
+fn match_units_to_packages(
+    probe: &dyn ServiceProbe,
+    packages: &[String],
+    file_lists: &str,
+    running: &BTreeSet<String>,
+) -> BTreeMap<String, String> {
+    let mut unit_to_package: BTreeMap<String, String> = BTreeMap::new();
+    for package in packages {
+        for unit_file in extract_service_units_from_file_list(file_lists, package) {
+            for unit in expand_running_instances(&unit_file, running) {
+                unit_to_package
+                    .entry(unit)
+                    .or_insert_with(|| package.clone());
+            }
+        }
+    }
+    let unit_binaries = probe.unit_exec_binaries(running);
+    for package in packages {
+        let package_binaries = extract_binaries_from_file_list(file_lists, package);
+        for (unit, binary) in units_using_binaries(&unit_binaries, &package_binaries) {
+            if !unit_to_package.contains_key(unit) {
+                tracing::debug!(
+                    unit,
+                    package,
+                    binary,
+                    "Unit binary belongs to changed package"
+                );
+                unit_to_package.insert(unit.to_string(), package.clone());
+            }
+        }
+    }
+    unit_to_package
+}
+
+/// What: Find running units a finished run touched, and classify them.
+///
+/// Inputs:
+/// - `probe`: Read-only system queries.
+/// - `packages`: Packages present after the run (removed packages already dropped).
+/// - `coverage`: Whether `packages` came from the run's `pacman.log` delta.
+/// - `deferred_units`: Units the user deferred in the preflight Services tab.
+///
+/// Output:
+/// - [`ServiceDiscovery`] sorted by class then unit, or a [`DiscoveryError`].
+///
+/// Details:
+/// - Candidates: running units shipped by the packages (templates expanded) plus running
+///   units whose `ExecStart` binary the packages ship.
+/// - Normal units are preselected unless deferred; Critical and Excluded never are.
+/// - Failed classification marks every unit `Critical(Unknown)` instead of failing.
+/// - Invalid unit names are dropped so they never reach a shell command.
+///
+/// # Errors
+/// - [`DiscoveryError::SystemdMissing`] without systemd.
+/// - [`DiscoveryError::Failed`] when the file lists or running units cannot be read.
+pub fn discover_restart_candidates(
+    probe: &dyn ServiceProbe,
+    packages: &[String],
+    coverage: Coverage,
+    deferred_units: &[String],
+) -> Result<ServiceDiscovery, DiscoveryError> {
+    if !probe.systemd_available() {
+        return Err(DiscoveryError::SystemdMissing);
+    }
+    if packages.is_empty() {
+        return Ok(ServiceDiscovery {
+            candidates: Vec::new(),
+            coverage,
+        });
+    }
+    let file_lists = probe
+        .local_file_lists(packages)
+        .ok_or_else(|| DiscoveryError::Failed("pacman -Ql could not be read".to_string()))?;
+    let running = probe.running_units().map_err(DiscoveryError::Failed)?;
+    let unit_to_package = match_units_to_packages(probe, packages, &file_lists, &running);
+    let units: Vec<String> = unit_to_package
+        .keys()
+        .filter(|u| is_valid_service_unit_name(u))
+        .cloned()
+        .collect();
+    let classes = if units.is_empty() {
+        BTreeMap::new()
+    } else {
+        match probe.show_classification(&units) {
+            Ok(output) => classify(&output, &units),
+            Err(err) => {
+                tracing::warn!(error = %err, "Service classification failed; treating units as critical");
+                BTreeMap::new()
+            }
+        }
+    };
+    let mut candidates: Vec<ServiceCandidate> = units
+        .into_iter()
+        .map(|unit| {
+            let class = classes
+                .get(&unit)
+                .copied()
+                .unwrap_or(ServiceClass::Critical(CriticalReason::Unknown));
+            let preselected = class == ServiceClass::Normal && !deferred_units.contains(&unit);
+            let package = unit_to_package.get(&unit).cloned().unwrap_or_default();
+            ServiceCandidate {
+                unit,
+                package,
+                class,
+                preselected,
+            }
+        })
+        .collect();
+    candidates.sort_by(|a, b| a.class.cmp(&b.class).then_with(|| a.unit.cmp(&b.unit)));
+    Ok(ServiceDiscovery {
+        candidates,
+        coverage,
+    })
+}
+
+/// What: Split units by the output of `systemctl is-active -- <units>`.
+///
+/// Inputs:
+/// - `units`: Units in the order they were queried.
+/// - `is_active_output`: One state per line, in the same order.
+///
+/// Output:
+/// - `(still running, no longer running)`.
+///
+/// Details:
+/// - `active` and `reloading` count as running. A unit without an output line is kept:
+///   `try-restart` never starts a stopped unit, so keeping it is safe.
+#[must_use]
+pub fn split_still_active(units: &[String], is_active_output: &str) -> (Vec<String>, Vec<String>) {
+    let states: Vec<&str> = is_active_output.lines().map(str::trim).collect();
+    units.iter().enumerate().fold(
+        (Vec::new(), Vec::new()),
+        |(mut kept, mut gone), (i, unit)| {
+            match states.get(i) {
+                Some(&("active" | "reloading")) | None => kept.push(unit.clone()),
+                Some(_) => gone.push(unit.clone()),
+            }
+            (kept, gone)
+        },
+    )
+}
+
+/// What: Revalidate selected units right before the restart.
+///
+/// Inputs:
+/// - `units`: Units the user selected.
+///
+/// Output:
+/// - `(still running, no longer running)`, or an error when `systemctl` cannot be run.
+///
+/// Details:
+/// - Read-only. `systemctl is-active` exits non-zero when any unit is inactive, so stdout
+///   is parsed regardless of the exit status.
+///
+/// # Errors
+/// - When `systemctl` cannot be started.
+pub fn revalidate_running(units: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
+    if units.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let output = std::process::Command::new("systemctl")
+        .arg("is-active")
+        .arg("--")
+        .args(units)
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .output()
+        .map_err(|e| {
+            format!("systemd not detected ({e}): restart the services manually with systemctl.")
+        })?;
+    Ok(split_still_active(
+        units,
+        &String::from_utf8_lossy(&output.stdout),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: In-memory [`ServiceProbe`] for discovery tests.
+    ///
+    /// Inputs:
+    /// - Canned outputs per query.
+    ///
+    /// Output:
+    /// - Returns them without running commands.
+    ///
+    /// Details:
+    /// - `show` of `None` simulates a failed classification query.
+    struct FakeProbe {
+        /// Whether systemd is "present".
+        systemd: bool,
+        /// Canned `pacman -Ql` output.
+        file_lists: Option<String>,
+        /// Canned running units.
+        running: Result<BTreeSet<String>, String>,
+        /// Canned `ExecStart` binaries.
+        exec: BTreeMap<String, Vec<String>>,
+        /// Canned classification output.
+        show: Option<String>,
+    }
+
+    impl ServiceProbe for FakeProbe {
+        fn systemd_available(&self) -> bool {
+            self.systemd
+        }
+        fn local_file_lists(&self, _packages: &[String]) -> Option<String> {
+            self.file_lists.clone()
+        }
+        fn running_units(&self) -> Result<BTreeSet<String>, String> {
+            self.running.clone()
+        }
+        fn unit_exec_binaries(&self, _units: &BTreeSet<String>) -> BTreeMap<String, Vec<String>> {
+            self.exec.clone()
+        }
+        fn show_classification(&self, _units: &[String]) -> Result<String, String> {
+            self.show.clone().ok_or_else(|| "show failed".to_string())
+        }
+    }
+
+    /// What: Build a `systemctl show` block for one unit.
+    ///
+    /// Inputs:
+    /// - `id`, `names`, `can_restart`, `refuse`: Property values.
+    ///
+    /// Output:
+    /// - Block text ending in a blank line.
+    ///
+    /// Details:
+    /// - Mirrors systemd's `Key=Value` output.
+    fn show_block(id: &str, names: &str, can_restart: &str, refuse: &str) -> String {
+        format!("Id={id}\nNames={names}\nCanRestart={can_restart}\nRefuseManualStop={refuse}\n\n")
+    }
+
+    /// What: Convert string slices to owned strings.
+    ///
+    /// Inputs:
+    /// - `items`: Slices.
+    ///
+    /// Output:
+    /// - Owned vector.
+    ///
+    /// Details:
+    /// - Test helper.
+    fn owned(items: &[&str]) -> Vec<String> {
+        items.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    /// What: The classifier table covers aliases, instances, refusals and unknowns.
+    ///
+    /// Inputs:
+    /// - Show blocks for gdm (alias `display-manager.service`), an `sshd@` instance, a
+    ///   `CanRestart=no` unit, a normal unit, `user@1000`, and a unit missing from output.
+    ///
+    /// Output:
+    /// - Critical/Excluded/Normal as in the plan; the missing unit is `Critical(Unknown)`.
+    ///
+    /// Details:
+    /// - Pure; no `systemctl`.
+    fn classify_table() {
+        let output = [
+            show_block(
+                "gdm.service",
+                "gdm.service display-manager.service",
+                "yes",
+                "no",
+            ),
+            show_block(
+                "sshd@1-10.0.0.1:22.service",
+                "sshd@1-10.0.0.1:22.service",
+                "yes",
+                "no",
+            ),
+            show_block("oneshot.service", "oneshot.service", "no", "no"),
+            show_block("nginx.service", "nginx.service", "yes", "no"),
+            show_block("user@1000.service", "user@1000.service", "yes", "no"),
+            show_block(
+                "dbus-broker.service",
+                "dbus-broker.service dbus.service",
+                "yes",
+                "no",
+            ),
+            show_block("weird.service", "weird.service", "", "no"),
+        ]
+        .concat();
+        let units = owned(&[
+            "gdm.service",
+            "sshd@1-10.0.0.1:22.service",
+            "oneshot.service",
+            "nginx.service",
+            "user@1000.service",
+            "dbus-broker.service",
+            "weird.service",
+            "missing.service",
+        ]);
+        let classes = classify(&output, &units);
+        assert_eq!(
+            classes["gdm.service"],
+            ServiceClass::Critical(CriticalReason::GraphicalSession)
+        );
+        assert_eq!(
+            classes["sshd@1-10.0.0.1:22.service"],
+            ServiceClass::Critical(CriticalReason::RemoteSession)
+        );
+        assert_eq!(
+            classes["oneshot.service"],
+            ServiceClass::Excluded(ExcludedReason::CannotRestart)
+        );
+        assert_eq!(classes["nginx.service"], ServiceClass::Normal);
+        assert_eq!(
+            classes["user@1000.service"],
+            ServiceClass::Excluded(ExcludedReason::CoreSystem)
+        );
+        assert_eq!(
+            classes["dbus-broker.service"],
+            ServiceClass::Critical(CriticalReason::Session)
+        );
+        assert_eq!(
+            classes["weird.service"],
+            ServiceClass::Critical(CriticalReason::Unknown)
+        );
+        assert_eq!(
+            classes["missing.service"],
+            ServiceClass::Critical(CriticalReason::Unknown)
+        );
+    }
+
+    #[test]
+    /// What: Unit-name validator accepts systemd names and rejects shell metacharacters.
+    ///
+    /// Inputs:
+    /// - Plain, instance and escaped names; hostile and non-service names.
+    ///
+    /// Output:
+    /// - Only well-formed `.service` names pass.
+    ///
+    /// Details:
+    /// - Pattern `^[A-Za-z0-9:_.\\@-]+\.service$`.
+    fn unit_name_validator() {
+        for ok in [
+            "sshd.service",
+            "getty@tty1.service",
+            "systemd-fsck@dev-disk-by\\x2duuid-1.service",
+            "sshd@1-10.0.0.1:22.service",
+        ] {
+            assert!(is_valid_service_unit_name(ok), "{ok}");
+        }
+        for bad in [
+            "a.service; rm -rf /",
+            "$(id).service",
+            "a b.service",
+            "foo.socket",
+            ".service",
+            "x'.service",
+        ] {
+            assert!(!is_valid_service_unit_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    /// What: Template unit files expand to their running instances only.
+    ///
+    /// Inputs:
+    /// - `getty@.service` and `foo.service` against a running set.
+    ///
+    /// Output:
+    /// - Two getty instances; `foo.service` only when running.
+    ///
+    /// Details:
+    /// - `getty-other@` must not match the `getty@` prefix.
+    fn template_expansion() {
+        let running: BTreeSet<String> = owned(&[
+            "getty@tty1.service",
+            "getty@tty2.service",
+            "getty-other@x.service",
+            "foo.service",
+        ])
+        .into_iter()
+        .collect();
+        assert_eq!(
+            expand_running_instances("getty@.service", &running),
+            owned(&["getty@tty1.service", "getty@tty2.service"])
+        );
+        assert_eq!(
+            expand_running_instances("foo.service", &running),
+            owned(&["foo.service"])
+        );
+        assert_eq!(
+            expand_running_instances("bar.service", &running),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    /// What: Binary matching compares file names, not suffixes.
+    ///
+    /// Inputs:
+    /// - Service binaries vs. package binaries.
+    ///
+    /// Output:
+    /// - `/usr/bin/sshd` matches `sshd` and `/usr/bin/sshd`; `/usr/bin/bash` does not match `sh`.
+    ///
+    /// Details:
+    /// - Regression for the old `ends_with` rule.
+    fn binary_matching() {
+        assert!(binary_matches("/usr/bin/sshd", "/usr/bin/sshd"));
+        assert!(binary_matches("/usr/bin/sshd", "sshd"));
+        assert!(!binary_matches("/usr/bin/bash", "sh"));
+        assert!(!binary_matches("/usr/bin/bash", "/usr/bin/sh"));
+    }
+
+    #[test]
+    /// What: An active custom unit whose binary belongs to a changed package is found.
+    ///
+    /// Inputs:
+    /// - Package `customd` ships `/usr/bin/customd` but no unit; the running unit
+    ///   `my-custom.service` runs it. Package `getty-pkg` ships `getty@.service`.
+    ///
+    /// Output:
+    /// - `my-custom.service` (Normal, preselected) caused by `customd`; getty instances are
+    ///   Critical and not preselected; a deferred Normal unit is not preselected.
+    ///
+    /// Details:
+    /// - Uses the fake probe; no commands run.
+    fn discovers_custom_unit_by_binary() {
+        let probe = FakeProbe {
+            systemd: true,
+            file_lists: Some(
+                "customd /usr/bin/customd\nget /usr/lib/systemd/system/getty@.service\nweb /usr/lib/systemd/system/web.service\n"
+                    .to_string(),
+            ),
+            running: Ok(owned(&[
+                "my-custom.service",
+                "getty@tty1.service",
+                "web.service",
+                "unrelated.service",
+            ])
+            .into_iter()
+            .collect()),
+            exec: [
+                ("my-custom.service".to_string(), owned(&["/usr/bin/customd"])),
+                ("unrelated.service".to_string(), owned(&["/usr/bin/other"])),
+            ]
+            .into_iter()
+            .collect(),
+            show: Some(
+                [
+                    show_block("my-custom.service", "my-custom.service", "yes", "no"),
+                    show_block("getty@tty1.service", "getty@tty1.service", "yes", "no"),
+                    show_block("web.service", "web.service", "yes", "no"),
+                ]
+                .concat(),
+            ),
+        };
+        let discovery = discover_restart_candidates(
+            &probe,
+            &owned(&["customd", "get", "web"]),
+            Coverage::Full,
+            &owned(&["web.service"]),
+        )
+        .expect("discovery");
+        let summary: Vec<(&str, &str, ServiceClass, bool)> = discovery
+            .candidates
+            .iter()
+            .map(|c| (c.unit.as_str(), c.package.as_str(), c.class, c.preselected))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("my-custom.service", "customd", ServiceClass::Normal, true),
+                ("web.service", "web", ServiceClass::Normal, false),
+                (
+                    "getty@tty1.service",
+                    "get",
+                    ServiceClass::Critical(CriticalReason::Session),
+                    false
+                ),
+            ]
+        );
+        assert_eq!(discovery.coverage, Coverage::Full);
+    }
+
+    #[test]
+    /// What: Discovery errors are distinct from "no services".
+    ///
+    /// Inputs:
+    /// - No systemd; failing `list-units`; failing classification.
+    ///
+    /// Output:
+    /// - `SystemdMissing`, `Failed`, and all units `Critical(Unknown)` respectively.
+    ///
+    /// Details:
+    /// - A failed classification must never make a unit look safe.
+    fn discovery_failures() {
+        let mut probe = FakeProbe {
+            systemd: false,
+            file_lists: Some("pkg /usr/lib/systemd/system/a.service\n".to_string()),
+            running: Err("boom".to_string()),
+            exec: BTreeMap::new(),
+            show: None,
+        };
+        let pkgs = owned(&["pkg"]);
+        assert_eq!(
+            discover_restart_candidates(&probe, &pkgs, Coverage::Full, &[]),
+            Err(DiscoveryError::SystemdMissing)
+        );
+        probe.systemd = true;
+        assert_eq!(
+            discover_restart_candidates(&probe, &pkgs, Coverage::Full, &[]),
+            Err(DiscoveryError::Failed("boom".to_string()))
+        );
+        probe.running = Ok(owned(&["a.service"]).into_iter().collect());
+        let discovery =
+            discover_restart_candidates(&probe, &pkgs, Coverage::Partial, &[]).expect("discovery");
+        assert_eq!(
+            discovery.candidates[0].class,
+            ServiceClass::Critical(CriticalReason::Unknown)
+        );
+        assert!(!discovery.candidates[0].preselected);
+    }
+
+    #[test]
+    /// What: Revalidation keeps running units and drops stopped ones.
+    ///
+    /// Inputs:
+    /// - Three units with `active`, `inactive` and no output line.
+    ///
+    /// Output:
+    /// - The first and third are kept; the second is reported as gone.
+    ///
+    /// Details:
+    /// - Missing lines are kept because `try-restart` is safe for stopped units.
+    fn split_still_active_by_state() {
+        let units = owned(&["a.service", "b.service", "c.service"]);
+        assert_eq!(
+            split_still_active(&units, "active\ninactive\n"),
+            (owned(&["a.service", "c.service"]), owned(&["b.service"]))
+        );
+    }
+}

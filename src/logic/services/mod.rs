@@ -2,16 +2,17 @@
 
 mod binaries;
 mod command;
+pub mod restart;
 mod systemd;
 mod units;
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use crate::state::modal::{ServiceImpact, ServiceRestartDecision};
 use crate::state::{PackageItem, PreflightAction};
 
 use binaries::collect_binaries_for_package;
+use restart::units_using_binaries;
 use systemd::{fetch_active_service_binaries, fetch_active_units};
 use units::collect_service_units_for_package;
 
@@ -123,40 +124,19 @@ pub fn resolve_service_impacts(
         for item in items {
             match collect_binaries_for_package(&item.name, &item.source) {
                 Ok(binaries) => {
-                    for binary in binaries {
-                        // Check if this binary is used by any active service
-                        for (unit_name, service_binaries) in &active_service_binaries {
-                            if service_binaries.iter().any(|sb| {
-                                // Match exact path, or match binary name
-                                // Handle cases like: service uses "/usr/bin/foo", package provides "/usr/bin/foo"
-                                // or service uses "/usr/bin/foo", package provides "foo"
-                                sb == &binary
-                                    || binary.ends_with(sb)
-                                    || sb.ends_with(&binary)
-                                    || (binary.contains('/')
-                                        && sb.contains('/')
-                                        && Path::new(sb).file_name()
-                                            == Path::new(&binary).file_name())
-                            }) {
-                                let providers =
-                                    unit_to_providers.entry(unit_name.clone()).or_default();
-                                if !providers.iter().any(|name| name == &item.name) {
-                                    providers.push(item.name.clone());
-                                    let action_desc = if matches!(action, PreflightAction::Install)
-                                    {
-                                        "installing"
-                                    } else {
-                                        "removing"
-                                    };
-                                    tracing::debug!(
-                                        "Detected binary impact: {} package {} provides {} used by active service {}",
-                                        action_desc,
-                                        item.name,
-                                        binary,
-                                        unit_name
-                                    );
-                                }
-                            }
+                    for (unit_name, binary) in
+                        units_using_binaries(&active_service_binaries, &binaries)
+                    {
+                        let providers = unit_to_providers.entry(unit_name.to_string()).or_default();
+                        if !providers.iter().any(|name| name == &item.name) {
+                            providers.push(item.name.clone());
+                            tracing::debug!(
+                                ?action,
+                                package = %item.name,
+                                binary,
+                                unit = unit_name,
+                                "Detected binary impact on active service"
+                            );
                         }
                     }
                 }
