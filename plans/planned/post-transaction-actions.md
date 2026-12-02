@@ -1,6 +1,6 @@
 # Post-transaction actions: restart services, abort, rollback
 
-**Status:** Planned; implementation not started
+**Status:** Waves 0 and 1 implemented on `feat/post-transaction-restart-services` (not yet merged); waves 2 and 3 not started
 **Origin:** VM test report finding A.16 (`/mnt/SSD_NVME_4TB/Development/Reviews/pacsea-test-vm/REPORT.md`, ledger row A.16)
 **Inspected baseline:** `main` @ `f4704a72`, plus the unmerged branch `fix/vm-test-report-findings` (see [Prerequisite](#prerequisite))
 **How this plan was made:** council of three independent drafts (GPT Astra 6 / Codex, Claude Opus 5.5 / Claude, Kimi Latest / Pi-OpenRouter), merged by the orchestrator. Drafts are kept in the T3 child threads; disagreements and how they were settled are in [Council record](#council-record).
