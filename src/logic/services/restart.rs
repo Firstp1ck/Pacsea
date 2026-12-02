@@ -443,29 +443,35 @@ fn is_core_system_name(name: &str) -> bool {
 /// - [`ServiceClass`]; missing data (any of the four properties) is `Critical(Unknown)`.
 ///
 /// Details:
-/// - Excluded rules run first, then the critical table over `Id` and every alias.
+/// - Explicit `CanRestart=no` / `RefuseManualStop=yes` exclude the unit even when other
+///   properties are missing; then all four properties are required before the core-system
+///   names and the critical table over `Id` and every alias are applied.
 #[must_use]
 pub fn classify_block(block: Option<&BTreeMap<String, String>>) -> ServiceClass {
     let Some(block) = block else {
         return ServiceClass::Critical(CriticalReason::Unknown);
     };
+    let can_restart = block.get("CanRestart").map(|v| v.trim());
+    let refuse_stop = block.get("RefuseManualStop").map(|v| v.trim());
+    // An explicit refusal from systemd excludes the unit even when other properties are
+    // missing; incomplete data may only make a unit less selectable, never more.
+    if can_restart == Some("no") {
+        return ServiceClass::Excluded(ExcludedReason::CannotRestart);
+    }
+    if refuse_stop == Some("yes") {
+        return ServiceClass::Excluded(ExcludedReason::RefusesManualStop);
+    }
     // `Names` is required too: without the aliases the critical table cannot see that a
     // unit is, for example, `display-manager.service`, so it must not become Normal.
     let (Some(id), Some(aliases), Some(can_restart), Some(refuse_stop)) = (
         block.get("Id"),
         block.get("Names"),
-        block.get("CanRestart"),
-        block.get("RefuseManualStop"),
+        can_restart,
+        refuse_stop,
     ) else {
         return ServiceClass::Critical(CriticalReason::Unknown);
     };
-    if can_restart.trim() == "no" {
-        return ServiceClass::Excluded(ExcludedReason::CannotRestart);
-    }
-    if refuse_stop.trim() == "yes" {
-        return ServiceClass::Excluded(ExcludedReason::RefusesManualStop);
-    }
-    if can_restart.trim() != "yes" || refuse_stop.trim() != "no" {
+    if can_restart != "yes" || refuse_stop != "no" {
         return ServiceClass::Critical(CriticalReason::Unknown);
     }
     let names: Vec<&str> = std::iter::once(id.as_str())
@@ -1156,6 +1162,45 @@ mod tests {
         assert_eq!(
             classes["custom-dm.service"],
             ServiceClass::Critical(CriticalReason::Unknown)
+        );
+    }
+
+    #[test]
+    /// What: Explicit exclusion properties still apply when `Names` is missing.
+    ///
+    /// Inputs:
+    /// - `Id=custom.service` without `Names`, once with `CanRestart=no` and once with
+    ///   `RefuseManualStop=yes`.
+    ///
+    /// Output:
+    /// - `Excluded(CannotRestart)` and `Excluded(RefusesManualStop)`, never a selectable
+    ///   Critical row.
+    ///
+    /// Details:
+    /// - Regression: the completeness check ran before the exclusion checks, so a unit
+    ///   systemd refuses to restart or stop became selectable `Critical(Unknown)`.
+    fn missing_names_keeps_exclusions() {
+        let units = owned(&["custom.service"]);
+        let cannot = classify(
+            "Id=custom.service\nCanRestart=no\nRefuseManualStop=no\n\n",
+            &units,
+        );
+        assert_eq!(
+            cannot["custom.service"],
+            ServiceClass::Excluded(ExcludedReason::CannotRestart)
+        );
+        let refuses = classify(
+            "Id=custom.service\nCanRestart=yes\nRefuseManualStop=yes\n\n",
+            &units,
+        );
+        assert_eq!(
+            refuses["custom.service"],
+            ServiceClass::Excluded(ExcludedReason::RefusesManualStop)
+        );
+        let refuses_only = classify("Id=custom.service\nRefuseManualStop=yes\n\n", &units);
+        assert_eq!(
+            refuses_only["custom.service"],
+            ServiceClass::Excluded(ExcludedReason::RefusesManualStop)
         );
     }
 
