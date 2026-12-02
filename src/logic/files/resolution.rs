@@ -114,6 +114,9 @@ pub fn resolve_package_files(
         crate::state::modal::PreflightAction::Install => resolve_install_files(name, source),
         crate::state::modal::PreflightAction::Remove => resolve_remove_files(name),
         crate::state::modal::PreflightAction::Downgrade => resolve_downgrade_files(name, source),
+        crate::state::modal::PreflightAction::RestartServices => {
+            Err("restarting services changes no package files".to_string())
+        }
     }
 }
 

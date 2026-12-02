@@ -286,7 +286,8 @@ pub fn verify_executor_request_password(app: &AppState, expected_password: Optio
             | pacsea::install::ExecutorRequest::Remove { password, .. }
             | pacsea::install::ExecutorRequest::Update { password, .. }
             | pacsea::install::ExecutorRequest::Downgrade { password, .. }
-            | pacsea::install::ExecutorRequest::CustomCommand { password, .. } => {
+            | pacsea::install::ExecutorRequest::CustomCommand { password, .. }
+            | pacsea::install::ExecutorRequest::RestartServices { password, .. } => {
                 verify_password_match(password.as_deref(), expected_password);
             }
             pacsea::install::ExecutorRequest::Scan { .. } => {

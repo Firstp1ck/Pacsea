@@ -33,6 +33,8 @@ mod preflight_accent;
 mod preflight_exec;
 /// Modal renderer utilities.
 mod renderer;
+/// Post-transaction service restart selection rendering.
+mod service_restart;
 /// System update modal rendering.
 mod system_update;
 /// Updates modal rendering.

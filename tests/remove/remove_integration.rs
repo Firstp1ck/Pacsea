@@ -158,6 +158,7 @@ fn integration_remove_executor_request_creation() {
         | ExecutorRequest::Downgrade { .. }
         | ExecutorRequest::Update { .. }
         | ExecutorRequest::CustomCommand { .. }
+        | ExecutorRequest::RestartServices { .. }
         | ExecutorRequest::Scan { .. } => {
             panic!("Expected Remove request")
         }
@@ -198,6 +199,7 @@ fn integration_remove_cascade_modes() {
             | ExecutorRequest::Downgrade { .. }
             | ExecutorRequest::Update { .. }
             | ExecutorRequest::CustomCommand { .. }
+            | ExecutorRequest::RestartServices { .. }
             | ExecutorRequest::Scan { .. } => {
                 panic!("Expected Remove request")
             }

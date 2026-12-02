@@ -307,7 +307,7 @@ fn fresh_update_does_not_merge_into_unclosed_window() {
 #[test]
 /// What: Window-less runs leave the last package record alone.
 ///
-/// Inputs: A closed record, then dry-run install and a scan-like custom command.
+/// Inputs: A closed record, then a dry-run install and restart-services runs (dry and real).
 ///
 /// Output: `last_transaction` unchanged; `current_run_transaction` is `None`.
 ///
@@ -335,4 +335,16 @@ fn window_less_runs_keep_last_transaction() {
     handle_executor_output(&mut app, finished(true));
     assert_eq!(app.last_transaction.as_ref().map(|r| r.id), Some(id));
     assert!(app.current_run_transaction().is_none());
+    for dry_run in [true, false] {
+        app.modal = update_exec_modal();
+        app.pending_executor_request = Some(ExecutorRequest::RestartServices {
+            units: vec!["nginx.service".to_string()],
+            password: None,
+            dry_run,
+        });
+        dispatch(&mut app);
+        handle_executor_output(&mut app, finished(true));
+        assert_eq!(app.last_transaction.as_ref().map(|r| r.id), Some(id));
+        assert!(app.current_run_transaction().is_none());
+    }
 }

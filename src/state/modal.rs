@@ -21,6 +21,8 @@ pub enum PreflightAction {
     Remove,
     /// Downgrade packages action.
     Downgrade,
+    /// Restart systemd services after a package run (A.16 wave 1); used by `PreflightExec`.
+    RestartServices,
 }
 
 /// What: Purpose for password prompt.
@@ -49,6 +51,8 @@ pub enum PasswordPurpose {
     RepoApply,
     /// Migrating foreign packages to sync after repository overlap detection.
     RepoForeignMigrate,
+    /// Restarting systemd services after a package run (A.16 wave 1).
+    RestartServices,
 }
 
 /// What: Remembers which repository section was fully applied so a follow-up overlap scan can run.
@@ -1005,10 +1009,28 @@ pub enum Modal {
         pacnew_count: usize,
         /// Number of .pacsave files created.
         pacsave_count: usize,
-        /// Services pending restart.
-        services_pending: Vec<String>,
+        /// Running services the run touched, or why discovery failed.
+        services: Result<
+            crate::logic::services::restart::ServiceDiscovery,
+            crate::logic::services::restart::DiscoveryError,
+        >,
         /// Snapshot label if created.
         snapshot_label: Option<String>,
+        /// Whether the summary covers everything the run changed.
+        coverage: crate::logic::summary::Coverage,
+    },
+    /// Selection of services to restart after a package run (A.16 wave 1).
+    ServiceRestart {
+        /// Units offered (Normal, Critical and Excluded rows).
+        candidates: Vec<crate::logic::services::restart::ServiceCandidate>,
+        /// Selection flag per candidate (always `false` for Excluded rows).
+        selected: Vec<bool>,
+        /// Highlighted row.
+        cursor: usize,
+        /// Whether the second confirmation for Critical units is shown.
+        confirm_critical: bool,
+        /// Post-summary to return to on Esc or when the restart window closes.
+        return_to: Box<Self>,
     },
     /// Help overlay with keybindings. Non-interactive; dismissed with Esc/Enter.
     Help,

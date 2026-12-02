@@ -7,8 +7,73 @@ use ratatui::{
 };
 
 use crate::i18n;
+use crate::logic::services::restart::{DiscoveryError, ServiceClass, ServiceDiscovery};
+use crate::logic::summary::Coverage;
 use crate::state::AppState;
 use crate::theme::theme;
+
+/// What: Lines describing the services the run touched.
+///
+/// Inputs:
+/// - `app`: Application state (translations).
+/// - `services`: Discovery result.
+///
+/// Output:
+/// - Styled lines (empty when there is nothing to say).
+///
+/// Details:
+/// - A failed discovery renders as "discovery failed", never as "no services".
+/// - Missing systemd shows nothing; `s` then explains it in a toast.
+/// - At most four units are listed; Excluded units are not listed.
+fn service_lines(
+    app: &AppState,
+    services: &Result<ServiceDiscovery, DiscoveryError>,
+) -> Vec<Line<'static>> {
+    let th = theme();
+    let mut lines = Vec::new();
+    match services {
+        Err(DiscoveryError::Failed(reason)) => {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                i18n::t_fmt1(app, "app.modals.service_restart.discovery_failed", reason),
+                Style::default().fg(th.yellow),
+            )));
+        }
+        Err(DiscoveryError::SystemdMissing) => {}
+        Ok(discovery) => {
+            let units: Vec<&str> = discovery
+                .candidates
+                .iter()
+                .filter(|c| !matches!(c.class, ServiceClass::Excluded(_)))
+                .map(|c| c.unit.as_str())
+                .collect();
+            if units.is_empty() {
+                return lines;
+            }
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                i18n::t(app, "app.modals.post_summary.services_pending"),
+                Style::default()
+                    .fg(th.overlay1)
+                    .add_modifier(Modifier::BOLD),
+            )));
+            for unit in units.iter().take(4) {
+                lines.push(Line::from(Span::styled(
+                    format!("  • {unit}"),
+                    Style::default().fg(th.text),
+                )));
+            }
+            if units.len() > 4 {
+                let remaining = units.len() - 4;
+                lines.push(Line::from(Span::styled(
+                    format!("  ... and {remaining} more"),
+                    Style::default().fg(th.subtext1),
+                )));
+            }
+        }
+    }
+    lines
+}
 
 /// What: Build the summary footer from the actions that are available.
 ///
@@ -39,15 +104,16 @@ fn post_summary_footer(app: &AppState, can_restart: bool) -> String {
 /// - `area`: Full screen area used to center the modal
 /// - `success`: Whether the transaction succeeded
 /// - `changed_files`, `pacnew_count`, `pacsave_count`: File change metrics
-/// - `services_pending`: Services requiring restart
+/// - `services`: Running services the run touched, or why discovery failed
 /// - `snapshot_label`: Optional snapshot identifier
+/// - `coverage`: Whether the summary covers everything the run changed
 ///
 /// Output:
 /// - Draws the summary dialog highlighting status, file counts, and optional services list.
 ///
 /// Details:
-/// - Colors border based on success, truncates service lines to fit, and advertises only the
-///   follow-up actions that are available (see [`post_summary_footer`]).
+/// - Colors border based on success, truncates service lines to fit, notes partial coverage,
+///   and advertises only the follow-up actions that are available (see [`post_summary_footer`]).
 #[allow(clippy::many_single_char_names)]
 pub fn render_post_summary(
     f: &mut Frame,
@@ -57,24 +123,19 @@ pub fn render_post_summary(
     changed_files: usize,
     pacnew_count: usize,
     pacsave_count: usize,
-    services_pending: &[String],
+    services: &Result<ServiceDiscovery, DiscoveryError>,
     snapshot_label: Option<&String>,
+    coverage: Coverage,
 ) {
     let th = theme();
-    // Calculate required height based on content
-    // Structure: success/failed + empty + changed_files + snapshot(optional) + empty + services(optional) + empty + footer_hint
-    // Base: success(1) + empty(1) + changed_files(1) + empty(1) + footer_hint(1) = 5
-    let base_lines = 5u16;
-    let snapshot_lines = u16::from(snapshot_label.is_some());
-    let services_lines = if services_pending.is_empty() {
-        0u16
-    } else {
-        // empty + services label + services (max 4 shown) + potentially "and more" line
-        let service_count = services_pending.len().min(4);
-        u16::try_from(service_count + 2 + usize::from(services_pending.len() > 4)).unwrap_or(7)
-    };
-    // Total content lines needed (borders take 2 lines, so add 2)
-    let required_height = base_lines + snapshot_lines + services_lines + 2;
+    let services_block = service_lines(app, services);
+    let coverage_partial = coverage == Coverage::Partial;
+    // success + empty + changed_files + snapshot? + coverage? + services + empty + footer
+    let content_lines = 5
+        + usize::from(snapshot_label.is_some())
+        + usize::from(coverage_partial)
+        + services_block.len();
+    let required_height = u16::try_from(content_lines + 2).unwrap_or(18);
     let h = area
         .height
         .saturating_sub(4)
@@ -121,32 +182,19 @@ pub fn render_post_summary(
             Style::default().fg(th.text),
         )));
     }
-    if !services_pending.is_empty() {
-        lines.push(Line::from(""));
+    if coverage_partial {
         lines.push(Line::from(Span::styled(
-            i18n::t(app, "app.modals.post_summary.services_pending"),
-            Style::default()
-                .fg(th.overlay1)
-                .add_modifier(Modifier::BOLD),
+            i18n::t(app, "app.modals.post_summary.coverage_partial"),
+            Style::default().fg(th.subtext1),
         )));
-        // Show max 4 services to keep dialog compact
-        for s in services_pending.iter().take(4) {
-            lines.push(Line::from(Span::styled(
-                format!("  • {s}"),
-                Style::default().fg(th.text),
-            )));
-        }
-        if services_pending.len() > 4 {
-            let remaining = services_pending.len() - 4;
-            lines.push(Line::from(Span::styled(
-                format!("  ... and {remaining} more"),
-                Style::default().fg(th.subtext1),
-            )));
-        }
     }
+    lines.extend(services_block);
+    let can_restart = services
+        .as_ref()
+        .is_ok_and(ServiceDiscovery::has_selectable);
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        post_summary_footer(app, !services_pending.is_empty()),
+        post_summary_footer(app, can_restart),
         Style::default()
             .fg(th.subtext1)
             .add_modifier(Modifier::BOLD),
@@ -172,8 +220,12 @@ pub fn render_post_summary(
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::ui::modals) mod tests {
     use super::render_post_summary;
+    use crate::logic::services::restart::{
+        DiscoveryError, ServiceCandidate, ServiceClass, ServiceDiscovery,
+    };
+    use crate::logic::summary::Coverage;
     use crate::state::AppState;
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -198,28 +250,90 @@ mod tests {
     ///
     /// Inputs:
     /// - `app`: Application state with translations.
-    /// - `services`: Services listed as pending restart.
+    /// - `services`: Discovery result.
+    /// - `coverage`: Summary coverage.
     ///
     /// Output:
-    /// - The rendered buffer as one string.
+    /// - The rendered buffer, one line per terminal row.
     ///
     /// Details:
-    /// - Uses a 100x30 test backend.
-    fn render_screen(app: &AppState, services: &[String]) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(100, 30)).expect("terminal");
+    /// - Uses a 100x24 test backend.
+    pub(in crate::ui::modals) fn render_screen(
+        app: &AppState,
+        services: &Result<ServiceDiscovery, DiscoveryError>,
+        coverage: Coverage,
+    ) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).expect("terminal");
         terminal
             .draw(|f| {
                 let area = f.area();
-                render_post_summary(f, app, area, true, 3, 0, 0, services, None);
+                render_post_summary(f, app, area, true, 3, 0, 0, services, None, coverage);
             })
             .expect("draw");
-        terminal
-            .backend()
-            .buffer()
+        buffer_text(terminal.backend().buffer())
+    }
+
+    /// What: Turn a test buffer into text lines.
+    ///
+    /// Inputs:
+    /// - `buffer`: Rendered buffer.
+    ///
+    /// Output:
+    /// - Rows joined by newlines, trailing spaces trimmed.
+    ///
+    /// Details:
+    /// - Shared with the restart dialog tests.
+    pub(in crate::ui::modals) fn buffer_text(buffer: &ratatui::buffer::Buffer) -> String {
+        let width = usize::from(buffer.area.width);
+        buffer
             .content
-            .iter()
-            .map(ratatui::buffer::Cell::symbol)
-            .collect()
+            .chunks(width)
+            .map(|row| {
+                row.iter()
+                    .map(ratatui::buffer::Cell::symbol)
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// What: A discovery with one Normal unit.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - `Ok` discovery with the Normal unit `nginx.service`.
+    ///
+    /// Details:
+    /// - Full coverage.
+    fn one_service() -> ServiceDiscovery {
+        ServiceDiscovery {
+            candidates: vec![ServiceCandidate {
+                unit: "nginx.service".into(),
+                package: "nginx".into(),
+                class: ServiceClass::Normal,
+                preselected: true,
+            }],
+            coverage: Coverage::Full,
+        }
+    }
+
+    /// What: A discovery with no candidates.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - Empty `Ok` discovery.
+    ///
+    /// Details:
+    /// - Full coverage.
+    const fn no_services() -> ServiceDiscovery {
+        ServiceDiscovery {
+            candidates: Vec::new(),
+            coverage: Coverage::Full,
+        }
     }
 
     #[test]
@@ -235,12 +349,37 @@ mod tests {
     /// - Regression test for A.16 wave 0: placeholders must not be advertised.
     fn footer_shows_only_available_actions() {
         let app = english_app();
-        let none = render_screen(&app, &[]);
+        let none = render_screen(&app, &Ok(no_services()), Coverage::Full);
         assert!(!none.contains("rollback"), "{none}");
         assert!(!none.contains("restart services"), "{none}");
         assert!(none.contains("Enter/Esc: close"), "{none}");
-        let some = render_screen(&app, &["sshd.service".to_string()]);
+        let some = render_screen(&app, &Ok(one_service()), Coverage::Full);
         assert!(!some.contains("rollback"), "{some}");
         assert!(some.contains("s: restart services"), "{some}");
+        assert!(some.contains("nginx.service"), "{some}");
+    }
+
+    #[test]
+    /// What: A failed discovery renders as such, never as "no services", and hides `s`.
+    ///
+    /// Inputs:
+    /// - `Err(Failed)` with partial coverage.
+    ///
+    /// Output:
+    /// - "Service discovery failed" with the reason and the partial-coverage note; no
+    ///   restart hint.
+    ///
+    /// Details:
+    /// - Plan A.16 wave 1, Detection step 4.
+    fn failed_discovery_is_not_no_services() {
+        let app = english_app();
+        let text = render_screen(
+            &app,
+            &Err(DiscoveryError::Failed("boom".into())),
+            Coverage::Partial,
+        );
+        assert!(text.contains("Service discovery failed: boom"), "{text}");
+        assert!(text.contains("requested packages only"), "{text}");
+        assert!(!text.contains("restart services"), "{text}");
     }
 }

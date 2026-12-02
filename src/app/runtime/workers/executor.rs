@@ -7,7 +7,7 @@ use crate::install::{ExecutorOutput, ExecutorRequest};
 use crate::install::{
     build_downgrade_command_for_executor, build_install_command_for_executor,
     build_remove_command_for_executor, build_scan_command_for_executor,
-    build_update_command_for_executor,
+    build_service_restart_command_for_executor, build_update_command_for_executor,
 };
 
 /// What: Handle install request by building command and executing via PTY.
@@ -131,6 +131,60 @@ fn handle_remove_request(
     let res_tx_clone = res_tx;
     tokio::task::spawn_blocking(move || {
         execute_command_pty(&cmd, password, res_tx_clone);
+    });
+}
+
+/// What: Handle a service restart request: revalidate, build the command, run it in the PTY.
+///
+/// Inputs:
+/// - `units`: Units the user selected.
+/// - `password`: Optional sudo password.
+/// - `dry_run`: Whether to echo the command instead of running it.
+/// - `res_tx`: Channel sender for output.
+///
+/// Output:
+/// - Streams the restart output; units that stopped meanwhile are reported and skipped.
+///
+/// Details:
+/// - Revalidation (`systemctl is-active`) is read-only and also runs in dry-run.
+/// - Logs only `password_provided`, never the password.
+#[cfg(not(target_os = "windows"))]
+#[allow(clippy::needless_pass_by_value)] // Values are moved into spawn_blocking closure
+fn handle_restart_services_request(
+    units: Vec<String>,
+    password: Option<crate::state::SecureString>,
+    dry_run: bool,
+    res_tx: mpsc::UnboundedSender<ExecutorOutput>,
+) {
+    tracing::info!(
+        unit_count = units.len(),
+        dry_run,
+        password_provided = password.is_some(),
+        "[Runtime] Executor worker received restart-services request"
+    );
+    let (units, skipped) = match crate::logic::services::restart::revalidate_running(&units) {
+        Ok(split) => split,
+        Err(err) => {
+            let _ = res_tx.send(ExecutorOutput::Error(err));
+            return;
+        }
+    };
+    for unit in &skipped {
+        let _ = res_tx.send(ExecutorOutput::Line(format!(
+            "Skipping {unit}: it is no longer running"
+        )));
+    }
+    let password = password_for_run(password, dry_run);
+    let cmd = match build_service_restart_command_for_executor(&units, password.as_deref(), dry_run)
+    {
+        Ok(c) => c,
+        Err(err) => {
+            let _ = res_tx.send(ExecutorOutput::Error(err));
+            return;
+        }
+    };
+    tokio::task::spawn_blocking(move || {
+        execute_command_pty(&cmd, password, res_tx);
     });
 }
 
@@ -335,6 +389,11 @@ pub fn spawn_executor_worker(
                     password,
                     dry_run,
                 } => handle_downgrade_request(names, password, dry_run, res_tx),
+                ExecutorRequest::RestartServices {
+                    units,
+                    password,
+                    dry_run,
+                } => handle_restart_services_request(units, password, dry_run, res_tx),
                 ExecutorRequest::Update {
                     commands,
                     password,

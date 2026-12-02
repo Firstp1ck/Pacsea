@@ -105,6 +105,9 @@ pub fn render_password_prompt(
             app,
             "app.modals.password_prompt.heading_repo_foreign_migrate",
         ),
+        PasswordPurpose::RestartServices => {
+            crate::i18n::t(app, "app.modals.password_prompt.heading_restart_services")
+        }
     };
     lines.push(Line::from(Span::styled(
         heading,

@@ -557,6 +557,10 @@ pub struct AppState {
     /// opened no window (dry run, scan, custom command, restart services). The summary
     /// uses `last_transaction` only when its id matches, so a stale record is never shown.
     pub current_run_transaction_id: Option<u64>,
+    /// Units chosen in `Modal::ServiceRestart`, held while the password prompt is open (A.16).
+    pub pending_service_restart_units: Option<Vec<String>>,
+    /// Post-summary shown again when the restart dialog or its progress window closes (A.16).
+    pub service_restart_return: Option<crate::state::Modal>,
     /// Deadline for a second exit chord that quits while an operation is running (A.7).
     pub exit_confirm_deadline: Option<Instant>,
     /// Deadline for a second proceed press that installs despite known package conflicts (B.14).

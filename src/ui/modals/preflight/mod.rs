@@ -154,6 +154,9 @@ fn preflight_title(
         PreflightAction::Install => i18n::t(app, "app.modals.preflight.title_install"),
         PreflightAction::Remove => i18n::t(app, "app.modals.preflight.title_remove"),
         PreflightAction::Downgrade => i18n::t(app, "app.modals.preflight.title_downgrade"),
+        PreflightAction::RestartServices => {
+            i18n::t(app, "app.modals.preflight_exec.title_restart_services")
+        }
     };
     let Some(first) = items.first() else {
         return base;

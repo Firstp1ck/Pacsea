@@ -42,6 +42,7 @@ mod repositories;
 pub use repositories::repositories_modal_wheel_step;
 mod restore;
 mod scan;
+mod service_restart;
 mod sudo_timestamp_setup;
 mod system_update;
 
@@ -81,6 +82,9 @@ pub(super) fn handle_modal_key(
         Modal::Alert { .. } => handlers::handle_alert_modal(ke, app, &modal),
         Modal::PreflightExec { .. } => handlers::handle_preflight_exec_modal(ke, app, modal),
         Modal::PostSummary { .. } => handlers::handle_post_summary_modal(ke, app, &modal),
+        Modal::ServiceRestart { .. } => {
+            service_restart::handle_service_restart_modal(ke, app, modal)
+        }
         Modal::SystemUpdate { .. } => handlers::handle_system_update_modal(ke, app, modal),
         Modal::ConfirmInstall { .. } => handlers::handle_confirm_install_modal(ke, app, &modal),
         Modal::ConfirmRemove { .. } => handlers::handle_confirm_remove_modal(ke, app, &modal),

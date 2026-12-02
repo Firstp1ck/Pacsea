@@ -160,6 +160,7 @@ fn integration_executor_request_creation() {
         | ExecutorRequest::Downgrade { .. }
         | ExecutorRequest::Update { .. }
         | ExecutorRequest::CustomCommand { .. }
+        | ExecutorRequest::RestartServices { .. }
         | ExecutorRequest::Scan { .. } => {
             panic!("Expected Install request")
         }
@@ -358,6 +359,7 @@ fn integration_empty_password_handling() {
         | ExecutorRequest::Downgrade { .. }
         | ExecutorRequest::Update { .. }
         | ExecutorRequest::CustomCommand { .. }
+        | ExecutorRequest::RestartServices { .. }
         | ExecutorRequest::Scan { .. } => {
             panic!("Expected Install executor request")
         }

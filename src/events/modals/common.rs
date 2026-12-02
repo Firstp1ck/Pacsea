@@ -340,6 +340,7 @@ fn consume_repo_apply_overlap_on_preflight_exec_enter(
 /// - `app`: Mutable application state
 /// - `verbose`: Mutable reference to verbose flag
 /// - `items`: Package items being processed
+/// - `action`: Action of the run shown in the window
 /// - `success`: Execution success status from the modal
 ///
 /// Output:
@@ -355,8 +356,25 @@ pub(super) fn handle_preflight_exec(
     app: &mut AppState,
     verbose: &mut bool,
     items: &[crate::state::PackageItem],
+    action: crate::state::PreflightAction,
     success: Option<bool>,
 ) -> bool {
+    let closes = matches!(
+        ke.code,
+        KeyCode::Esc | KeyCode::Char('q' | '\n' | '\r') | KeyCode::Enter
+    );
+    if closes && action == crate::state::PreflightAction::RestartServices {
+        if !app.operation_in_progress() {
+            // A.16: the restart changed no packages, so the saved summary is shown again
+            // instead of recomputing it.
+            super::service_restart::return_to_summary(app);
+            return true;
+        }
+        if !matches!(ke.code, KeyCode::Esc | KeyCode::Char('q')) {
+            // Enter while running: keep the window (Esc/q still hide it below).
+            return false;
+        }
+    }
     match ke.code {
         KeyCode::Esc | KeyCode::Char('q') => {
             if app.operation_in_progress() {
@@ -472,20 +490,14 @@ fn post_summary_request(
 /// Inputs:
 /// - `ke`: Key event
 /// - `app`: Mutable application state
-/// - `services_pending`: List of services pending restart
 ///
 /// Output:
-/// - `false` (never stops propagation)
+/// - `true` when the modal closed (stop propagation), otherwise `false`
 ///
 /// Details:
-/// - Handles Esc/Enter/q to close; `s` without pending services shows a toast
-/// - `r` (rollback) is a silent no-op until rollback exists
-/// - Returns `true` when closing modal to stop key propagation
-pub(super) fn handle_post_summary(
-    ke: KeyEvent,
-    app: &mut AppState,
-    services_pending: &[String],
-) -> bool {
+/// - Handles Esc/Enter/q to close. `s` is handled by the caller (it needs the modal to
+///   return to). `r` (rollback) is a silent no-op until rollback exists.
+pub(super) fn handle_post_summary(ke: KeyEvent, app: &mut AppState) -> bool {
     match ke.code {
         // Close modal and stop propagation to prevent key from reaching other handlers
         KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | '\n' | '\r') => {
@@ -499,10 +511,6 @@ pub(super) fn handle_post_summary(
         }
         // `r` (rollback) stays a silent no-op until rollback exists (A.16 wave 3): an
         // advertised undo that does nothing makes users assume they can undo.
-        KeyCode::Char('s') if services_pending.is_empty() => {
-            app.toast_message = Some(crate::i18n::t(app, "app.toasts.no_services_to_restart"));
-            false
-        }
         _ => false,
     }
 }

@@ -588,7 +588,8 @@ pub(super) fn handle_p_key(app: &mut AppState) -> bool {
                         blocked_dep_count = Some(dependency_info.len());
                     }
                 }
-                crate::state::PreflightAction::Downgrade => {
+                crate::state::PreflightAction::Downgrade
+                | crate::state::PreflightAction::RestartServices => {
                     // For downgrade, we don't need to check dependencies
                     // Downgrade tool handles its own logic
                     // Just allow downgrade to proceed - handled separately below

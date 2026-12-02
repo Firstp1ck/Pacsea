@@ -1,5 +1,8 @@
 //! Post-transaction summary computation for file changes and service impacts.
 
+use crate::logic::services::restart::{
+    DiscoveryError, ServiceDiscovery, SystemProbe, discover_restart_candidates,
+};
 use crate::logic::transaction_log::TransactionDelta;
 use crate::state::PackageItem;
 
@@ -66,48 +69,33 @@ pub struct PostSummaryData {
     pub pacnew_count: usize,
     /// Number of .pacsave files created.
     pub pacsave_count: usize,
-    /// List of service names that need to be restarted.
-    pub services_pending: Vec<String>,
+    /// Running services the run touched, or why discovery failed.
+    pub services: Result<ServiceDiscovery, DiscoveryError>,
     /// Optional snapshot label if a snapshot was created.
     pub snapshot_label: Option<String>,
     /// Whether the data covers everything the run changed.
     pub coverage: Coverage,
 }
 
-/// What: Count changed files and collect shipped systemd services for installed packages.
+/// What: Count the files owned by packages installed after the run.
 ///
 /// Inputs:
 /// - `names`: Package names installed after the run.
 ///
 /// Output:
-/// - Returns a tuple with the number of file entries and a sorted list of service unit filenames.
+/// - Number of non-directory entries in their file lists.
 ///
 /// Details:
 /// - Reads the **local** package database (`pacman -Ql`), which also covers AUR packages and
-///   does not need a synced files database (A.16).
-fn count_changed_files_and_services(names: &[String]) -> (usize, Vec<String>) {
-    let mut total_files: usize = 0;
-    let mut services: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let Some(body) = crate::logic::services::local_file_lists(names) else {
-        return (0, Vec::new());
-    };
-    for line in body.lines() {
-        // pacman -Ql format: "<pkg> <path>"
-        if let Some((_pkg, path)) = line.split_once(' ') {
-            if !path.ends_with('/') {
-                total_files += 1;
-            }
-            if path.starts_with("/usr/lib/systemd/system/")
-                && path.ends_with(".service")
-                && let Some(stem) = std::path::Path::new(path)
-                    .file_name()
-                    .and_then(|s| s.to_str())
-            {
-                services.insert(stem.to_string());
-            }
-        }
-    }
-    (total_files, services.into_iter().collect())
+///   does not need a synced files database (A.16). Service detection is separate
+///   ([`discover_restart_candidates`]).
+fn count_changed_files(names: &[String]) -> usize {
+    crate::logic::services::local_file_lists(names).map_or(0, |body| {
+        body.lines()
+            .filter_map(|line| line.split_once(' '))
+            .filter(|(_pkg, path)| !path.ends_with('/'))
+            .count()
+    })
 }
 
 /// What: Packages the summary inspects, and how complete that view is.
@@ -189,14 +177,16 @@ fn count_pac_conflicts_in_etc() -> (usize, usize) {
 #[must_use]
 pub fn compute_post_summary(request: &PostSummaryRequest) -> PostSummaryData {
     let (names, coverage) = summary_packages(request);
-    let (changed_files, services_pending) = count_changed_files_and_services(&names);
+    let changed_files = count_changed_files(&names);
+    let services =
+        discover_restart_candidates(&SystemProbe, &names, coverage, &request.deferred_units);
     let (pacnew_count, pacsave_count) = count_pac_conflicts_in_etc();
     PostSummaryData {
         success: request.success.unwrap_or(false),
         changed_files,
         pacnew_count,
         pacsave_count,
-        services_pending,
+        services,
         snapshot_label: None,
         coverage,
     }

@@ -3171,7 +3171,7 @@ fn handle_post_summary_result(app: &mut AppState, data: crate::logic::summary::P
             changed_files = data.changed_files,
             pacnew_count = data.pacnew_count,
             pacsave_count = data.pacsave_count,
-            services_pending = data.services_pending.len(),
+            services_ok = data.services.is_ok(),
             snapshot_label = ?data.snapshot_label,
             "[EventLoop] Transitioning modal: Loading -> PostSummary"
         );
@@ -3180,8 +3180,9 @@ fn handle_post_summary_result(app: &mut AppState, data: crate::logic::summary::P
             changed_files: data.changed_files,
             pacnew_count: data.pacnew_count,
             pacsave_count: data.pacsave_count,
-            services_pending: data.services_pending,
+            services: data.services,
             snapshot_label: data.snapshot_label,
+            coverage: data.coverage,
         };
     }
 }
@@ -3492,6 +3493,9 @@ fn apply_executor_output(app: &mut AppState, output: crate::install::ExecutorOut
                         crate::state::PreflightAction::Downgrade => {
                             "Downgrade successfully completed!".to_string()
                         }
+                        crate::state::PreflightAction::RestartServices => {
+                            "Service restart completed.".to_string()
+                        }
                     };
                     log_lines.push(completion_msg);
                     tracing::info!(
@@ -3514,6 +3518,8 @@ fn apply_executor_output(app: &mut AppState, output: crate::install::ExecutorOut
                         crate::state::PreflightAction::Downgrade => {
                             handle_downgrade_success(app, &items_clone);
                         }
+                        // Package state did not change; nothing to refresh.
+                        crate::state::PreflightAction::RestartServices => {}
                     }
                 } else {
                     log_lines.push(execution_failed_line(exit_code));

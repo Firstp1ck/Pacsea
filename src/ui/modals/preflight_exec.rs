@@ -424,6 +424,9 @@ pub fn render_preflight_exec(
         PreflightAction::Downgrade => {
             crate::i18n::t(app, "app.modals.preflight_exec.title_downgrade")
         }
+        PreflightAction::RestartServices => {
+            crate::i18n::t(app, "app.modals.preflight_exec.title_restart_services")
+        }
     };
 
     let sidebar = render_sidebar(items, action, tab, header_chips, border_color, bg_color);

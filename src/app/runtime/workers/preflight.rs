@@ -71,7 +71,8 @@ pub fn spawn_dependency_worker(
                             )
                         }
                     }
-                    crate::state::modal::PreflightAction::Downgrade => {
+                    crate::state::modal::PreflightAction::Downgrade
+                    | crate::state::modal::PreflightAction::RestartServices => {
                         // For downgrade, we don't need to resolve dependencies
                         // Downgrade is similar to remove in that we might want to check reverse deps
                         // but for now, return empty since downgrade tool handles its own logic

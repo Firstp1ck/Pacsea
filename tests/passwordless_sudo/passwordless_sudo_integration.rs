@@ -1216,6 +1216,7 @@ fn integration_all_executor_requests_support_password() {
             | ExecutorRequest::Update { .. }
             | ExecutorRequest::Downgrade { .. }
             | ExecutorRequest::CustomCommand { .. }
+            | ExecutorRequest::RestartServices { .. }
             | ExecutorRequest::Scan { .. } => {
                 // All valid
             }
