@@ -19,6 +19,8 @@ mod handlers;
 pub mod init;
 /// Tick handler for periodic UI updates.
 mod tick_handler;
+#[cfg(test)]
+mod transaction_window_tests;
 /// Background worker implementations shared with the crate-level production Pi adapter.
 pub mod workers;
 

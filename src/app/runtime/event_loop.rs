@@ -3310,7 +3310,7 @@ const PREFLIGHT_EXEC_LOG_LINE_LIMIT: usize = 1000;
 ///   in another modal, the dialog is hidden in its place and `keybind_show_operation` shows it.
 /// - A window that stays hidden after its operation ended takes the repository follow-up steps
 ///   with it ([`AppState::park_hidden_operation_repo_follow_ups`]).
-fn handle_executor_output(app: &mut AppState, output: crate::install::ExecutorOutput) {
+pub(super) fn handle_executor_output(app: &mut AppState, output: crate::install::ExecutorOutput) {
     let modal_shown_instead = show_hidden_exec_modal_for_output(app);
     apply_executor_output(app, output);
     if let Some(other_modal) = modal_shown_instead {
@@ -3348,6 +3348,38 @@ fn show_hidden_exec_modal_for_output(app: &mut AppState) -> Option<crate::state:
     }
     let hidden = app.hidden_operation_modal.take()?;
     Some(std::mem::replace(&mut app.modal, hidden))
+}
+
+/// What: Update run state when the executor reports the end of a run.
+///
+/// Inputs:
+/// - `app`: Mutable application state.
+/// - `output`: Executor output just received.
+///
+/// Output:
+/// - Whether the finished request may get the `-Sy` retry (A.6); `false` for other output.
+///
+/// Details:
+/// - Runs before the modal check: output arriving while the progress modal is hidden must
+///   still end the "operation running" state that gates quitting (A.7).
+/// - A.16: the run's `pacman.log` window closes here unless an AUR leg may still follow
+///   (queued on the next tick after success, or offered by `ConfirmAurUpdate`). An executor
+///   error queues no follow-up.
+fn finish_executor_run(app: &mut AppState, output: &crate::install::ExecutorOutput) -> bool {
+    let is_error = matches!(output, crate::install::ExecutorOutput::Error(_));
+    if !is_error && !matches!(output, crate::install::ExecutorOutput::Finished { .. }) {
+        return false;
+    }
+    app.executor_running = false;
+    app.exit_confirm_deadline = None;
+    app.last_operation_success = Some(matches!(
+        output,
+        crate::install::ExecutorOutput::Finished { success: true, .. }
+    ));
+    if app.pending_aur_update_command.is_none() || is_error {
+        app.close_transaction_window();
+    }
+    std::mem::take(&mut app.executor_install_sync_retry_eligible)
 }
 
 /// What: Apply executor output to the shown `PreflightExec` modal and update UI state.
@@ -3395,22 +3427,7 @@ fn apply_executor_output(app: &mut AppState, output: crate::install::ExecutorOut
             tracing::warn!("[EventLoop] Received executor Error: {}", err);
         }
     }
-    // Clear before the modal check: output arriving while the progress modal is hidden must
-    // still end the "operation running" state that gates quitting (A.7).
-    let sync_retry_eligible = if matches!(
-        output,
-        crate::install::ExecutorOutput::Finished { .. } | crate::install::ExecutorOutput::Error(_)
-    ) {
-        app.executor_running = false;
-        app.exit_confirm_deadline = None;
-        app.last_operation_success = Some(matches!(
-            output,
-            crate::install::ExecutorOutput::Finished { success: true, .. }
-        ));
-        std::mem::take(&mut app.executor_install_sync_retry_eligible)
-    } else {
-        false
-    };
+    let sync_retry_eligible = finish_executor_run(app, &output);
     let failed = matches!(
         output,
         crate::install::ExecutorOutput::Finished { success: false, .. }

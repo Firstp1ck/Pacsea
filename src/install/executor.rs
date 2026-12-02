@@ -64,6 +64,9 @@ pub enum ExecutorRequest {
         password: Option<SecureString>,
         /// Whether to run in dry-run mode.
         dry_run: bool,
+        /// `true` only for the AUR leg queued after the official leg of the same system
+        /// update: it continues that run's `pacman.log` window instead of opening a new one.
+        continues_window: bool,
     },
     /// Security scan for AUR package (excluding aur-sleuth).
     Scan {
@@ -84,6 +87,77 @@ pub enum ExecutorRequest {
         /// Whether to run in dry-run mode.
         dry_run: bool,
     },
+}
+
+/// What: How a dispatched request relates to the `pacman.log` transaction window.
+///
+/// Inputs:
+/// - Returned by [`ExecutorRequest::transaction_start`].
+///
+/// Output:
+/// - Tells the dispatch function whether to open, continue or skip a window.
+///
+/// Details:
+/// - Only real (non-dry-run) Install, Remove, Update and Downgrade runs change packages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransactionStart {
+    /// Open a new window (closing any stale one first).
+    Open {
+        /// Kind of package run.
+        kind: crate::logic::transaction_log::TransactionKind,
+        /// Requested package names.
+        requested: Vec<String>,
+    },
+    /// The AUR leg of a system update: keep the official leg's window open.
+    Continue,
+    /// Not a package run (or a dry run): no window.
+    None,
+}
+
+impl ExecutorRequest {
+    /// What: Decide what this request means for the transaction window.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - [`TransactionStart`] for the dispatch function.
+    ///
+    /// Details:
+    /// - Dry runs execute nothing, so they never open or continue a window.
+    /// - Scans and custom commands never open a window, so they cannot replace the
+    ///   record of the last package run.
+    #[must_use]
+    pub fn transaction_start(&self) -> TransactionStart {
+        use crate::logic::transaction_log::TransactionKind;
+        match self {
+            Self::Install { dry_run: true, .. }
+            | Self::Remove { dry_run: true, .. }
+            | Self::Downgrade { dry_run: true, .. }
+            | Self::Update { dry_run: true, .. }
+            | Self::Scan { .. }
+            | Self::CustomCommand { .. } => TransactionStart::None,
+            Self::Install { items, .. } => TransactionStart::Open {
+                kind: TransactionKind::Install,
+                requested: items.iter().map(|i| i.name.clone()).collect(),
+            },
+            Self::Remove { names, .. } => TransactionStart::Open {
+                kind: TransactionKind::Remove,
+                requested: names.clone(),
+            },
+            Self::Downgrade { names, .. } => TransactionStart::Open {
+                kind: TransactionKind::Downgrade,
+                requested: names.clone(),
+            },
+            Self::Update {
+                continues_window: true,
+                ..
+            } => TransactionStart::Continue,
+            Self::Update { .. } => TransactionStart::Open {
+                kind: TransactionKind::Update,
+                requested: Vec::new(),
+            },
+        }
+    }
 }
 
 /// What: Output messages from command execution.

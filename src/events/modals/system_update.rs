@@ -299,6 +299,7 @@ fn handle_system_update_enter(
                     commands: cmds,
                     password: None,
                     dry_run: app.dry_run,
+                    continues_window: false,
                 });
             }
             Ok(false) => {
@@ -331,6 +332,7 @@ fn handle_system_update_enter(
             commands: cmds,
             password: None,
             dry_run: app.dry_run,
+            continues_window: false,
         });
         return;
     }

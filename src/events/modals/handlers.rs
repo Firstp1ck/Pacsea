@@ -404,8 +404,9 @@ pub(super) fn handle_confirm_aur_update_modal(
     if let Modal::ConfirmAurUpdate { .. } = modal {
         match ke.code {
             KeyCode::Esc | KeyCode::Char('q' | 'Q' | 'n' | 'N') => {
-                // Cancel AUR update
+                // Cancel AUR update; no leg follows, so the run's log window closes (A.16).
                 app.pending_aur_update_command = None;
+                app.close_transaction_window();
                 app.modal = crate::state::Modal::None;
                 return true;
             }
@@ -432,6 +433,7 @@ pub(super) fn handle_confirm_aur_update_modal(
                         commands: vec![aur_command],
                         password,
                         dry_run,
+                        continues_window: true,
                     });
                 } else {
                     app.modal = crate::state::Modal::None;
@@ -1798,6 +1800,7 @@ pub(super) fn handle_password_prompt_modal(
                         commands,
                         password,
                         dry_run: app.dry_run,
+                        continues_window: false,
                     });
 
                     return true;
@@ -1832,6 +1835,7 @@ pub(super) fn handle_password_prompt_modal(
                         commands,
                         password,
                         dry_run: app.dry_run,
+                        continues_window: false,
                     });
                     return true;
                 }
@@ -1870,6 +1874,7 @@ pub(super) fn handle_password_prompt_modal(
                         commands,
                         password,
                         dry_run: app.dry_run,
+                        continues_window: false,
                     });
                     return true;
                 }

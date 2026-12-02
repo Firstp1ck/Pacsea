@@ -339,6 +339,7 @@ pub fn spawn_executor_worker(
                     commands,
                     password,
                     dry_run,
+                    ..
                 } => handle_update_request(commands, password, dry_run, res_tx),
                 #[cfg(not(target_os = "windows"))]
                 ExecutorRequest::Scan {

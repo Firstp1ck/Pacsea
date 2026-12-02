@@ -91,7 +91,7 @@ pub use direct::{
 #[cfg(not(target_os = "windows"))]
 pub use executor::build_scan_command_for_executor;
 pub use executor::{
-    ExecutorOutput, ExecutorRequest, build_downgrade_command_for_executor,
+    ExecutorOutput, ExecutorRequest, TransactionStart, build_downgrade_command_for_executor,
     build_install_command_for_executor, build_remove_command_for_executor,
     build_update_command_for_executor,
 };

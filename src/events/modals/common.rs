@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent};
 
+use crate::state::modal::ServiceRestartDecision;
 use crate::state::{AppState, PackageItem, Source};
 
 /// What: Build startup setup steps in dependency-aware execution order.
@@ -402,7 +403,7 @@ pub(super) fn handle_preflight_exec(
 
             // For regular installs, show loading modal and queue background computation
             // Use the success flag passed in from the modal (app.modal is taken during dispatch)
-            app.pending_post_summary_items = Some((items.to_vec(), success));
+            app.pending_post_summary_items = Some(post_summary_request(app, items, success));
             app.modal = crate::state::Modal::Loading {
                 message: "Computing summary...".to_string(),
             };
@@ -417,6 +418,52 @@ pub(super) fn handle_preflight_exec(
         // `x` (abort) stays a silent no-op until interruptible steps exist (A.16 wave 2);
         // a placeholder toast made users believe the run was being stopped.
         _ => false,
+    }
+}
+
+/// What: Build the post-summary request at the hand-off from the progress window.
+///
+/// Inputs:
+/// - `app`: Application state (closes the open transaction window).
+/// - `items`: Requested package items of the run.
+/// - `success`: Run result from the progress window.
+///
+/// Output:
+/// - [`crate::logic::summary::PostSummaryRequest`] with the run's delta when available.
+///
+/// Details:
+/// - Closes a still-open window first (A.16), then uses the record only when it belongs to
+///   the run shown in this window. Deferred units come from the record's snapshot of the
+///   preflight Services decisions, else from the current plan.
+fn post_summary_request(
+    app: &mut AppState,
+    items: &[PackageItem],
+    success: Option<bool>,
+) -> crate::logic::summary::PostSummaryRequest {
+    app.close_transaction_window();
+    let record = app.current_run_transaction();
+    let delta = record.and_then(|r| r.delta.as_ref().ok().cloned());
+    let deferred_units = record.map_or_else(
+        || {
+            app.pending_service_plan
+                .iter()
+                .filter(|s| s.restart_decision == ServiceRestartDecision::Defer)
+                .map(|s| s.unit_name.clone())
+                .collect()
+        },
+        |r| {
+            r.service_decisions
+                .iter()
+                .filter(|(_, d)| *d == ServiceRestartDecision::Defer)
+                .map(|(u, _)| u.clone())
+                .collect()
+        },
+    );
+    crate::logic::summary::PostSummaryRequest {
+        items: items.to_vec(),
+        success,
+        delta,
+        deferred_units,
     }
 }
 

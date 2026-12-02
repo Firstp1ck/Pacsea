@@ -15,6 +15,41 @@ use binaries::collect_binaries_for_package;
 use systemd::{fetch_active_service_binaries, fetch_active_units};
 use units::collect_service_units_for_package;
 
+/// What: File lists of installed packages from the local package database.
+///
+/// Inputs:
+/// - `packages`: Package names (validated against the package-name character class).
+///
+/// Output:
+/// - `pacman -Ql` output (`<pkg> <path>` lines), or `None` when `pacman` cannot be run or
+///   no name is valid.
+///
+/// Details:
+/// - Names are passed as separate arguments after `--`, never through a shell.
+/// - `pacman -Ql` exits non-zero when one name is not installed but still lists the
+///   others, so stdout is used regardless of the exit status.
+#[must_use]
+pub fn local_file_lists(packages: &[String]) -> Option<String> {
+    let names: Vec<&str> = packages
+        .iter()
+        .map(String::as_str)
+        .filter(|n| crate::logic::transaction_log::is_valid_package_name(n))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let output = std::process::Command::new("pacman")
+        .arg("-Ql")
+        .arg("--")
+        .args(&names)
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .output()
+        .map_err(|e| tracing::warn!(error = %e, "pacman -Ql could not be run"))
+        .ok()?;
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// What: Resolve systemd service impacts for the selected transaction items.
 ///
 /// Inputs:

@@ -623,6 +623,7 @@ fn integration_update_executor_request_structure() {
         commands,
         password: None,
         dry_run: true,
+        continues_window: false,
     };
 
     match request {
@@ -630,6 +631,7 @@ fn integration_update_executor_request_structure() {
             commands: cmds,
             password,
             dry_run,
+            ..
         } => {
             assert_eq!(cmds.len(), 1);
             assert!(cmds[0].contains("pacman -Syu"));
@@ -656,6 +658,7 @@ fn integration_update_executor_request_with_password() {
         commands: vec!["sudo pacman -Syu --noconfirm".to_string()],
         password: Some("testpassword".to_string().into()),
         dry_run: false,
+        continues_window: false,
     };
 
     match request {
@@ -685,6 +688,7 @@ fn integration_update_executor_request_passwordless() {
         commands: vec!["sudo pacman -Syu --noconfirm".to_string()],
         password: None,
         dry_run: false,
+        continues_window: false,
     };
 
     match request {
@@ -1158,11 +1162,13 @@ fn integration_all_executor_requests_support_password() {
         commands: vec!["cmd".to_string()],
         password: Some("pass".to_string().into()),
         dry_run: true,
+        continues_window: false,
     };
     let update_without = ExecutorRequest::Update {
         commands: vec!["cmd".to_string()],
         password: None,
         dry_run: true,
+        continues_window: false,
     };
 
     // Downgrade with and without password

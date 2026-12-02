@@ -647,6 +647,7 @@ fn integration_executor_request_update() {
         commands: commands.clone(),
         password: Some("testpassword".to_string().into()),
         dry_run: false,
+        continues_window: false,
     };
 
     match request {
