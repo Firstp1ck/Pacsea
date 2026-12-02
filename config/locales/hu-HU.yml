@@ -2126,6 +2126,9 @@ hu-HU:
         coverage_partial: "Based on the requested packages only; pulled-in dependencies may be missing."
       service_restart:
         title: " Restart services "
+        title_position: " Restart services · {}/{} "
+        title_range: " Restart services · {}–{} of {} "
+        too_small: "Terminal too small to show the services"
         hint: "Space: toggle  •  a: all  •  Enter: restart  •  Esc: back"
         critical_tag: "critical"
         excluded_tag: "cannot be restarted"

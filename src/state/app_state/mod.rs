@@ -561,6 +561,9 @@ pub struct AppState {
     pub pending_service_restart_units: Option<Vec<String>>,
     /// Post-summary shown again when the restart dialog or its progress window closes (A.16).
     pub service_restart_return: Option<crate::state::Modal>,
+    /// Set by the last render of `Modal::ServiceRestart` when the terminal was too small to
+    /// show a single unit row; Enter is then ignored so nothing unseen is restarted (A.16).
+    pub service_restart_too_small: bool,
     /// Deadline for a second exit chord that quits while an operation is running (A.7).
     pub exit_confirm_deadline: Option<Instant>,
     /// Deadline for a second proceed press that installs despite known package conflicts (B.14).

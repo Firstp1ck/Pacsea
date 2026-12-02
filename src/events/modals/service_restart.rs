@@ -159,6 +159,7 @@ fn selected_critical_count(candidates: &[ServiceCandidate], selected: &[bool]) -
 ///   critical screen, else to the saved summary).
 /// - On the critical confirmation screen `j`/`k`/Up/Down scroll the list of Critical units,
 ///   so every unit can be read before the second Enter.
+/// - Enter is ignored while `app.service_restart_too_small` is set by the renderer.
 pub(super) fn handle_service_restart_modal(ke: KeyEvent, app: &mut AppState, modal: Modal) -> bool {
     let Modal::ServiceRestart {
         candidates,
@@ -200,6 +201,8 @@ pub(super) fn handle_service_restart_modal(ke: KeyEvent, app: &mut AppState, mod
             }
         }
         KeyCode::Char('a') if !confirm_critical => toggle_all_normal(&candidates, &mut selected),
+        // The last frame showed no unit row, so nothing may be confirmed unseen.
+        KeyCode::Enter | KeyCode::Char('\n' | '\r') if app.service_restart_too_small => {}
         KeyCode::Enter | KeyCode::Char('\n' | '\r') => {
             let (units, any_critical) = selected_units(&candidates, &selected);
             if units.is_empty() {

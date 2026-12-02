@@ -95,16 +95,19 @@ fn candidate_line(
 /// - Built by [`list_screen`] or [`confirm_screen`].
 ///
 /// Output:
-/// - Drawn by [`render_service_restart`].
+/// - Laid out by [`plan_layout`] and drawn by [`render_service_restart`].
 ///
 /// Details:
-/// - `header` and `footer` are always shown; `rows` are windowed around `anchor`.
+/// - The intro can be shortened to one line or dropped, and the footer dropped, when the
+///   terminal is short; the rows always keep at least half of the dialog.
 struct Screen {
-    /// Lines above the rows (hint or warning).
-    header: Vec<Line<'static>>,
+    /// Hint (list) or warning (confirmation) above the rows.
+    intro: String,
+    /// Style of `intro`.
+    intro_style: Style,
     /// One line per unit.
     rows: Vec<Line<'static>>,
-    /// Lines below the rows (key hint on the confirmation screen).
+    /// Key hint below the rows (confirmation only; empty on the list).
     footer: Vec<Line<'static>>,
     /// Which row the window must show.
     anchor: Anchor,
@@ -134,7 +137,7 @@ enum Anchor {
 /// - `app`, `candidates`, `selected`, `cursor`: Dialog state.
 ///
 /// Output:
-/// - Hint and blank line as header, one row per candidate, anchored at the cursor.
+/// - Key hint as intro, one row per candidate, anchored at the cursor.
 ///
 /// Details:
 /// - The rows scroll so the cursor is always visible.
@@ -144,14 +147,6 @@ fn list_screen(
     selected: &[bool],
     cursor: usize,
 ) -> Screen {
-    let th = theme();
-    let header = vec![
-        Line::from(Span::styled(
-            i18n::t(app, "app.modals.service_restart.hint"),
-            Style::default().fg(th.subtext1),
-        )),
-        Line::from(""),
-    ];
     let rows = candidates
         .iter()
         .enumerate()
@@ -165,7 +160,8 @@ fn list_screen(
         })
         .collect();
     Screen {
-        header,
+        intro: i18n::t(app, "app.modals.service_restart.hint"),
+        intro_style: Style::default().fg(theme().subtext1),
         rows,
         footer: Vec::new(),
         anchor: Anchor::Cursor(cursor),
@@ -179,12 +175,12 @@ fn list_screen(
 /// - `scroll`: First Critical unit to show.
 ///
 /// Output:
-/// - Warning as header, each selected Critical unit with its interruption as rows, and
+/// - Warning as intro, each selected Critical unit with its interruption as rows, and
 ///   the key hint as footer.
 ///
 /// Details:
-/// - Shown only when a Critical unit is selected. The footer is always visible, and the
-///   rows scroll, so no unit is cut off without an indicator.
+/// - Shown only when a Critical unit is selected. The rows scroll, and the title reports
+///   which of them are visible, so no unit is cut off without an indicator.
 fn confirm_screen(
     app: &AppState,
     candidates: &[ServiceCandidate],
@@ -192,13 +188,6 @@ fn confirm_screen(
     scroll: usize,
 ) -> Screen {
     let th = theme();
-    let header = vec![
-        Line::from(Span::styled(
-            i18n::t(app, "app.modals.service_restart.confirm_critical"),
-            Style::default().fg(th.yellow).add_modifier(Modifier::BOLD),
-        )),
-        Line::from(""),
-    ];
     let rows = candidates
         .iter()
         .zip(selected)
@@ -217,17 +206,15 @@ fn confirm_screen(
             _ => None,
         })
         .collect();
-    let footer = vec![
-        Line::from(""),
-        Line::from(Span::styled(
-            i18n::t(app, "app.modals.service_restart.confirm_hint"),
-            Style::default()
-                .fg(th.subtext1)
-                .add_modifier(Modifier::BOLD),
-        )),
-    ];
+    let footer = vec![Line::from(Span::styled(
+        i18n::t(app, "app.modals.service_restart.confirm_hint"),
+        Style::default()
+            .fg(th.subtext1)
+            .add_modifier(Modifier::BOLD),
+    ))];
     Screen {
-        header,
+        intro: i18n::t(app, "app.modals.service_restart.confirm_critical"),
+        intro_style: Style::default().fg(th.yellow).add_modifier(Modifier::BOLD),
         rows,
         footer,
         anchor: Anchor::Top(scroll),
@@ -399,6 +386,333 @@ fn draw_section(f: &mut Frame, lines: Vec<Line<'static>>, area: Rect) {
     f.render_widget(widget, area);
 }
 
+/// Smallest dialog height (borders included) that still shows one unit row next to a
+/// one-line warning and key hint; below it only a "too small" message is drawn.
+const MIN_DIALOG_HEIGHT: u16 = 5;
+
+/// What: How much of the intro text is drawn.
+///
+/// Inputs:
+/// - Chosen by [`plan_layout`].
+///
+/// Output:
+/// - Read when building the header section.
+///
+/// Details:
+/// - `Short` clips the intro to one line with an ellipsis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IntroMode {
+    /// No intro line.
+    Hidden,
+    /// One clipped line.
+    Short,
+    /// The full wrapped text.
+    Full,
+}
+
+/// What: Terminal rows each part of the dialog needs at full size.
+///
+/// Inputs:
+/// - Measured from a [`Screen`] at the dialog's inner width.
+///
+/// Output:
+/// - Input to [`plan_layout`].
+///
+/// Details:
+/// - Heights are wrapped line counts.
+#[derive(Debug, Clone, Copy)]
+struct Needs {
+    /// Wrapped height of the full intro.
+    intro: usize,
+    /// Wrapped height of the footer (0 when the screen has none).
+    footer: usize,
+    /// Wrapped height of all rows together.
+    rows: usize,
+}
+
+/// What: Terminal rows given to each part of the dialog.
+///
+/// Inputs:
+/// - Result of [`plan_layout`].
+///
+/// Output:
+/// - Used to split the inner area.
+///
+/// Details:
+/// - `unit_h` excludes the indicator lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Layout {
+    /// How the intro is drawn.
+    intro: IntroMode,
+    /// Rows used by the intro.
+    intro_h: usize,
+    /// Rows used by the footer (0 when dropped).
+    footer_h: usize,
+    /// Whether blank spacer lines separate intro, rows and footer.
+    spacers: bool,
+    /// Whether "↑/↓ N more" lines surround the rows.
+    indicators: bool,
+    /// Rows available for unit lines.
+    unit_h: usize,
+}
+
+/// What: Take `n` rows from `free` when they fit.
+///
+/// Inputs:
+/// - `free`: Remaining rows (decreased on success).
+/// - `n`: Rows wanted.
+///
+/// Output:
+/// - Whether the rows were taken.
+///
+/// Details:
+/// - Helper for [`plan_layout`].
+const fn take_rows(free: &mut usize, n: usize) -> bool {
+    if n <= *free {
+        *free -= n;
+        true
+    } else {
+        false
+    }
+}
+
+/// What: Split the dialog's inner height between rows and the surrounding text.
+///
+/// Inputs:
+/// - `budget`: Inner height of the dialog.
+/// - `needs`: Full-size heights.
+///
+/// Output:
+/// - The [`Layout`].
+///
+/// Details:
+/// - Unit rows first get up to half of the dialog (at least one row). The rest goes, in
+///   order, to the footer key hint, a one-line intro, the full intro, the "N more" lines
+///   and the spacers; whatever is left goes back to the rows. So when the terminal is
+///   short the spacers are dropped first, then the indicators, then the intro (shortened
+///   before it is dropped), then the footer. The title always carries the position.
+fn plan_layout(budget: usize, needs: Needs) -> Layout {
+    let reserve = needs.rows.min((budget / 2).max(1)).min(budget);
+    let mut free = budget - reserve;
+    let footer_h = if needs.footer > 0 && take_rows(&mut free, needs.footer) {
+        needs.footer
+    } else {
+        0
+    };
+    let (intro, intro_h) = if !take_rows(&mut free, 1) {
+        (IntroMode::Hidden, 0)
+    } else if needs.intro <= 1 || take_rows(&mut free, needs.intro - 1) {
+        (IntroMode::Full, needs.intro.max(1))
+    } else {
+        (IntroMode::Short, 1)
+    };
+    let overflow = needs.rows > reserve + free;
+    let indicators = overflow && take_rows(&mut free, 2);
+    let spacer_count = usize::from(intro_h > 0) + usize::from(footer_h > 0);
+    // Without overflow the rows still need their share of `free`; with overflow spacers
+    // are only kept when there was room for the indicators too.
+    let rows_extra = if overflow { 0 } else { needs.rows - reserve };
+    let spacers = spacer_count > 0
+        && (!overflow || indicators)
+        && free >= rows_extra + spacer_count
+        && take_rows(&mut free, spacer_count);
+    Layout {
+        intro,
+        intro_h,
+        footer_h,
+        spacers,
+        indicators,
+        unit_h: reserve + free,
+    }
+}
+
+/// What: Clip text to `width` columns, ending in "…" when it was cut.
+///
+/// Inputs:
+/// - `text`: Text.
+/// - `width`: Columns.
+///
+/// Output:
+/// - The text, or its clipped prefix plus an ellipsis.
+///
+/// Details:
+/// - Used for the one-line intro.
+fn clip_to_width(text: &str, width: usize) -> String {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    if text.width() <= width {
+        return text.to_string();
+    }
+    let limit = width.saturating_sub(1);
+    let mut used = 0;
+    let mut out = String::new();
+    for ch in text.chars() {
+        let w = ch.width().unwrap_or(0);
+        if used + w > limit {
+            break;
+        }
+        used += w;
+        out.push(ch);
+    }
+    let mut out = out.trim_end().to_string();
+    if width > 0 {
+        out.push('…');
+    }
+    out
+}
+
+/// What: Last scroll offset that still fills the row area.
+///
+/// Inputs:
+/// - `heights`: Wrapped height of each row.
+/// - `capacity`: Rows available.
+///
+/// Output:
+/// - Smallest first row such that every following row fits (at most the last row).
+///
+/// Details:
+/// - Clamping `confirm_scroll` to this makes ↑ respond immediately after overscrolling.
+fn max_top(heights: &[usize], capacity: usize) -> usize {
+    let mut first = heights.len().saturating_sub(1);
+    let mut used = heights.last().copied().unwrap_or(0);
+    while first > 0 && used + heights[first - 1] <= capacity {
+        first -= 1;
+        used += heights[first];
+    }
+    first
+}
+
+/// What: Centered dialog rectangle.
+///
+/// Inputs:
+/// - `area`: Full screen area.
+/// - `wanted`: Height the content needs, borders included.
+///
+/// Output:
+/// - The dialog rectangle.
+///
+/// Details:
+/// - Keeps a one-row margin above and below on tall terminals; short terminals use the
+///   full height so that the unit rows get every available line.
+fn dialog_rect(area: Rect, wanted: usize) -> Rect {
+    let w = area.width.saturating_sub(8).min(80);
+    let max_h = if area.height >= 16 {
+        area.height - 2
+    } else {
+        area.height
+    };
+    let wanted = u16::try_from(wanted).unwrap_or(u16::MAX);
+    let h = wanted.max(8).min(max_h);
+    Rect {
+        x: area.x + area.width.saturating_sub(w) / 2,
+        y: area.y + area.height.saturating_sub(h) / 2,
+        width: w,
+        height: h,
+    }
+}
+
+/// What: Draw the one-line "terminal too small" notice.
+///
+/// Inputs:
+/// - `f`: Frame.
+/// - `app`: Translations.
+/// - `area`: Full screen area.
+///
+/// Output:
+/// - Clears the area and draws the notice on its first line.
+///
+/// Details:
+/// - No unit is drawn, so the handler ignores Enter in this state.
+fn draw_too_small(f: &mut Frame, app: &AppState, area: Rect) {
+    let th = theme();
+    f.render_widget(Clear, area);
+    let line = Rect {
+        height: area.height.min(1),
+        ..area
+    };
+    let widget = Paragraph::new(Line::from(Span::styled(
+        i18n::t(app, "app.modals.service_restart.too_small"),
+        Style::default().fg(th.yellow).add_modifier(Modifier::BOLD),
+    )))
+    .style(Style::default().bg(th.mantle));
+    f.render_widget(widget, line);
+}
+
+/// What: Block title with the position of the visible rows.
+///
+/// Inputs:
+/// - `app`: Translations.
+/// - `anchor`: Screen anchor (list cursor or confirmation offset).
+/// - `range`: Visible rows `(first, end)`.
+/// - `total`: Number of rows.
+///
+/// Output:
+/// - `Restart services · 15/30` on the list, `Restart services · 1–13 of 30` on the
+///   confirmation, the plain title when there are no rows.
+///
+/// Details:
+/// - The title costs no row, so the position stays visible on any terminal height.
+fn title_text(app: &AppState, anchor: Anchor, range: (usize, usize), total: usize) -> String {
+    if total == 0 {
+        return i18n::t(app, "app.modals.service_restart.title");
+    }
+    match anchor {
+        Anchor::Cursor(cursor) => i18n::t_fmt2(
+            app,
+            "app.modals.service_restart.title_position",
+            cursor.min(total - 1) + 1,
+            total,
+        ),
+        Anchor::Top(_) => i18n::t_fmt(
+            app,
+            "app.modals.service_restart.title_range",
+            &[&(range.0 + 1), &range.1, &total],
+        ),
+    }
+}
+
+/// What: Header lines: the intro in the chosen form plus an optional spacer.
+///
+/// Inputs:
+/// - `screen`: Screen content.
+/// - `layout`: Chosen layout.
+/// - `width`: Inner width.
+///
+/// Output:
+/// - Lines for the header section.
+///
+/// Details:
+/// - The short form is clipped so it never wraps.
+fn header_lines(screen: &Screen, layout: &Layout, width: usize) -> Vec<Line<'static>> {
+    let text = match layout.intro {
+        IntroMode::Hidden => return Vec::new(),
+        IntroMode::Short => clip_to_width(&screen.intro, width),
+        IntroMode::Full => screen.intro.clone(),
+    };
+    let mut lines = vec![Line::from(Span::styled(text, screen.intro_style))];
+    if layout.spacers {
+        lines.push(Line::from(""));
+    }
+    lines
+}
+
+/// What: Result of drawing the dialog, fed back into application state.
+///
+/// Inputs:
+/// - Returned by [`render_service_restart`].
+///
+/// Output:
+/// - Stored by the modal renderer.
+///
+/// Details:
+/// - The key handler does not know the terminal size, so the renderer reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestartRender {
+    /// No unit row could be shown; Enter must be ignored.
+    pub too_small: bool,
+    /// `confirm_scroll` clamped to the last offset that still fills the row area.
+    pub confirm_scroll: usize,
+}
+
 /// What: Render `Modal::ServiceRestart`.
 ///
 /// Inputs:
@@ -408,47 +722,96 @@ fn draw_section(f: &mut Frame, lines: Vec<Line<'static>>, area: Rect) {
 /// - `view`: Dialog state.
 ///
 /// Output:
-/// - Draws the list, or the critical confirmation screen.
+/// - Draws the list, or the critical confirmation screen, and returns a
+///   [`RestartRender`] for the caller to store.
 ///
 /// Details:
 /// - Each row names the package that caused it, so heuristic matches are explainable.
-/// - Header and footer always stay visible; when the rows do not fit they scroll (the list
-///   follows the cursor, the confirmation follows `confirm_scroll`) and "↑/↓ N more"
-///   lines report the hidden rows, so no unit is ever cut off silently.
-pub fn render_service_restart(f: &mut Frame, app: &AppState, area: Rect, view: &RestartView<'_>) {
-    let th = theme();
+/// - Unit rows get priority (see [`plan_layout`]); the title always shows the position,
+///   so no unit is ever cut off silently. Below [`MIN_DIALOG_HEIGHT`] only a
+///   "too small" notice is drawn.
+pub fn render_service_restart(
+    f: &mut Frame,
+    app: &AppState,
+    area: Rect,
+    view: &RestartView<'_>,
+) -> RestartRender {
     let screen = if view.confirm_critical {
         confirm_screen(app, view.candidates, view.selected, view.confirm_scroll)
     } else {
         list_screen(app, view.candidates, view.selected, view.cursor)
     };
-    let w = area.width.saturating_sub(8).min(80);
-    let inner_width = usize::from(w.saturating_sub(2));
-    let header_h = lines_height(&screen.header, inner_width);
-    let footer_h = lines_height(&screen.footer, inner_width);
+    let width = usize::from(area.width.saturating_sub(8).min(80).saturating_sub(2));
     let heights: Vec<usize> = screen
         .rows
         .iter()
-        .map(|l| wrapped_height(l, inner_width))
+        .map(|l| wrapped_height(l, width))
         .collect();
-    let rows_h: usize = heights.iter().sum();
-    let wanted = u16::try_from(header_h + rows_h + footer_h + 2).unwrap_or(u16::MAX);
-    let h = area.height.saturating_sub(2).min(wanted.max(8));
-    let rect = Rect {
-        x: area.x + area.width.saturating_sub(w) / 2,
-        y: area.y + area.height.saturating_sub(h) / 2,
-        width: w,
-        height: h,
+    let needs = Needs {
+        intro: wrapped_height(&Line::from(screen.intro.as_str()), width),
+        footer: lines_height(&screen.footer, width),
+        rows: heights.iter().sum(),
     };
+    let rect = dialog_rect(area, needs.intro + needs.footer + needs.rows + 4);
+    if rect.height < MIN_DIALOG_HEIGHT || width == 0 {
+        draw_too_small(f, app, area);
+        return RestartRender {
+            too_small: true,
+            confirm_scroll: view.confirm_scroll,
+        };
+    }
+    let layout = plan_layout(usize::from(rect.height - 2), needs);
+    let anchor = match screen.anchor {
+        Anchor::Top(scroll) => Anchor::Top(scroll.min(max_top(&heights, layout.unit_h))),
+        cursor @ Anchor::Cursor(_) => cursor,
+    };
+    let range = visible_range(&heights, layout.unit_h, anchor);
+    let title = title_text(app, anchor, range, heights.len());
+    draw_dialog(f, app, rect, &screen, &layout, range, title);
+    RestartRender {
+        too_small: false,
+        confirm_scroll: match anchor {
+            Anchor::Top(scroll) => scroll,
+            Anchor::Cursor(_) => view.confirm_scroll,
+        },
+    }
+}
+
+/// What: Draw the block and its header, row and footer sections.
+///
+/// Inputs:
+/// - `f`: Frame.
+/// - `app`: Translations.
+/// - `rect`: Dialog rectangle.
+/// - `screen`: Screen content (rows are consumed by cloning the visible window).
+/// - `layout`: Chosen layout.
+/// - `range`: Visible rows `(first, end)`.
+/// - `title`: Block title.
+///
+/// Output:
+/// - Draws the dialog.
+///
+/// Details:
+/// - Split from [`render_service_restart`] to keep both functions short.
+fn draw_dialog(
+    f: &mut Frame,
+    app: &AppState,
+    rect: Rect,
+    screen: &Screen,
+    layout: &Layout,
+    range: (usize, usize),
+    title: String,
+) {
+    let th = theme();
     f.render_widget(Clear, rect);
-    let border = if view.confirm_critical {
+    let border = if matches!(screen.anchor, Anchor::Top(_)) {
         th.yellow
     } else {
         th.mauve
     };
     let block = Block::default()
         .title(Span::styled(
-            i18n::t(app, "app.modals.service_restart.title"),
+            title,
             Style::default().fg(border).add_modifier(Modifier::BOLD),
         ))
         .borders(Borders::ALL)
@@ -458,53 +821,46 @@ pub fn render_service_restart(f: &mut Frame, app: &AppState, area: Rect, view: &
     let inner = block.inner(rect);
     f.render_widget(block, rect);
 
+    let width = usize::from(inner.width);
+    let header = header_lines(screen, layout, width);
+    let mut footer = Vec::new();
+    if layout.footer_h > 0 {
+        if layout.spacers {
+            footer.push(Line::from(""));
+        }
+        footer.extend(screen.footer.iter().cloned());
+    }
     let to_u16 = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
-    let footer_h = to_u16(footer_h).min(inner.height);
-    let header_h = to_u16(header_h).min(inner.height.saturating_sub(footer_h));
+    let footer_h = to_u16(lines_height(&footer, width)).min(inner.height);
+    let header_h = to_u16(lines_height(&header, width)).min(inner.height.saturating_sub(footer_h));
     let body_h = inner.height.saturating_sub(header_h + footer_h);
-    let header_area = Rect {
-        height: header_h,
-        ..inner
-    };
-    let body_area = Rect {
-        y: inner.y + header_h,
-        height: body_h,
-        ..inner
-    };
-    let footer_area = Rect {
-        y: inner.y + header_h + body_h,
-        height: footer_h,
-        ..inner
-    };
-    draw_section(f, screen.header, header_area);
-    draw_section(f, screen.footer, footer_area);
+    let section = |y: u16, height: u16| Rect { y, height, ..inner };
+    draw_section(f, header, section(inner.y, header_h));
+    draw_section(f, footer, section(inner.y + header_h + body_h, footer_h));
 
-    let capacity = usize::from(body_h);
-    let body = if rows_h <= capacity {
-        screen.rows
-    } else {
-        // Two lines are kept for the indicators; at least one row is always drawn.
-        let (first, end) =
-            visible_range(&heights, capacity.saturating_sub(2).max(1), screen.anchor);
-        let mut lines = vec![more_line(
+    let (first, end) = range;
+    let mut body = Vec::new();
+    if layout.indicators {
+        body.push(more_line(
             app,
             "app.modals.service_restart.more_above",
             first,
-        )];
-        lines.extend(screen.rows.into_iter().skip(first).take(end - first));
-        lines.push(more_line(
+        ));
+    }
+    body.extend(screen.rows[first..end].iter().cloned());
+    if layout.indicators {
+        body.push(more_line(
             app,
             "app.modals.service_restart.more_below",
-            heights.len() - end,
+            screen.rows.len() - end,
         ));
-        lines
-    };
-    draw_section(f, body, body_area);
+    }
+    draw_section(f, body, section(inner.y + header_h, body_h));
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{RestartView, render_service_restart};
+    use super::{RestartRender, RestartView, render_service_restart};
     use crate::logic::services::restart::{
         CriticalReason, ExcludedReason, ServiceCandidate, ServiceClass,
     };
@@ -578,18 +934,163 @@ mod tests {
     /// Details:
     /// - English strings.
     fn render_view(size: (u16, u16), view: &RestartView<'_>) -> String {
+        render_view_outcome(size, view).0
+    }
+
+    /// What: English test app.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - `AppState` with en-US translations.
+    ///
+    /// Details:
+    /// - Shared by the render helpers.
+    fn english_app() -> AppState {
         let mut app = AppState::default();
         let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
         app.translations =
             crate::i18n::load_locale_file("en-US", &locales).expect("English locale");
+        app
+    }
+
+    /// What: Render a dialog state and keep the renderer's result.
+    ///
+    /// Inputs:
+    /// - `size`: `(width, height)` of the test backend.
+    /// - `view`: Dialog state.
+    ///
+    /// Output:
+    /// - Screen text and the [`RestartRender`].
+    ///
+    /// Details:
+    /// - English strings.
+    fn render_view_outcome(size: (u16, u16), view: &RestartView<'_>) -> (String, RestartRender) {
+        render_with(&english_app(), size, view)
+    }
+
+    /// What: Render a dialog state with a prepared app.
+    ///
+    /// Inputs:
+    /// - `app`: App with translations.
+    /// - `size`: `(width, height)` of the test backend.
+    /// - `view`: Dialog state.
+    ///
+    /// Output:
+    /// - Screen text and the [`RestartRender`].
+    ///
+    /// Details:
+    /// - Lets the height sweeps load the locale file once.
+    fn render_with(
+        app: &AppState,
+        size: (u16, u16),
+        view: &RestartView<'_>,
+    ) -> (String, RestartRender) {
         let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).expect("terminal");
+        let mut outcome = None;
         terminal
             .draw(|f| {
                 let area = f.area();
-                render_service_restart(f, &app, area, view);
+                outcome = Some(render_service_restart(f, app, area, view));
             })
             .expect("draw");
-        crate::ui::modals::post_summary::tests::buffer_text(terminal.backend().buffer())
+        let text = crate::ui::modals::post_summary::tests::buffer_text(terminal.backend().buffer());
+        (text, outcome.expect("rendered"))
+    }
+
+    #[test]
+    /// What: An overscrolled confirmation offset is clamped to the last full window.
+    ///
+    /// Inputs:
+    /// - 30 selected Critical rows at 100x24 with `confirm_scroll` 29.
+    ///
+    /// Output:
+    /// - The returned offset is below 29, the last unit is visible, and one step up from
+    ///   the clamped offset changes the first visible unit.
+    ///
+    /// Details:
+    /// - Before the clamp, ↑ did nothing until the offset dropped back into range.
+    fn overscroll_is_clamped() {
+        let rows = many(30, ServiceClass::Critical(CriticalReason::Unknown));
+        let selected = vec![true; rows.len()];
+        let view = |scroll: usize| RestartView {
+            candidates: &rows,
+            selected: &selected,
+            cursor: 0,
+            confirm_critical: true,
+            confirm_scroll: scroll,
+        };
+        let (text, outcome) = render_view_outcome((100, 24), &view(29));
+        assert!(outcome.confirm_scroll < 29, "{outcome:?}");
+        assert!(text.contains("• unit-30.service"), "{text}");
+        let (at_clamp, _) = render_view_outcome((100, 24), &view(outcome.confirm_scroll));
+        assert_eq!(text, at_clamp);
+        let (one_up, _) = render_view_outcome((100, 24), &view(outcome.confirm_scroll - 1));
+        let first = format!("• unit-{:02}.service", outcome.confirm_scroll);
+        assert!(one_up.contains(&first), "{one_up}");
+        assert!(!at_clamp.contains(&first), "{at_clamp}");
+    }
+
+    #[test]
+    /// What: The modal renderer records whether the dialog was too small.
+    ///
+    /// Inputs:
+    /// - `Modal::ServiceRestart` with 30 rows, drawn through `render_modals` at heights
+    ///   4 and 24.
+    ///
+    /// Output:
+    /// - `service_restart_too_small` is `true` at 4 and `false` at 24.
+    ///
+    /// Details:
+    /// - This is the flag the key handler reads to ignore Enter.
+    fn renderer_records_too_small_flag() {
+        let mut app = english_app();
+        let rows = many(30, ServiceClass::Normal);
+        app.modal = crate::state::Modal::ServiceRestart {
+            selected: vec![true; rows.len()],
+            candidates: rows,
+            cursor: 0,
+            confirm_critical: false,
+            confirm_scroll: 0,
+            return_to: Box::new(crate::state::Modal::None),
+        };
+        for (height, expected) in [(4, true), (24, false)] {
+            let mut terminal = Terminal::new(TestBackend::new(100, height)).expect("terminal");
+            terminal
+                .draw(|f| {
+                    let area = f.area();
+                    crate::ui::modals::render_modals(f, &mut app, area);
+                })
+                .expect("draw");
+            assert_eq!(app.service_restart_too_small, expected, "height {height}");
+        }
+    }
+
+    #[test]
+    /// What: Print the small-terminal renders used in the review report.
+    ///
+    /// Inputs:
+    /// - 30 Critical units at 100x8 (confirmation), 30 Normal at 100x7 (list), and the
+    ///   list at 100x4.
+    ///
+    /// Output:
+    /// - Printed screens; asserts only that each has a unit row or the notice.
+    ///
+    /// Details:
+    /// - Run with `--nocapture` to see the screens.
+    fn print_small_renders() {
+        let app = english_app();
+        let critical = many(30, ServiceClass::Critical(CriticalReason::Unknown));
+        let normal = many(30, ServiceClass::Normal);
+        let confirm = render_small(&app, &critical, 8, true, 0);
+        let list = render_small(&app, &normal, 7, false, 14);
+        let tiny = render_small(&app, &normal, 4, false, 0);
+        println!(
+            "--- 100x8 confirm ---\n{confirm}\n--- 100x7 list ---\n{list}\n--- 100x4 ---\n{tiny}"
+        );
+        assert!(confirm.contains("• unit-01.service"), "{confirm}");
+        assert!(list.contains("› [x] unit-15.service"), "{list}");
+        assert!(tiny.contains("Terminal too small"), "{tiny}");
     }
 
     /// What: `count` candidates of one class named `unit-NN.service`.
@@ -644,6 +1145,158 @@ mod tests {
         assert!(text.contains("› [x] unit-30.service"), "{text}");
         assert!(!text.contains("unit-01.service"), "{text}");
         assert!(text.contains("more"), "{text}");
+    }
+
+    /// What: Render a list or confirmation view of `rows` at `(100, height)`.
+    ///
+    /// Inputs:
+    /// - `app`: App with translations.
+    /// - `rows`: Candidates (all selected).
+    /// - `height`: Terminal height.
+    /// - `confirm`: Whether to draw the confirmation screen.
+    /// - `position`: List cursor, or confirmation scroll offset.
+    ///
+    /// Output:
+    /// - Screen text.
+    ///
+    /// Details:
+    /// - Shorthand for the small-terminal tests.
+    fn render_small(
+        app: &AppState,
+        rows: &[ServiceCandidate],
+        height: u16,
+        confirm: bool,
+        position: usize,
+    ) -> String {
+        let selected = vec![true; rows.len()];
+        render_with(
+            app,
+            (100, height),
+            &RestartView {
+                candidates: rows,
+                selected: &selected,
+                cursor: if confirm { 0 } else { position },
+                confirm_critical: confirm,
+                confirm_scroll: if confirm { position } else { 0 },
+            },
+        )
+        .0
+    }
+
+    #[test]
+    /// What: On short terminals the list always shows the cursor row and its position.
+    ///
+    /// Inputs:
+    /// - 30 Normal rows at heights 5..=24, the cursor on every row in turn.
+    ///
+    /// Output:
+    /// - The cursor row is drawn and the title shows `cursor/30`.
+    ///
+    /// Details:
+    /// - Regression: header, footer and the "N more" lines were sized first, so at
+    ///   height 7 no unit row was left.
+    fn list_shows_cursor_row_at_small_heights() {
+        let app = english_app();
+        let rows = many(30, ServiceClass::Normal);
+        for height in 5..=24 {
+            for cursor in 0..rows.len() {
+                let text = render_small(&app, &rows, height, false, cursor);
+                let row = format!("› [x] unit-{:02}.service", cursor + 1);
+                assert!(
+                    text.contains(&row),
+                    "height {height} cursor {cursor}:\n{text}"
+                );
+                let counter = format!("· {}/30", cursor + 1);
+                assert!(text.contains(&counter), "height {height}:\n{text}");
+            }
+        }
+    }
+
+    #[test]
+    /// What: On short terminals the confirmation shows units and every unit is reachable.
+    ///
+    /// Inputs:
+    /// - 30 selected Critical rows at heights 5..=24, every scroll offset.
+    ///
+    /// Output:
+    /// - Each screen shows at least one unit and the `of 30` title counter; together the
+    ///   offsets show every unit.
+    ///
+    /// Details:
+    /// - Regression: at height 8 the confirmation showed no unit at any offset while the
+    ///   second Enter still restarted them.
+    fn confirm_reaches_every_unit_at_small_heights() {
+        let app = english_app();
+        let rows = many(30, ServiceClass::Critical(CriticalReason::Unknown));
+        for height in 5..=24 {
+            let screens: Vec<String> = (0..rows.len())
+                .map(|scroll| render_small(&app, &rows, height, true, scroll))
+                .collect();
+            for text in &screens {
+                assert!(text.contains("• unit-"), "height {height}:\n{text}");
+                assert!(text.contains("of 30"), "height {height}:\n{text}");
+            }
+            for row in &rows {
+                let line = format!("• {}", row.unit);
+                assert!(
+                    screens.iter().any(|s| s.contains(&line)),
+                    "height {height}: {} never shown",
+                    row.unit
+                );
+            }
+        }
+    }
+
+    #[test]
+    /// What: Below five rows only a "too small" message is drawn.
+    ///
+    /// Inputs:
+    /// - 30 rows at height 4, list and confirmation.
+    ///
+    /// Output:
+    /// - The message, and no unit row.
+    ///
+    /// Details:
+    /// - The handler ignores Enter in this state (see the events tests).
+    fn too_small_terminal_shows_message() {
+        let app = english_app();
+        let normal = many(30, ServiceClass::Normal);
+        let critical = many(30, ServiceClass::Critical(CriticalReason::Unknown));
+        for (rows, confirm) in [(&normal, false), (&critical, true)] {
+            let text = render_small(&app, rows, 4, confirm, 0);
+            assert!(text.contains("Terminal too small"), "{text}");
+            assert!(!text.contains("unit-"), "{text}");
+        }
+    }
+
+    #[test]
+    /// What: Empty and one-row dialogs render at every small height without panicking.
+    ///
+    /// Inputs:
+    /// - 0 and 1 rows, heights 1..=8, list and confirmation.
+    ///
+    /// Output:
+    /// - No panic; a single row is shown from height 5 up.
+    ///
+    /// Details:
+    /// - Guards the layout arithmetic at its edges.
+    fn tiny_dialogs_do_not_panic() {
+        let app = english_app();
+        for class in [
+            ServiceClass::Normal,
+            ServiceClass::Critical(CriticalReason::Unknown),
+        ] {
+            let confirm = class != ServiceClass::Normal;
+            for count in [0, 1] {
+                let rows = many(count, class);
+                for height in 1..=8 {
+                    let text = render_small(&app, &rows, height, confirm, 0);
+                    if count == 1 && height >= 5 {
+                        assert!(text.contains("unit-01.service"), "height {height}:\n{text}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

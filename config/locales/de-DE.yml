@@ -2122,6 +2122,9 @@ de-DE:
         coverage_partial: "Nur die angeforderten Pakete berücksichtigt; mitinstallierte Abhängigkeiten können fehlen."
       service_restart:
         title: " Dienste neu starten "
+        title_position: " Dienste neu starten · {}/{} "
+        title_range: " Dienste neu starten · {}–{} von {} "
+        too_small: "Terminal zu klein, um die Dienste anzuzeigen"
         hint: "Leertaste: auswählen  •  a: alle  •  Enter: neu starten  •  Esc: zurück"
         critical_tag: "kritisch"
         excluded_tag: "kann nicht neu gestartet werden"

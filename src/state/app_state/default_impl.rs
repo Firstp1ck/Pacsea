@@ -613,6 +613,7 @@ impl Default for AppState {
             current_run_transaction_id: None,
             pending_service_restart_units: None,
             service_restart_return: None,
+            service_restart_too_small: false,
             password_prompt_faillock_checked: false,
             password_prompt_faillock_warning: None,
             displayed_query_id: 0,

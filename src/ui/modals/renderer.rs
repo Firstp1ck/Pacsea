@@ -655,13 +655,15 @@ impl ModalRenderer for Modal {
                     confirm_critical,
                     confirm_scroll,
                 };
-                service_restart::render_service_restart(f, app, area, &view);
+                let outcome = service_restart::render_service_restart(f, app, area, &view);
+                // The key handler cannot see the terminal size; it reads these back.
+                app.service_restart_too_small = outcome.too_small;
                 Self::ServiceRestart {
                     candidates,
                     selected,
                     cursor,
                     confirm_critical,
-                    confirm_scroll,
+                    confirm_scroll: outcome.confirm_scroll,
                     return_to,
                 }
             }

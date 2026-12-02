@@ -494,3 +494,48 @@ fn confirm_screen_scrolls_and_resets() {
     press(&mut app, KeyCode::Esc);
     assert_eq!(scroll(&app), Some((false, 0, 0)));
 }
+
+#[test]
+/// What: Enter does nothing while the dialog is too small to show any unit.
+///
+/// Inputs:
+/// - `service_restart_too_small` set; Enter on the list, then (after selecting sshd with
+///   the flag cleared) Enter on the critical confirmation.
+///
+/// Output:
+/// - The dialog stays on the same screen; no units are pending and no request is queued.
+///
+/// Details:
+/// - Regression: on a short terminal the second Enter restarted units that were never
+///   drawn. The renderer sets the flag (A.16 review fix).
+fn enter_ignored_when_terminal_too_small() {
+    force_prompt_auth();
+    let mut app = open_dialog();
+    app.service_restart_too_small = true;
+    press(&mut app, KeyCode::Enter);
+    assert!(matches!(
+        app.modal,
+        Modal::ServiceRestart {
+            confirm_critical: false,
+            ..
+        }
+    ));
+    app.service_restart_too_small = false;
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Enter);
+    app.service_restart_too_small = true;
+    press(&mut app, KeyCode::Enter);
+    clear_auth_override();
+    assert!(matches!(
+        app.modal,
+        Modal::ServiceRestart {
+            confirm_critical: true,
+            ..
+        }
+    ));
+    assert!(app.pending_service_restart_units.is_none());
+    assert!(app.pending_executor_request.is_none());
+    assert!(app.service_restart_return.is_none());
+}
