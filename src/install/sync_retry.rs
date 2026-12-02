@@ -2,8 +2,14 @@
 
 use super::ExecutorRequest;
 
-/// Output fragments pacman prints when the local sync database is older than the mirrors.
-const STALE_SYNC_DB_MARKERS: [&str; 3] = ["failed retrieving file", "target not found", "404"];
+/// pacman's prefix for a package download that failed for any reason.
+const FAILED_DOWNLOAD_MARKER: &str = "failed retrieving file";
+
+/// libcurl's wording when the mirror answered HTTP 404, which pacman appends to the download line.
+const HTTP_NOT_FOUND_MARKER: &str = "returned error: 404";
+
+/// pacman's error when the local sync database does not list a requested package.
+const TARGET_NOT_FOUND_MARKER: &str = "target not found";
 
 /// What: Whether a failed executor request may be retried with a sync database refresh.
 ///
@@ -48,14 +54,20 @@ pub fn is_sync_retry_candidate(request: &ExecutorRequest) -> bool {
 /// Details:
 /// - Only these failures can be fixed by refreshing the databases, so other failures (such as
 ///   a declined conflict removal) get no `-Sy` offer.
+/// - A failed download counts only when the mirror answered 404: a stalled transfer or an
+///   unreachable mirror prints the same "failed retrieving file" prefix, but a refresh cannot
+///   fix a network outage (seen in the test VM with the network cut mid-download).
 #[must_use]
 pub fn stale_sync_db_failure_line(log_lines: &[String]) -> Option<String> {
-    STALE_SYNC_DB_MARKERS.iter().find_map(|marker| {
-        log_lines
-            .iter()
-            .find(|line| line.contains(marker))
-            .map(|line| line.trim().to_string())
-    })
+    let missing_on_mirror = |line: &&String| {
+        line.contains(FAILED_DOWNLOAD_MARKER) && line.contains(HTTP_NOT_FOUND_MARKER)
+    };
+    let missing_in_database = |line: &&String| line.contains(TARGET_NOT_FOUND_MARKER);
+    log_lines
+        .iter()
+        .find(missing_on_mirror)
+        .or_else(|| log_lines.iter().find(missing_in_database))
+        .map(|line| line.trim().to_string())
 }
 
 /// What: Explanation shown in the `-Sy` retry dialog.
@@ -217,6 +229,48 @@ mod tests {
             "error: unresolvable package conflicts detected".to_string(),
         ];
         assert_eq!(stale_sync_db_failure_line(&conflict), None);
+    }
+
+    /// What: Network failures while downloading get no `-Sy` offer.
+    ///
+    /// Inputs:
+    /// - pacman output from a download that stalled or could not reach the mirror.
+    ///
+    /// Output:
+    /// - `None`, because refreshing the database cannot fix a network outage.
+    ///
+    /// Details:
+    /// - The stall line was captured in the test VM with the guest network cut mid-download.
+    #[test]
+    fn stale_sync_db_failure_line_ignores_network_failures() {
+        let stalled = vec![
+            "error: failed retrieving file 'ghostscript-10.08.0-1-x86_64.pkg.tar.zst' from \
+             ch.mirrors.cicku.me : Operation too slow. Less than 1 bytes/sec transferred the \
+             last 10 seconds"
+                .to_string(),
+            "error: failed to commit transaction (failed to retrieve some files)".to_string(),
+        ];
+        assert_eq!(stale_sync_db_failure_line(&stalled), None);
+
+        let unresolved = vec![
+            "error: failed retrieving file 'core.db' from geo.mirror.pkgbuild.com : \
+             Could not resolve host: geo.mirror.pkgbuild.com"
+                .to_string(),
+        ];
+        assert_eq!(stale_sync_db_failure_line(&unresolved), None);
+
+        let mixed = vec![
+            "error: failed retrieving file 'fd-10.5.0-3-x86_64.pkg.tar.zst' from a.example : \
+             Operation too slow. Less than 1 bytes/sec transferred the last 10 seconds"
+                .to_string(),
+            "error: failed retrieving file 'fd-10.5.0-3-x86_64.pkg.tar.zst' from b.example : \
+             The requested URL returned error: 404"
+                .to_string(),
+        ];
+        assert_eq!(
+            stale_sync_db_failure_line(&mixed).as_deref(),
+            Some(mixed[1].as_str())
+        );
     }
 
     /// What: The retry text explains the failure, the fix and the partial-upgrade risk.
