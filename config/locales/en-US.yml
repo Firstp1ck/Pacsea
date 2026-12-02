@@ -57,8 +57,10 @@ en-US:
       items:
         sudo_timestamp_setup: "sudo credential cache (sudoers)"
         doas_persist_setup: "doas persist policy setup"
-    search_mode_fuzzy: "FUZZY"
-    search_mode_normal: "NORMAL"
+    search_mode_fuzzy: "match: fuzzy"
+    search_mode_normal: "match: exact"
+    search_edit_insert: "INSERT"
+    search_edit_normal: "NORMAL"
 
     pi_scan:
       title: "Pi Scan"
@@ -670,6 +672,14 @@ en-US:
       downgrade_started: "Downgrade tool opened in terminal"
       theme_reloaded: "Theme reloaded"
       config_reloaded: "Configuration reloaded"
+      exit_while_running: "An operation is still running. Press the quit key again within 5 s to quit anyway; this interrupts it."
+      results_updating: "Results are still updating for the new search. Press Enter again in a moment."
+      no_terminal_found: "No terminal emulator found, so nothing was run. Install one (for example alacritty, kitty or xterm) or set preferred_terminal in settings.conf."
+      operation_already_running: "Pacsea is still running another operation. Wait for it to finish, then try again."
+      no_hidden_operation: "No hidden operation window to show."
+      config_dir_read_only: "Cannot write to {}: lists, settings and logs will not be saved."
+      settings_unreadable: "{} could not be read (not valid text): using default settings. See pacsea.log for details."
+      theme_invalid: "{} is not a valid theme: using default colours. See pacsea.log for details."
       installing_skipped: "Installing (preflight skipped)"
       preflight_opened: "Preflight opened"
       no_new_news: "No new News today"
@@ -698,6 +708,11 @@ en-US:
       loading: "Checking updates..."
       locked: "🔒 Locked"
       locked_with_time: "🔒 Locked: {} min"
+      operation_running: "⏳ Operation running"
+      operation_running_with_key: "⏳ Operation running — {}: show"
+      operation_finished_with_key: "Operation finished — {}: show"
+      operation_succeeded_with_key: "✓ Operation finished — {}: show"
+      operation_failed_with_key: "✗ Operation failed — {}: show"
     news_button:
       ready: "News Ready"
       none: "No News available"
@@ -801,6 +816,8 @@ en-US:
 
     results:
       title: "Results"
+      installed_title_leaf: "Installed (leaf) — {}"
+      installed_title_all: "Installed (all) — {}"
       status_label: "Status:"
       status_with_key: "Status: {} [{}]"
       buttons:
@@ -829,6 +846,7 @@ en-US:
           options: "Options"
       filters:
         aur: "AUR"
+        aur_offline: "AUR offline"
         core: "core"
         extra: "extra"
         multilib: "multilib"
@@ -1280,6 +1298,8 @@ en-US:
             label: "Run PKGBUILD checks"
           keybind_cycle_pkgbuild_sections:
             label: "Cycle PKGBUILD sections"
+          keybind_show_operation:
+            label: "Show running operation"
           keybind_change_sort:
             label: "Change sort mode"
           keybind_pane_next:
@@ -1501,6 +1521,8 @@ en-US:
         title_configuration_error: " Configuration Error "
         title_clipboard_copy: " Clipboard Copy "
         title_connection_issue: " Connection issue "
+        header_error: "Error"
+        title_error: " Error "
         title_account_locked: " Account Locked "
         title_config_directories: " Configuration Directories "
         account_locked: "Your account is now locked. Please unlock by logging in as root with `su` and running `faillock --user {} --reset`."
@@ -1516,9 +1538,14 @@ en-US:
         package_label_singular: "Package:"
         package_label_plural: "Packages:"
         password_label: "Enter your sudo password:"
+        submit_hint: "Enter: submit · Esc: cancel"
         and_more: "... and {} more"
         incorrect_password: "Incorrect password. Please try again."
         incorrect_password_attempts: "Incorrect password. {} attempts remaining."
+        faillock_warning_timed: "{} attempts left before a {}-minute lock"
+        faillock_warning_timed_one: "1 attempt left before a {}-minute lock"
+        faillock_warning_reset: "{} attempts left before the account locks until reset"
+        faillock_warning_reset_one: "1 attempt left before the account locks until reset"
         validation_failed: "Failed to validate password: {}"
         fingerprint_hint: "Tip: Fingerprint auth detected. Set auth_mode = interactive in settings.conf"
       confirm_install:
@@ -1570,6 +1597,15 @@ en-US:
         line2: "Helpers may prefer the repository unless forced to AUR; future pacman -Syu may replace the AUR install."
         names_heading: "Affected package names:"
         hint: "Enter: continue AUR install  •  Esc/q: cancel"
+      sync_retry:
+        title: " Install failed: package database out of date "
+        heading: "pacman -S could not install the selected packages."
+        pacman_error: "pacman reported: {}"
+        why_failed: "Why: the local package database is out of date, so pacman asked the mirror for a package version it no longer has."
+        why_sy: "Why -Sy could work: -Sy refreshes the package database first, so pacman asks for the current version."
+        partial_upgrade_warning: "Warning: -Sy without upgrading the rest of the system is a partial upgrade. Arch Linux does not support it and it can break your system. Recommended: run a full system update (-Syu) first, then install again."
+        keys: "[u/Enter] Full system update (recommended)   [r] Retry with -Sy   [Esc] Cancel"
+        scroll_hint: "[j/k/↑/↓] Scroll the explanation"
       confirm_aur_update:
         title: " Continue AUR Update? "
         pacman_failed: "Pacman update failed (exit code: {})."
@@ -1596,6 +1632,7 @@ en-US:
         title: " Help "
         heading: "Pacsea Help"
         sections:
+          basics: "Basics:"
           pi_scan: "Pi Scan workspace:"
           search: "Search:"
           search_normal: "Search (Normal mode):"
@@ -1607,6 +1644,14 @@ en-US:
           repositories_modal: "Repositories modal:"
           foreign_overlap_dialog: "Repository overlap / AUR vs repo warning:"
           config_editor: "Config editor:"
+        basics:
+          type_to_search: "  • Type in the search box to find packages; results update as you type"
+          queue: "Queue package"
+          install: "Install package"
+          installed: "Show installed"
+          installed_keys: "[{}] then [1]"
+          clear: "Clear search"
+          close_help: "Close help"
         pi_scan_lines:
           - "  • Open: highlight an AUR package in Search and press the Pi Scan shortcut · Esc closes Pi Scan"
           - "  • Pages: 1 Scan · 2 Progress · 3 Results · 4 Status · 5 Settings · ←/→, Tab/Shift+Tab or [/] switch"
@@ -1654,7 +1699,7 @@ en-US:
           - "  • Keybind rows: type a chord, or press Ctrl+K / click ● Record and press the new combination (Esc stops recording)"
           - "  • Theme colors validate the whole file before saving; invalid edits never touch disk"
           - "  • Ctrl+E exports the selected file's effective values (secrets redacted)"
-        close_hint: "Press Enter or Esc to close"
+        close_hint: "j/k or ↑/↓ scroll • PgUp/PgDn page • Home/End • Enter, Esc or q closes"
         key_labels:
           help_overlay: "Help overlay"
           exit: "Exit"
@@ -1665,6 +1710,7 @@ en-US:
           show_pkgbuild: "Show PKGBUILD"
           show_comments: "Show Comments"
           cycle_pkgbuild_sections: "Cycle PKGBUILD sections"
+          show_operation: "Show hidden operation window"
           change_sorting: "Change sorting"
           move: "  Move"
           page: "  Page"
@@ -1733,7 +1779,7 @@ en-US:
           doas_persist_setup: "Doas persist policy setup"
           aur_sleuth_setup: "aur-sleuth setup"
           virustotal_setup: "VirusTotal API setup"
-        footer_hint: "Up/Down: select  •  Space: toggle  •  Enter: run selected  •  Esc: maybe later  •  R: never show again"
+        footer_hint: "Up/Down: select  •  Space: toggle  •  Enter: run selected  •  Esc/R: don't show again"
       announcement:
         footer_hint: "r: Mark as read | Enter/Esc: Dismiss (show again)"
       updates_window:
@@ -1856,10 +1902,15 @@ en-US:
         title_install: " Preflight: Install "
         title_remove: " Preflight: Remove "
         title_downgrade: " Preflight: Downgrade "
+        footer_running: "Running… Esc hides this window; the operation keeps going."
+        footer_running_with_key: "Running… Esc hides this window ({} shows it again); the operation keeps going."
+        footer_done: "[Press q/Esc/Enter to close]"
       preflight:
         title_install: " Preflight: Install "
         title_remove: " Preflight: Remove "
         title_downgrade: " Preflight: Downgrade "
+        title_target_more: "{} +{} more"
+        title_reinstall: "(reinstall)"
         tabs:
           summary: "Summary"
           deps: "Deps"
@@ -1886,6 +1937,10 @@ en-US:
           summary_label: "Summary: {}"
           summary_no_conflicts: "Summary: No conflicts or upgrades required."
           conflict_singular: "{} conflict(s)"
+          conflict_replaces_installed: "{} conflicts with installed {}: Pacsea runs pacman without prompts, so the install will most likely fail. Remove {} first, then install again."
+          conflict_between_targets: "{} and {} conflict with each other: pacman cannot install both, so the install will most likely fail. Remove one of them from the list."
+          conflict_unresolvable: "{}: {}. pacman will most likely refuse the install."
+          conflict_confirm_proceed: "Press p or Enter again to install anyway."
           upgrade_singular: "{} upgrade(s)"
           installed_singular: "{} installed"
           and_more: "... and {} more"

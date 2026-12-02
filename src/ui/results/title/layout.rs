@@ -161,7 +161,7 @@ pub(super) fn calculate_title_layout_info(
     custom_repos_chip_label: Option<String>,
     reserve_right_menu_cluster: bool,
 ) -> TitleLayoutInfo {
-    let results_title_text = format!("{} ({})", i18n.results_title, results_len);
+    let results_title_text = super::i18n::results_title_text(i18n, results_len);
     let sort_button_label = format!("{} v", i18n.sort_button);
     let options_button_label = format!("{} v", i18n.options_button);
     let panels_button_label = format!("{} v", i18n.panels_button);

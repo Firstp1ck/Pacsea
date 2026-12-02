@@ -73,6 +73,8 @@ pub(super) fn handle_alert_modal(ke: KeyEvent, app: &mut AppState, modal: &Modal
 /// - Returns `true` when modal is closed/transitioned to stop key propagation
 /// - Defers Enter to post-summary when a repository overlap check is pending but the executor has
 ///   not yet set `success`, so the overlap step can still run after completion
+/// - Leaving the window while the operation is still in progress parks it in
+///   `app.hidden_operation_modal` (B.4); leaving it after the operation ended dismisses it
 pub(super) fn handle_preflight_exec_modal(
     ke: KeyEvent,
     app: &mut AppState,
@@ -106,26 +108,33 @@ pub(super) fn handle_preflight_exec_modal(
             app.modal = modal;
             return true;
         }
+        let was_in_progress = app.operation_in_progress();
         // Pass success to the handler since app.modal is taken during dispatch
         let should_stop =
             super::common::handle_preflight_exec(ke, app, verbose, *abortable, items, *success);
+        let current = Modal::PreflightExec {
+            verbose: *verbose,
+            log_lines: log_lines.clone(),
+            abortable: *abortable,
+            items: items.clone(),
+            action: *action,
+            tab: *tab,
+            success: *success,
+            header_chips: header_chips.clone(),
+        };
         if should_stop {
+            // B.4: a window left while its operation runs is hidden, not dropped, so executor
+            // output keeps reaching it and `keybind_show_operation` can show it again.
+            if was_in_progress && !matches!(app.modal, Modal::PreflightExec { .. }) {
+                app.hidden_operation_modal = Some(current);
+            }
             return true; // Modal was closed or transitioned, stop propagation
         }
         restore::restore_if_not_closed_with_excluded_keys(
             app,
             &ke,
             &[KeyCode::Esc, KeyCode::Char('q')],
-            Modal::PreflightExec {
-                verbose: *verbose,
-                log_lines: log_lines.clone(),
-                abortable: *abortable,
-                items: items.clone(),
-                action: *action,
-                tab: *tab,
-                success: *success,
-                header_chips: header_chips.clone(),
-            },
+            current,
         );
     }
     false
@@ -434,6 +443,69 @@ pub(super) fn handle_confirm_aur_update_modal(
         }
     }
     false
+}
+
+/// What: Handle key events for `ConfirmSyncRetry` after a stale-database install failure (A.6).
+///
+/// Inputs:
+/// - `ke`: Key event
+/// - `app`: Mutable application state
+/// - `modal`: `ConfirmSyncRetry` modal variant (taken from `app.modal`)
+///
+/// Output:
+/// - `true`; the dialog consumes every key.
+///
+/// Details:
+/// - `u`/Enter opens the System Update dialog (the recommended `-Syu` route).
+/// - `r` approves `pacman -Sy` for exactly these targets and starts authorization; the retry
+///   skips the preflight checks the targets already passed.
+/// - j/k/Up/Down scroll the explanation; the renderer clamps the offset to the content.
+/// - Esc/q/c/n cancels. Other keys keep the dialog open.
+pub(super) fn handle_confirm_sync_retry_modal(
+    ke: KeyEvent,
+    app: &mut AppState,
+    modal: &Modal,
+) -> bool {
+    let Modal::ConfirmSyncRetry {
+        items,
+        header_chips,
+        message,
+        scroll,
+    } = modal
+    else {
+        return false;
+    };
+    let scrolled_to = |scroll: u16| Modal::ConfirmSyncRetry {
+        items: items.clone(),
+        header_chips: header_chips.clone(),
+        message: message.clone(),
+        scroll,
+    };
+    match ke.code {
+        KeyCode::Down | KeyCode::Char('j' | 'J') => {
+            app.modal = scrolled_to(scroll.saturating_add(1));
+        }
+        KeyCode::Up | KeyCode::Char('k' | 'K') => app.modal = scrolled_to(scroll.saturating_sub(1)),
+        KeyCode::Esc | KeyCode::Char('q' | 'Q' | 'c' | 'C' | 'n' | 'N') => {
+            app.modal = Modal::None;
+        }
+        KeyCode::Enter | KeyCode::Char('\n' | '\r' | 'u' | 'U') => {
+            app.modal = Modal::None;
+            crate::events::global::handle_options_system_update(app);
+        }
+        KeyCode::Char('r' | 'R') => {
+            app.modal = Modal::None;
+            app.pending_install_sync_refresh =
+                Some(items.iter().map(|item| item.name.clone()).collect());
+            crate::events::preflight::keys::request_install_authorization(
+                app,
+                items.clone(),
+                header_chips.clone(),
+            );
+        }
+        _ => app.modal = modal.clone(),
+    }
+    true
 }
 
 /// What: Handle keys for `WarnAurRepoDuplicate`, restoring modal when the key is not consumed.
@@ -811,23 +883,18 @@ pub(super) fn handle_announcement_modal(
         ref mut scroll,
     } = modal
     {
-        let old_id = id.clone();
         let result = super::common::handle_announcement(ke, app, id, scroll);
-        // Only restore if modal wasn't closed AND it's still the same announcement
-        // (don't restore if a new pending announcement was shown)
-        match &app.modal {
-            Modal::Announcement { id: new_id, .. } if *new_id == old_id => {
-                // Same announcement, restore scroll state
-                app.modal = Modal::Announcement {
-                    title: title.clone(),
-                    content: content.clone(),
-                    id: old_id,
-                    scroll: *scroll,
-                };
-            }
-            _ => {
-                // Modal was closed or different modal (e.g., pending announcement was shown), don't restore
-            }
+        // `handle_announcement` returns `true` only when it closed the modal (and may have
+        // opened the next pending one). For any other key, put this announcement back with
+        // its new scroll offset: the modal was taken out of `app.modal` before dispatch, so
+        // without this every scroll key closed it (A.14).
+        if !result && matches!(app.modal, Modal::None) {
+            app.modal = Modal::Announcement {
+                title: title.clone(),
+                content: content.clone(),
+                id: id.clone(),
+                scroll: *scroll,
+            };
         }
         return result;
     }
@@ -1369,14 +1436,10 @@ pub(super) fn handle_startup_setup_selector_modal(
     } = modal
     {
         match ke.code {
-            KeyCode::Esc => {
-                app.pending_startup_setup_steps.clear();
-                app.modal = Modal::None;
-                super::common::show_next_pending_announcement(app);
-                return true;
-            }
-            KeyCode::Char('r' | 'R') => {
-                // Never show startup selector again.
+            KeyCode::Esc | KeyCode::Char('r' | 'R') => {
+                // Esc used to mean "maybe later", so the selector returned on every launch
+                // (B.8). Both keys now persist "don't show again"; the selector stays
+                // reachable from Options -> TUI Optional Deps -> [Wizard].
                 crate::theme::save_startup_news_configured(true);
                 app.pending_startup_setup_steps.clear();
                 app.modal = Modal::None;
@@ -1649,36 +1712,17 @@ pub(super) fn handle_password_prompt_modal(
                         return true;
                     }
                 };
+                // The interactive downgrade tool runs in an external terminal, where sudo prompts
+                // itself. The password is not embedded: the command is written to a temporary
+                // script and passed in argv (A.2).
+                let downgrade_cmd = crate::logic::privilege::build_privilege_command(
+                    tool,
+                    &format!("downgrade {joined}"),
+                );
                 let cmd = if app.dry_run {
-                    let downgrade_cmd = crate::logic::privilege::build_privilege_command(
-                        tool,
-                        &format!("downgrade {joined}"),
-                    );
                     let quoted = crate::install::shell_single_quote(&downgrade_cmd);
                     format!("echo DRY RUN: {quoted}")
                 } else {
-                    let downgrade_cmd = password.as_ref().map_or_else(
-                        || {
-                            crate::logic::privilege::build_privilege_command(
-                                tool,
-                                &format!("downgrade {joined}"),
-                            )
-                        },
-                        |pass| {
-                            crate::logic::privilege::build_password_pipe(
-                                tool,
-                                pass,
-                                &format!("downgrade {joined}"),
-                            )
-                            .unwrap_or_else(|| {
-                                crate::logic::privilege::build_privilege_command(
-                                    tool,
-                                    &format!("downgrade {joined}"),
-                                )
-                            })
-                        },
-                    );
-
                     format!(
                         "if (command -v downgrade >/dev/null 2>&1) || pacman -Qi downgrade >/dev/null 2>&1; then {downgrade_cmd}; else echo 'downgrade tool not found. Install \"downgrade\" package.'; fi"
                     )
@@ -1989,6 +2033,10 @@ mod tests {
 
     #[test]
     fn startup_selector_esc_skips_all() {
+        let _lock = crate::global_test_mutex_lock();
+        let temp = tempfile::tempdir().expect("temp config root");
+        crate::theme::set_config_dir_override(Some(temp.path().to_path_buf()));
+        let _guard = ConfigRootGuard;
         let mut app = AppState {
             pending_startup_setup_steps: VecDeque::from([
                 crate::state::modal::StartupSetupTask::ArchNews,
@@ -2008,6 +2056,56 @@ mod tests {
         assert!(handled);
         assert!(matches!(app.modal, Modal::None));
         assert!(app.pending_startup_setup_steps.is_empty());
+    }
+
+    /// Restores the default config-root resolution when a test that overrides it ends.
+    struct ConfigRootGuard;
+
+    impl Drop for ConfigRootGuard {
+        fn drop(&mut self) {
+            crate::theme::set_config_dir_override(None);
+        }
+    }
+
+    #[test]
+    /// What: Esc on the startup setup selector persists "don't show again".
+    ///
+    /// Inputs:
+    /// - Temporary config root whose `settings.conf` has `startup_news_configured = false`.
+    ///
+    /// Output:
+    /// - After Esc, the modal is closed and `settings.conf` holds
+    ///   `startup_news_configured = true`, as `R` already did.
+    ///
+    /// Details:
+    /// - B.8: Esc meant "maybe later", so the selector came back on every launch.
+    fn startup_selector_esc_persists_dont_show_again() {
+        let _lock = crate::global_test_mutex_lock();
+        let temp = tempfile::tempdir().expect("temp config root");
+        let settings_path = temp.path().join("settings.conf");
+        std::fs::write(&settings_path, "startup_news_configured = false\n").expect("settings");
+        crate::theme::set_config_dir_override(Some(temp.path().to_path_buf()));
+        let _guard = ConfigRootGuard;
+
+        let mut app = AppState::default();
+        let modal = Modal::StartupSetupSelector {
+            cursor: 0,
+            selected: std::collections::HashSet::new(),
+            active_privilege_tool: None,
+        };
+        let handled = handle_startup_setup_selector_modal(
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()),
+            &mut app,
+            modal,
+        );
+
+        assert!(handled);
+        assert!(matches!(app.modal, Modal::None));
+        let saved = std::fs::read_to_string(&settings_path).expect("read settings");
+        assert!(
+            saved.contains("startup_news_configured = true"),
+            "Esc did not persist: {saved}"
+        );
     }
 
     #[test]

@@ -1056,3 +1056,205 @@ fn installed_only_enter_opens_remove_preflight_insert_mode() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+/// What: Enter is ignored while the results still belong to a previous query.
+///
+/// Inputs:
+/// - Results for `nano` displayed; the user types `x` (new query sent, no results yet), then Enter.
+///
+/// Output:
+/// - No preflight opens and a "results updating" toast is shown; once the new results
+///   are displayed Enter is accepted again.
+///
+/// Details:
+/// - Regression test for A.9: Enter used to open a preflight for the stale `nano` row.
+fn enter_ignored_until_results_match_query() {
+    let mut app = new_app();
+    app.focus = crate::state::Focus::Search;
+    app.search_normal_mode = false;
+    app.input = "nano".into();
+    app.results = vec![crate::state::PackageItem {
+        name: "nano".to_string(),
+        version: "1.0".to_string(),
+        description: String::new(),
+        source: crate::state::Source::Official {
+            repo: "core".to_string(),
+            arch: "x86_64".to_string(),
+        },
+        popularity: None,
+        out_of_date: None,
+        orphaned: false,
+    }];
+    app.selected = 0;
+    app.displayed_query_id = app.latest_query_id;
+
+    let (qtx, _qrx) = mpsc::unbounded_channel::<QueryInput>();
+    let (dtx, _drx) = mpsc::unbounded_channel::<PackageItem>();
+    let (atx, _arx) = mpsc::unbounded_channel::<PackageItem>();
+    let (ptx, _prx) = mpsc::unbounded_channel::<PackageItem>();
+    let (comments_tx, _comments_rx) = mpsc::unbounded_channel::<String>();
+    for code in [KeyCode::Char('x'), KeyCode::Enter] {
+        let _ = handle_search_key(
+            KeyEvent::new(code, KeyModifiers::empty()),
+            &mut app,
+            &qtx,
+            &dtx,
+            &atx,
+            &ptx,
+            &comments_tx,
+        );
+    }
+    assert!(
+        matches!(app.modal, crate::state::Modal::None),
+        "Enter acted on a stale selection: {:?}",
+        app.modal
+    );
+    assert!(app.toast_message.is_some());
+    assert!(!crate::logic::results_match_query(&app));
+
+    app.displayed_query_id = app.latest_query_id;
+    assert!(crate::logic::results_match_query(&app));
+}
+
+/// What: Press `pane_next` (Tab) once in the Search pane, in insert or normal mode.
+///
+/// Inputs:
+/// - `app`: State to mutate; `search_normal_mode` selects the handler.
+///
+/// Output:
+/// - None; focus fields on `app` change.
+///
+/// Details:
+/// - Uses throwaway channels; the B.11 tests only inspect focus.
+fn press_tab_in_search(app: &mut AppState) {
+    let (qtx, _qrx) = mpsc::unbounded_channel::<QueryInput>();
+    let (dtx, _drx) = mpsc::unbounded_channel::<PackageItem>();
+    let (atx, _arx) = mpsc::unbounded_channel::<PackageItem>();
+    let (ptx, _prx) = mpsc::unbounded_channel::<PackageItem>();
+    let (comments_tx, _comments_rx) = mpsc::unbounded_channel::<String>();
+    let _ = handle_search_key(
+        KeyEvent::new(KeyCode::Tab, KeyModifiers::empty()),
+        app,
+        &qtx,
+        &dtx,
+        &atx,
+        &ptx,
+        &comments_tx,
+    );
+}
+
+/// What: Build an official test package for the pane-cycle tests.
+///
+/// Inputs:
+/// - `name`: Package name.
+///
+/// Output:
+/// - `PackageItem` from `core`.
+///
+/// Details:
+/// - Only the list length matters to the pane cycle.
+fn pane_cycle_pkg(name: &str) -> PackageItem {
+    PackageItem {
+        name: name.to_string(),
+        version: "1.0".to_string(),
+        description: String::new(),
+        source: crate::state::Source::Official {
+            repo: "core".to_string(),
+            arch: "x86_64".to_string(),
+        },
+        popularity: None,
+        out_of_date: None,
+        orphaned: false,
+    }
+}
+
+#[test]
+/// What: Tab from Search skips an empty Downgrade list in installed-only mode.
+///
+/// Inputs:
+/// - Installed-only mode, empty Downgrade list, one Remove entry; Tab in insert and normal mode.
+///
+/// Output:
+/// - Focus lands on the Remove subpane in both modes.
+///
+/// Details:
+/// - B.11: Tab used to land on the empty Downgrade list.
+fn tab_from_search_skips_empty_downgrade_list() {
+    for normal_mode in [false, true] {
+        let mut app = new_app();
+        app.installed_only_mode = true;
+        app.search_normal_mode = normal_mode;
+        app.remove_list.push(pane_cycle_pkg("ripgrep"));
+        press_tab_in_search(&mut app);
+        assert!(matches!(app.focus, crate::state::Focus::Install));
+        assert_eq!(app.right_pane_focus, crate::state::RightPaneFocus::Remove);
+    }
+}
+
+#[test]
+/// What: Tab from Search lands on Recent when every right-hand list is empty.
+///
+/// Inputs:
+/// - Installed-only mode (empty Downgrade and Remove) and normal mode (empty Install), one
+///   Recent entry.
+///
+/// Output:
+/// - Focus moves to Recent.
+///
+/// Details:
+/// - The Recent selection is pre-set out of range so no preview fetch is spawned.
+fn tab_from_search_skips_empty_right_lists_to_recent() {
+    for installed_only in [false, true] {
+        let mut app = new_app();
+        app.installed_only_mode = installed_only;
+        app.recent.put("rg".into(), "rg".into());
+        app.history_state.select(Some(5));
+        press_tab_in_search(&mut app);
+        assert!(matches!(app.focus, crate::state::Focus::Recent));
+    }
+}
+
+#[test]
+/// What: Tab from Search keeps focus on Search when every other pane is empty.
+///
+/// Inputs:
+/// - Installed-only and normal mode with empty Install, Downgrade, Remove and Recent lists.
+///
+/// Output:
+/// - Focus stays on Search.
+///
+/// Details:
+/// - Search holds the query input, so it is never skipped and is the fallback target.
+fn tab_from_search_stays_when_all_other_panes_empty() {
+    for installed_only in [false, true] {
+        let mut app = new_app();
+        app.installed_only_mode = installed_only;
+        press_tab_in_search(&mut app);
+        assert!(matches!(app.focus, crate::state::Focus::Search));
+    }
+}
+
+#[test]
+/// What: Tab from Search still enters a non-empty Downgrade list first.
+///
+/// Inputs:
+/// - Installed-only mode with one Downgrade entry.
+///
+/// Output:
+/// - Focus lands on the Downgrade subpane with the first row selected.
+///
+/// Details:
+/// - Guards the unchanged order: Search -> Downgrade -> Remove -> Recent.
+fn tab_from_search_enters_non_empty_downgrade_list() {
+    let mut app = new_app();
+    app.installed_only_mode = true;
+    app.downgrade_list.push(pane_cycle_pkg("ripgrep"));
+    press_tab_in_search(&mut app);
+    assert!(matches!(app.focus, crate::state::Focus::Install));
+    assert_eq!(
+        app.right_pane_focus,
+        crate::state::RightPaneFocus::Downgrade
+    );
+    assert_eq!(app.downgrade_state.selected(), Some(0));
+}

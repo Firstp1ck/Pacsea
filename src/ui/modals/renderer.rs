@@ -657,6 +657,20 @@ impl ModalRenderer for Modal {
                 let ctx = ConfirmAurUpdateContext { message };
                 render_confirm_aur_update_modal(f, app, area, ctx)
             }
+            Self::ConfirmSyncRetry {
+                items,
+                header_chips,
+                message,
+                scroll,
+            } => {
+                let scroll = confirm::render_confirm_sync_retry(f, app, area, &message, scroll);
+                Self::ConfirmSyncRetry {
+                    items,
+                    header_chips,
+                    message,
+                    scroll,
+                }
+            }
             Self::ConfirmAurVote {
                 pkgbase,
                 action,
@@ -986,7 +1000,6 @@ fn render_preflight_exec_modal(
         ctx.tab,
         ctx.verbose,
         &ctx.log_lines,
-        ctx.abortable,
         &ctx.header_chips,
     );
     Modal::PreflightExec {

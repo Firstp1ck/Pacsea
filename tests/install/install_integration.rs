@@ -140,6 +140,7 @@ fn integration_executor_request_creation() {
         items,
         password: Some("testpass".to_string().into()),
         dry_run: false,
+        refresh_sync_db: false,
     };
 
     match request {
@@ -147,11 +148,13 @@ fn integration_executor_request_creation() {
             items: req_items,
             password,
             dry_run,
+            refresh_sync_db,
         } => {
             assert_eq!(req_items.len(), 2);
             // Avoid logging password on assert failure.
             assert!(password.as_deref() == Some("testpass"), "Password mismatch");
             assert!(!dry_run);
+            assert!(!refresh_sync_db);
         }
         ExecutorRequest::Remove { .. }
         | ExecutorRequest::Downgrade { .. }
@@ -344,6 +347,7 @@ fn integration_empty_password_handling() {
         items,
         password: None,
         dry_run: false,
+        refresh_sync_db: false,
     };
 
     match request {

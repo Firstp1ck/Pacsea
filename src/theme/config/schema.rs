@@ -787,6 +787,7 @@ pub const EDITABLE_KEYBINDS: &[EditableSetting] = &[
             "keybind_pkgbuild_next_section",
         ],
     ),
+    keybind_entry("keybind_show_operation", &["keybind_reopen_operation"]),
     keybind_entry("keybind_change_sort", &["keybind_sort"]),
     keybind_entry(
         "keybind_pane_next",

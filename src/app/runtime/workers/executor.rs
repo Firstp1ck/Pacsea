@@ -16,6 +16,7 @@ use crate::install::{
 /// - `items`: Packages to install
 /// - `password`: Optional sudo password
 /// - `dry_run`: Whether to run in dry-run mode
+/// - `refresh_sync_db`: Run `pacman -Sy` before the official install (approved retry only)
 /// - `res_tx`: Channel sender for output
 ///
 /// Details:
@@ -28,6 +29,7 @@ fn handle_install_request(
     items: Vec<crate::state::PackageItem>,
     password: Option<crate::state::SecureString>,
     dry_run: bool,
+    refresh_sync_db: bool,
     res_tx: mpsc::UnboundedSender<ExecutorOutput>,
 ) {
     use crate::state::Source;
@@ -40,15 +42,14 @@ fn handle_install_request(
 
     // Check if there are AUR packages
     let has_aur = items.iter().any(|item| matches!(item.source, Source::Aur));
+    let password = password_for_run(password, dry_run);
 
-    // For official packages: password is piped to sudo (printf '%s\n' password | sudo -S command)
-    // For AUR packages: cache sudo credentials first, then run paru/yay (same sudo prompt flow)
+    // Official packages: sudo reads the password from the shell variable filled from stdin.
+    // AUR packages: warm up the sudo timestamp first so paru/yay don't re-prompt.
     let cmd = match if has_aur {
-        // Build AUR command without password embedded
-        build_install_command_for_executor(&items, None, dry_run)
+        build_install_command_for_executor(&items, None, dry_run, refresh_sync_db)
     } else {
-        // Build official command with password piping
-        build_install_command_for_executor(&items, password.as_deref(), dry_run)
+        build_install_command_for_executor(&items, password.as_deref(), dry_run, refresh_sync_db)
     } {
         Ok(c) => c,
         Err(err) => {
@@ -57,28 +58,15 @@ fn handle_install_request(
         }
     };
 
-    // For AUR packages, warm up privilege credentials so paru/yay don't re-prompt.
-    // Uses the privilege abstraction: sudo gets `sudo -S -v`, doas skips (unsupported).
-    // `;` ensures AUR command runs even if warmup returns non-zero.
-    let final_cmd = if has_aur && !dry_run && password.is_some() {
-        if let Some(ref pass) = password {
-            match crate::logic::privilege::active_tool() {
-                Ok(tool) => {
-                    if let Some(warmup) =
-                        crate::logic::privilege::build_credential_warmup(tool, pass)
-                    {
-                        format!("{warmup} ; {cmd}")
-                    } else {
-                        cmd
-                    }
-                }
-                Err(err) => {
-                    let _ = res_tx.send(ExecutorOutput::Error(err));
-                    return;
-                }
+    // `;` ensures the AUR command runs even if the warm-up returns non-zero.
+    let final_cmd = if has_aur && password.is_some() {
+        match crate::logic::privilege::active_tool() {
+            Ok(tool) => crate::logic::privilege::build_credential_warmup(tool)
+                .map_or_else(|| cmd.clone(), |warmup| format!("{warmup} ; {cmd}")),
+            Err(err) => {
+                let _ = res_tx.send(ExecutorOutput::Error(err));
+                return;
             }
-        } else {
-            cmd
         }
     } else {
         cmd
@@ -86,8 +74,27 @@ fn handle_install_request(
 
     let res_tx_clone = res_tx;
     tokio::task::spawn_blocking(move || {
-        execute_command_pty(&final_cmd, None, res_tx_clone);
+        execute_command_pty(&final_cmd, password, res_tx_clone);
     });
+}
+
+/// What: Drop the password when it must not be sent to the child.
+///
+/// Inputs:
+/// - `password`: Password from the password modal, if any.
+/// - `dry_run`: Whether the operation only echoes its command.
+///
+/// Output:
+/// - `Some(password)` only for real runs with a non-empty password.
+///
+/// Details:
+/// - Dry runs never execute privileged commands, so the secret is not written anywhere.
+#[cfg(not(target_os = "windows"))]
+fn password_for_run(
+    password: Option<crate::state::SecureString>,
+    dry_run: bool,
+) -> Option<crate::state::SecureString> {
+    password.filter(|pass| !dry_run && !pass.is_empty())
 }
 
 /// What: Handle remove request by building command and executing via PTY.
@@ -112,6 +119,7 @@ fn handle_remove_request(
         names.len(),
         dry_run
     );
+    let password = password_for_run(password, dry_run);
     let cmd = match build_remove_command_for_executor(&names, password.as_deref(), cascade, dry_run)
     {
         Ok(c) => c,
@@ -122,7 +130,7 @@ fn handle_remove_request(
     };
     let res_tx_clone = res_tx;
     tokio::task::spawn_blocking(move || {
-        execute_command_pty(&cmd, None, res_tx_clone);
+        execute_command_pty(&cmd, password, res_tx_clone);
     });
 }
 
@@ -179,6 +187,7 @@ fn handle_update_request(
         commands.len(),
         dry_run
     );
+    let password = password_for_run(password, dry_run);
     let cmd = match build_update_command_for_executor(&commands, password.as_deref(), dry_run) {
         Ok(c) => c,
         Err(err) => {
@@ -190,7 +199,7 @@ fn handle_update_request(
     let res_tx_clone = res_tx;
     tokio::task::spawn_blocking(move || {
         tracing::debug!("[Runtime] spawn_blocking started for update command");
-        execute_command_pty(&cmd, None, res_tx_clone);
+        execute_command_pty(&cmd, password, res_tx_clone);
         tracing::debug!("[Runtime] spawn_blocking completed for update command");
     });
 }
@@ -259,15 +268,16 @@ fn handle_custom_command_request(
         "[Runtime] Executor worker received custom command request, dry_run={}",
         dry_run
     );
+    let password = password_for_run(password, dry_run);
     let cmd = if dry_run {
         // Properly quote the command to avoid syntax errors with complex shell constructs
         use crate::install::shell_single_quote;
         let quoted = shell_single_quote(&command);
         format!("echo DRY RUN: {quoted}")
-    } else {
-        // For commands that invoke a privilege tool, provide password via ASKPASS.
-        // Only sudo supports SUDO_ASKPASS; doas commands are run directly (doas
-        // handles its own terminal prompting and has no askpass equivalent).
+    } else if password.is_some() {
+        // Cache sudo credentials from the stdin-supplied password so privileged steps inside the
+        // command (e.g. `makepkg -si`, `sudo pacman -Fy`) do not prompt. This replaces a
+        // world-readable SUDO_ASKPASS script that stored the password in /tmp (A.2).
         let tool = match crate::logic::privilege::active_tool() {
             Ok(t) => t,
             Err(err) => {
@@ -275,56 +285,10 @@ fn handle_custom_command_request(
                 return;
             }
         };
-        let needs_askpass = command.contains(tool.binary_name())
-            && tool.capabilities().supports_askpass
-            && password.is_some();
-        if needs_askpass {
-            if let Some(ref pass) = password {
-                // Create a temporary script that outputs the password
-                // Use printf instead of echo for better security
-                use std::fs;
-                use std::os::unix::fs::PermissionsExt;
-                let temp_dir = std::env::temp_dir();
-                #[allow(clippy::uninlined_format_args)]
-                // process::id() needs formatting
-                let askpass_script =
-                    temp_dir.join(format!("pacsea_sudo_askpass_{}.sh", std::process::id()));
-                // Use printf with %s to safely output password
-                // Escape single quotes in password by replacing ' with '\''
-                let escaped_pass = pass.replace('\'', "'\\''");
-                #[allow(clippy::uninlined_format_args)] // Need to escape password
-                let script_content = format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", escaped_pass);
-                if let Err(e) = fs::write(&askpass_script, script_content) {
-                    let _ = res_tx.send(ExecutorOutput::Error(format!(
-                        "Failed to create sudo askpass script: {e}"
-                    )));
-                    return;
-                }
-                // Make script executable
-                if let Err(e) =
-                    fs::set_permissions(&askpass_script, fs::Permissions::from_mode(0o755))
-                {
-                    let _ = res_tx.send(ExecutorOutput::Error(format!(
-                        "Failed to make askpass script executable: {e}"
-                    )));
-                    return;
-                }
-                let askpass_path = askpass_script.to_string_lossy().to_string();
-                // Escape the path for shell
-                let escaped_path = askpass_path.replace('\'', "'\\''");
-                // Need to escape path and use command variable, so can't use inline format
-                let final_cmd = format!(
-                    "export SUDO_ASKPASS='{escaped_path}'; {command}; rm -f '{escaped_path}'"
-                );
-                final_cmd
-            } else {
-                // No password provided, try without SUDO_ASKPASS
-                // (might work if passwordless sudo is configured)
-                command
-            }
-        } else {
-            command
-        }
+        crate::logic::privilege::build_credential_warmup(tool)
+            .map_or_else(|| command.clone(), |warmup| format!("{warmup} ; {command}"))
+    } else {
+        command
     };
     let res_tx_clone = res_tx;
     tokio::task::spawn_blocking(move || {
@@ -358,7 +322,8 @@ pub fn spawn_executor_worker(
                     items,
                     password,
                     dry_run,
-                } => handle_install_request(items, password, dry_run, res_tx),
+                    refresh_sync_db,
+                } => handle_install_request(items, password, dry_run, refresh_sync_db, res_tx),
                 ExecutorRequest::Remove {
                     names,
                     password,
@@ -408,6 +373,72 @@ pub fn spawn_executor_worker(
 }
 
 #[cfg(not(target_os = "windows"))]
+/// What: Send the buffered line, replacing the previous line when it is a progress bar.
+///
+/// Inputs:
+/// - `line_buffer`: Current line, cleared afterwards.
+/// - `res_tx`: Channel sender for output lines.
+/// - `allow_replace`: Whether a progress-bar line may replace the previous line (`\r` and
+///   cursor moves) or must be appended (`\n`).
+///
+/// Output:
+/// - Number of messages sent (0 or 1).
+///
+/// Details:
+/// - ANSI escapes are stripped before sending; blank lines are dropped.
+/// - A progress bar needs both brackets and a percentage, so regular output such as
+///   `(1/1) Arming ConditionNeedsUpdate...` is never replaced.
+fn flush_line(
+    line_buffer: &mut String,
+    res_tx: &mpsc::UnboundedSender<ExecutorOutput>,
+    allow_replace: bool,
+) -> usize {
+    let mut sent = 0;
+    if !line_buffer.trim().is_empty() {
+        let cleaned = strip_ansi_escapes::strip_str(&*line_buffer);
+        if !cleaned.trim().is_empty() {
+            let looks_like_progress =
+                cleaned.contains('[') && cleaned.contains(']') && cleaned.contains('%');
+            let output = if allow_replace && looks_like_progress {
+                ExecutorOutput::ReplaceLastLine(cleaned)
+            } else {
+                ExecutorOutput::Line(cleaned)
+            };
+            if res_tx.send(output).is_ok() {
+                sent = 1;
+            } else {
+                tracing::warn!("[PTY] Failed to send line - channel closed");
+            }
+        }
+    }
+    line_buffer.clear();
+    sent
+}
+
+#[cfg(not(target_os = "windows"))]
+/// What: Find a cursor line-movement escape sequence at the end of the buffer.
+///
+/// Inputs:
+/// - `line_buffer`: Raw line text, possibly ending in an escape sequence.
+///
+/// Output:
+/// - Byte index where the sequence starts, or `None`.
+///
+/// Details:
+/// - Matches CSI `A`, `B`, `E` and `F` (cursor up, down, next line, previous line) with an
+///   optional count. pacman's multi-line download display moves between rows with these
+///   instead of newlines, so stripping them merged "core is up to date" and
+///   "extra is up to date" into one line (A.21).
+fn trailing_cursor_move_start(line_buffer: &str) -> Option<usize> {
+    let start = line_buffer.rfind('\u{1b}')?;
+    let params = line_buffer[start..].strip_prefix("\u{1b}[")?;
+    let last = params.chars().last()?;
+    let digits = &params[..params.len() - last.len_utf8()];
+    (matches!(last, 'A' | 'B' | 'E' | 'F') && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(start)
+}
+
+#[cfg(not(target_os = "windows"))]
 /// What: Process text characters and send lines via channel.
 ///
 /// Inputs:
@@ -415,8 +446,12 @@ pub fn spawn_executor_worker(
 /// - `line_buffer`: Mutable reference to current line buffer
 /// - `res_tx`: Channel sender for output lines
 ///
+/// Output:
+/// - Number of messages sent.
+///
 /// Details:
-/// - Handles newlines and carriage returns, strips ANSI codes, and sends complete lines.
+/// - `\n` ends a line; `\r` and cursor line moves end a line that a progress bar may replace.
+/// - The buffer carries partial lines and partial escape sequences across PTY reads.
 fn process_text_chars(
     text: &str,
     line_buffer: &mut String,
@@ -425,55 +460,16 @@ fn process_text_chars(
     let mut lines_sent = 0;
     for ch in text.chars() {
         match ch {
-            '\n' => {
-                // Newline - send the current line and start a new one
-                if !line_buffer.trim().is_empty() {
-                    // Strip ANSI escape codes before sending
-                    let cleaned = strip_ansi_escapes::strip_str(&*line_buffer);
-                    tracing::trace!(
-                        "[PTY] Sending line: {}...",
-                        &cleaned[..cleaned.len().min(50)]
-                    );
-                    if res_tx.send(ExecutorOutput::Line(cleaned)).is_ok() {
-                        lines_sent += 1;
-                    } else {
-                        tracing::warn!("[PTY] Failed to send line - channel closed");
-                    }
-                }
-                line_buffer.clear();
-            }
-            '\r' => {
-                // Carriage return - check if this looks like a progress bar update
-                // Progress bars typically have patterns like [====>], percentages, or (X/Y) at start
-                // If the buffer is empty or doesn't look like a progress bar, treat as new line
-                if !line_buffer.trim().is_empty() {
-                    let cleaned = strip_ansi_escapes::strip_str(&*line_buffer);
-                    // Check if this looks like a progress bar (has progress indicators)
-                    // Be conservative: only replace if it has both brackets AND percentage
-                    // This avoids replacing regular output like "(1/1) Arming ConditionNeedsUpdate..."
-                    let has_progress_brackets = cleaned.contains('[') && cleaned.contains(']');
-                    let has_percentage = cleaned.contains('%');
-                    let looks_like_progress = has_progress_brackets && has_percentage;
-
-                    if looks_like_progress {
-                        // This is a progress bar update - replace the last line
-                        if res_tx
-                            .send(ExecutorOutput::ReplaceLastLine(cleaned))
-                            .is_ok()
-                        {
-                            lines_sent += 1;
-                        }
-                    } else {
-                        // This is regular output with \r - send as new line
-                        if res_tx.send(ExecutorOutput::Line(cleaned)).is_ok() {
-                            lines_sent += 1;
-                        }
-                    }
-                }
-                line_buffer.clear();
-            }
+            '\n' => lines_sent += flush_line(line_buffer, res_tx, false),
+            '\r' => lines_sent += flush_line(line_buffer, res_tx, true),
             _ => {
                 line_buffer.push(ch);
+                if ch.is_ascii_uppercase()
+                    && let Some(start) = trailing_cursor_move_start(line_buffer)
+                {
+                    line_buffer.truncate(start);
+                    lines_sent += flush_line(line_buffer, res_tx, true);
+                }
             }
         }
     }
@@ -642,7 +638,7 @@ fn send_finish_message(
 ///
 /// Inputs:
 /// - `cmd`: Command string to execute
-/// - `_password`: Optional password (currently unused - password is handled in command builder)
+/// - `password`: Optional password; when present it is written as the first stdin line
 /// - `res_tx`: Channel sender for output lines
 ///
 /// Details:
@@ -650,12 +646,14 @@ fn send_finish_message(
 /// - Reads output line by line and sends via channel
 /// - Strips ANSI escape codes from output using `strip-ansi-escapes` crate
 /// - Sends Finished message when command completes
-/// - Note: Password is handled in command builder (piped for official packages, credential caching for AUR)
+/// - With a password, echo is disabled on the PTY, the command is prefixed with
+///   [`crate::logic::privilege::with_password_prelude`] and the password is written to the PTY
+///   input, so it never appears in argv, in output, or on disk (A.2).
 #[cfg(not(target_os = "windows"))]
 #[allow(clippy::needless_pass_by_value)] // Pass by value needed for move into closure
 fn execute_command_pty(
     cmd: &str,
-    _password: Option<crate::state::SecureString>,
+    password: Option<crate::state::SecureString>,
     res_tx: mpsc::UnboundedSender<ExecutorOutput>,
 ) {
     use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -683,10 +681,23 @@ fn execute_command_pty(
         }
     };
 
+    let full_cmd = if password.is_some() {
+        if let Err(e) = disable_pty_echo(pty.master.as_ref()) {
+            tracing::error!("[PTY] Failed to disable echo for password input: {e}");
+            let _ = res_tx.send(ExecutorOutput::Error(format!(
+                "Could not prepare a private terminal for the password ({e}). Nothing was run; retry, or configure passwordless sudo."
+            )));
+            return;
+        }
+        crate::logic::privilege::with_password_prelude(cmd)
+    } else {
+        cmd.to_string()
+    };
+
     // Spawn command
     let mut cmd_builder = CommandBuilder::new("bash");
     cmd_builder.arg("-c");
-    cmd_builder.arg(cmd);
+    cmd_builder.arg(&full_cmd);
 
     tracing::debug!("[PTY] Spawning bash command");
     let mut child = match pty.slave.spawn_command(cmd_builder) {
@@ -696,6 +707,22 @@ fn execute_command_pty(
             let _ = res_tx.send(ExecutorOutput::Error(format!("Failed to spawn: {e}")));
             return;
         }
+    };
+
+    // Keep the writer alive until the child exits: dropping it sends EOF to the PTY input.
+    let _password_writer = match password.as_deref() {
+        Some(pass) => match write_password_line(pty.master.as_ref(), pass) {
+            Ok(writer) => Some(writer),
+            Err(e) => {
+                tracing::error!("[PTY] Failed to send password to child: {e}");
+                let _ = child.kill();
+                let _ = res_tx.send(ExecutorOutput::Error(format!(
+                    "Could not pass the password to the command ({e}). Nothing was run; retry."
+                )));
+                return;
+            }
+        },
+        None => None,
     };
 
     // Setup reader thread
@@ -779,6 +806,62 @@ fn execute_command_pty(
     }
 }
 
+/// What: Turn off input echo on a PTY before a password is written to it.
+///
+/// Inputs:
+/// - `master`: PTY master whose slave device will run the child.
+///
+/// Output:
+/// - `Ok(())` when ECHO is cleared; `Err` with a reason otherwise.
+///
+/// Details:
+/// - Opens the slave device by path with `O_NOCTTY` so Pacsea never adopts it as controlling
+///   terminal. Termios settings apply to the whole PTY pair, so input written before the child
+///   starts reading is not echoed into the captured output.
+#[cfg(not(target_os = "windows"))]
+fn disable_pty_echo(master: &dyn portable_pty::MasterPty) -> Result<(), String> {
+    use nix::sys::termios::{LocalFlags, SetArg, tcgetattr, tcsetattr};
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let path = master
+        .tty_name()
+        .ok_or_else(|| "the PTY has no device path".to_string())?;
+    let tty = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(nix::fcntl::OFlag::O_NOCTTY.bits())
+        .open(&path)
+        .map_err(|e| format!("open {}: {e}", path.display()))?;
+    let mut termios = tcgetattr(&tty).map_err(|e| format!("tcgetattr: {e}"))?;
+    termios.local_flags.remove(LocalFlags::ECHO);
+    tcsetattr(&tty, SetArg::TCSANOW, &termios).map_err(|e| format!("tcsetattr: {e}"))
+}
+
+/// What: Write the password line to the PTY input.
+///
+/// Inputs:
+/// - `master`: PTY master of the running child.
+/// - `password`: Password to send.
+///
+/// Output:
+/// - The PTY writer, which the caller keeps alive until the child exits.
+///
+/// Details:
+/// - The child reads exactly one line via [`crate::logic::privilege::PASSWORD_STDIN_PRELUDE`].
+#[cfg(not(target_os = "windows"))]
+fn write_password_line(
+    master: &dyn portable_pty::MasterPty,
+    password: &str,
+) -> Result<Box<dyn std::io::Write + Send>, String> {
+    let mut writer = master.take_writer().map_err(|e| e.to_string())?;
+    writer
+        .write_all(password.as_bytes())
+        .and_then(|()| writer.write_all(b"\n"))
+        .and_then(|()| writer.flush())
+        .map_err(|e| e.to_string())?;
+    Ok(writer)
+}
+
 /// What: Drain remaining data from channel after child exits.
 ///
 /// Inputs:
@@ -804,6 +887,188 @@ fn drain_remaining_data(
             byte_buffer.clear();
             *lines_sent += process_text_chars(&text, line_buffer, res_tx);
         }
+    }
+}
+
+#[cfg(all(test, not(target_os = "windows")))]
+mod tests {
+    use super::*;
+
+    /// What: Feed text through `process_text_chars` and collect the output messages.
+    ///
+    /// Inputs:
+    /// - `chunks`: PTY reads, processed in order with one shared line buffer.
+    ///
+    /// Output:
+    /// - `(text, replaced)` per message; `replaced` is true for `ReplaceLastLine`.
+    ///
+    /// Details:
+    /// - Splitting the input into chunks checks state carried across reads.
+    fn feed(chunks: &[&str]) -> Vec<(String, bool)> {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut buffer = String::new();
+        for chunk in chunks {
+            process_text_chars(chunk, &mut buffer, &tx);
+        }
+        let mut out = Vec::new();
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                ExecutorOutput::Line(l) => out.push((l, false)),
+                ExecutorOutput::ReplaceLastLine(l) => out.push((l, true)),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    #[test]
+    /// What: pacman's cursor-moved status rows become separate lines.
+    ///
+    /// Inputs:
+    /// - Bytes captured from `pacman -Sy` in the test VM, split mid escape sequence.
+    ///
+    /// Output:
+    /// - "core is up to date", "multilib is up to date" and "extra is up to date" as
+    ///   separate lines.
+    ///
+    /// Details:
+    /// - Regression test for A.21: the rows used to merge into one line.
+    fn cursor_moves_split_lines() {
+        let out = feed(&[
+            ":: Synchronizing package databases...\r\n core\r\n extra\r\n multilib\r\n",
+            "\u{1b}[3F core is up to date\u{1b}[K\u{1b}[",
+            "2E multilib is up to date\u{1b}[K\u{1b}[1F extra is up to date\u{1b}[K\u{1b}[2E",
+        ]);
+        let texts: Vec<&str> = out.iter().map(|(t, _)| t.trim()).collect();
+        assert_eq!(
+            texts,
+            vec![
+                ":: Synchronizing package databases...",
+                "core",
+                "extra",
+                "multilib",
+                "core is up to date",
+                "multilib is up to date",
+                "extra is up to date",
+            ]
+        );
+    }
+
+    #[test]
+    /// What: Progress bars still replace the previous line; colour codes do not split lines.
+    ///
+    /// Inputs:
+    /// - Two `\r`-terminated progress updates, then a coloured line ending in `\n`.
+    ///
+    /// Output:
+    /// - The second update is a replacement; the coloured line stays one plain line.
+    ///
+    /// Details:
+    /// - Guards the A.21 change against breaking progress handling or SGR sequences.
+    fn progress_and_colours_unchanged() {
+        let out = feed(&[
+            " core  1 KiB [###---] 50%\r core  2 KiB [######] 100%\r",
+            "\u{1b}[1;32mok\u{1b}[0m done\n",
+        ]);
+        assert_eq!(out.len(), 3);
+        assert!(out[1].1, "progress update must replace");
+        assert_eq!(out[2], ("ok done".to_string(), false));
+    }
+
+    /// What: Run a command through the PTY executor and collect its output lines.
+    ///
+    /// Inputs:
+    /// - `cmd`: Shell command.
+    /// - `password`: Optional password passed to the executor.
+    ///
+    /// Output:
+    /// - All `Line`/`ReplaceLastLine` texts and the final success flag.
+    ///
+    /// Details:
+    /// - Runs synchronously; only bash is executed, never a privilege tool.
+    fn run(cmd: &str, password: Option<&str>) -> (Vec<String>, Option<bool>) {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        execute_command_pty(cmd, password.map(crate::state::SecureString::from), tx);
+        let mut lines = Vec::new();
+        let mut success = None;
+        while let Ok(out) = rx.try_recv() {
+            match out {
+                ExecutorOutput::Line(l) | ExecutorOutput::ReplaceLastLine(l) => lines.push(l),
+                ExecutorOutput::Finished { success: ok, .. } => success = Some(ok),
+                ExecutorOutput::Error(e) => lines.push(format!("ERROR: {e}")),
+            }
+        }
+        (lines, success)
+    }
+
+    /// What: Verify the password reaches the shell over stdin without echo or argv (A.2).
+    ///
+    /// Inputs:
+    /// - A password with spaces, quotes and `$`, and a command comparing the prelude variable.
+    ///
+    /// Output:
+    /// - The shell sees the exact password; no output line contains it.
+    ///
+    /// Details:
+    /// - Guards the PTY echo being disabled before the password line is written.
+    #[test]
+    fn pty_password_reaches_shell_variable_without_echo() {
+        let password = "p@ss w0rd'\"$x";
+        let (lines, success) = run(
+            r#"[ "$__pacsea_pw" = 'p@ss w0rd'"'"'"$x' ] && echo PW_MATCH || echo PW_MISMATCH"#,
+            Some(password),
+        );
+        assert_eq!(success, Some(true), "lines: {lines:?}");
+        assert!(
+            lines.iter().any(|l| l.contains("PW_MATCH")),
+            "lines: {lines:?}"
+        );
+        assert!(
+            lines.iter().all(|l| !l.contains("w0rd")),
+            "password echoed into output: {lines:?}"
+        );
+    }
+
+    /// What: Verify children of the shell do not inherit the password variable (A.2).
+    ///
+    /// Inputs:
+    /// - A command that starts a child shell and prints the variable from there.
+    ///
+    /// Output:
+    /// - The child sees an empty value.
+    ///
+    /// Details:
+    /// - The prelude variable must stay unexported so AUR build scripts cannot read it.
+    #[test]
+    fn pty_password_variable_is_not_exported() {
+        let (lines, _) = run(
+            r#"bash -c 'echo "CHILD=[${__pacsea_pw-}]"'"#,
+            Some("hunter2-secret"),
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("CHILD=[]")),
+            "lines: {lines:?}"
+        );
+    }
+
+    /// What: Verify commands without a password still run unchanged.
+    ///
+    /// Inputs:
+    /// - A plain echo with no password.
+    ///
+    /// Output:
+    /// - The output line arrives and the run succeeds.
+    ///
+    /// Details:
+    /// - No prelude is added, so nothing waits on stdin.
+    #[test]
+    fn pty_runs_without_password() {
+        let (lines, success) = run("echo plain-ok", None);
+        assert_eq!(success, Some(true));
+        assert!(
+            lines.iter().any(|l| l.contains("plain-ok")),
+            "lines: {lines:?}"
+        );
     }
 }
 

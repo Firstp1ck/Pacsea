@@ -83,6 +83,7 @@ fn build_preflight_content_lines(
         content_rect,
         current_tab: *fields.tab,
         header_chips: fields.header_chips,
+        action: *fields.action,
         items: fields.items,
         summary: fields.summary.as_ref().map(AsRef::as_ref),
         file_info: fields.file_info,
@@ -125,6 +126,53 @@ fn build_preflight_content_lines(
     );
     lines.extend(tab_lines);
     lines
+}
+
+/// What: Build the preflight modal title naming the packages being acted on.
+///
+/// Inputs:
+/// - `app`: Application state for translations.
+/// - `action`: Install, remove or downgrade.
+/// - `items`: Packages under review, in queue order.
+/// - `is_installed`: Lookup that reports whether a package name is installed.
+///
+/// Output:
+/// - For example ` Preflight: Install — acl (reinstall) ` or
+///   ` Preflight: Remove — vim +2 more `; just the action title when `items` is empty.
+///
+/// Details:
+/// - B.2: Enter on a highlighted row can act on a package the user did not expect, so the
+///   title names the target. "(reinstall)" is added only for installs where every item is
+///   already installed; a mixed list is not marked.
+fn preflight_title(
+    app: &AppState,
+    action: PreflightAction,
+    items: &[crate::state::PackageItem],
+    is_installed: impl Fn(&str) -> bool,
+) -> String {
+    let base = match action {
+        PreflightAction::Install => i18n::t(app, "app.modals.preflight.title_install"),
+        PreflightAction::Remove => i18n::t(app, "app.modals.preflight.title_remove"),
+        PreflightAction::Downgrade => i18n::t(app, "app.modals.preflight.title_downgrade"),
+    };
+    let Some(first) = items.first() else {
+        return base;
+    };
+    let mut target = if items.len() == 1 {
+        first.name.clone()
+    } else {
+        i18n::t_fmt2(
+            app,
+            "app.modals.preflight.title_target_more",
+            &first.name,
+            items.len() - 1,
+        )
+    };
+    if action == PreflightAction::Install && items.iter().all(|item| is_installed(&item.name)) {
+        target.push(' ');
+        target.push_str(&i18n::t(app, "app.modals.preflight.title_reinstall"));
+    }
+    format!("{} — {target} ", base.trim_end())
 }
 
 /// What: Render the preflight modal summarizing dependency/file checks before install/remove.
@@ -185,11 +233,12 @@ pub fn render_preflight(
     let (rect, content_rect, keybinds_rect) = layout::calculate_modal_layout(area);
     f.render_widget(Clear, rect);
 
-    let title = match *fields.action {
-        PreflightAction::Install => i18n::t(app, "app.modals.preflight.title_install"),
-        PreflightAction::Remove => i18n::t(app, "app.modals.preflight.title_remove"),
-        PreflightAction::Downgrade => i18n::t(app, "app.modals.preflight.title_downgrade"),
-    };
+    let title = preflight_title(
+        app,
+        *fields.action,
+        fields.items,
+        crate::index::is_installed,
+    );
     let border_color = preflight_modal_border_color(*fields.action, &th);
     let bg_color = th.crust;
 
@@ -223,5 +272,133 @@ pub fn render_preflight(
         tracing::warn!("[UI] render_preflight took {:?} (slow!)", render_duration);
     } else if tracing::enabled!(tracing::Level::TRACE) {
         tracing::trace!("[UI] render_preflight completed in {:?}", render_duration);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: Build an app state with the shipped English translations.
+    ///
+    /// Inputs:
+    /// - None.
+    ///
+    /// Output:
+    /// - `AppState` whose translations come from `config/locales/en-US.yml`.
+    ///
+    /// Details:
+    /// - Keeps title assertions tied to the real shipped strings.
+    fn english_app() -> AppState {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let translations = crate::i18n::load_locale_file("en-US", &dir).expect("load en-US locale");
+        AppState {
+            translations: translations.clone(),
+            translations_fallback: translations,
+            ..AppState::default()
+        }
+    }
+
+    /// What: Build a minimal official package item with the given name.
+    ///
+    /// Inputs:
+    /// - `name`: Package name.
+    ///
+    /// Output:
+    /// - `PackageItem` from the `extra` repository.
+    ///
+    /// Details:
+    /// - Only the name matters for the title.
+    fn pkg(name: &str) -> crate::state::PackageItem {
+        crate::state::PackageItem {
+            name: name.to_string(),
+            version: "1.0".to_string(),
+            description: String::new(),
+            source: crate::state::Source::Official {
+                repo: "extra".to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        }
+    }
+
+    #[test]
+    /// What: The preflight title names one package and marks a reinstall.
+    ///
+    /// Inputs:
+    /// - Install of `acl` while `acl` is installed; install of `ripgrep` while it is not.
+    ///
+    /// Output:
+    /// - ` Preflight: Install — acl (reinstall) ` and ` Preflight: Install — ripgrep `.
+    ///
+    /// Details:
+    /// - B.2: Enter on an empty query opened a reinstall of `acl` without naming it.
+    fn preflight_title_names_single_target_and_reinstall() {
+        let app = english_app();
+        let installed = |name: &str| name == "acl";
+        assert_eq!(
+            preflight_title(&app, PreflightAction::Install, &[pkg("acl")], installed),
+            " Preflight: Install — acl (reinstall) "
+        );
+        assert_eq!(
+            preflight_title(&app, PreflightAction::Install, &[pkg("ripgrep")], installed),
+            " Preflight: Install — ripgrep "
+        );
+    }
+
+    #[test]
+    /// What: The preflight title summarises several packages as "first +N more".
+    ///
+    /// Inputs:
+    /// - Removal of three installed packages; install of a mixed list.
+    ///
+    /// Output:
+    /// - ` Preflight: Remove — vim +2 more ` (removals are never marked reinstall) and
+    ///   ` Preflight: Install — acl +1 more ` (mixed list, no reinstall mark).
+    ///
+    /// Details:
+    /// - B.2 title format for multi-package actions.
+    fn preflight_title_summarises_multiple_targets() {
+        let app = english_app();
+        let all_installed = |_: &str| true;
+        assert_eq!(
+            preflight_title(
+                &app,
+                PreflightAction::Remove,
+                &[pkg("vim"), pkg("nano"), pkg("ed")],
+                all_installed,
+            ),
+            " Preflight: Remove — vim +2 more "
+        );
+        assert_eq!(
+            preflight_title(
+                &app,
+                PreflightAction::Install,
+                &[pkg("acl"), pkg("ripgrep")],
+                |name: &str| name == "acl",
+            ),
+            " Preflight: Install — acl +1 more "
+        );
+    }
+
+    #[test]
+    /// What: An empty item list keeps the plain action title.
+    ///
+    /// Inputs:
+    /// - Downgrade with no items.
+    ///
+    /// Output:
+    /// - ` Preflight: Downgrade `.
+    ///
+    /// Details:
+    /// - Guards the fallback branch.
+    fn preflight_title_without_items_is_plain() {
+        let app = english_app();
+        assert_eq!(
+            preflight_title(&app, PreflightAction::Downgrade, &[], |_: &str| false),
+            " Preflight: Downgrade "
+        );
     }
 }

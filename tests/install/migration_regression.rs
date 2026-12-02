@@ -154,7 +154,7 @@ fn executor_install_rejects_unsafe_package_name() {
         },
     );
 
-    let error = build_install_command_for_executor(&[item], None, true)
+    let error = build_install_command_for_executor(&[item], None, true, false)
         .expect_err("option-like package name should be rejected");
 
     assert!(

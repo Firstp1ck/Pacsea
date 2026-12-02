@@ -354,6 +354,53 @@ fn extract_failed_packages(output: &str, helper: &str) -> Vec<String> {
     failed
 }
 
+/// What: Build the line-buffered shell command for one CLI update step.
+///
+/// Inputs:
+/// - `tool`: Active privilege tool.
+/// - `program`: Program to run (the privilege tool itself, or e.g. an AUR helper).
+/// - `args`: Arguments; for the privilege tool, `args[0]` is the privileged program.
+/// - `with_password`: Whether the password is supplied on stdin for the privilege tool.
+///
+/// Output:
+/// - Shell command text; every interpolated value is single-quoted.
+///
+/// Details:
+/// - `stdbuf -oL -eL` wraps the privilege tool after the password pipe, never the `printf`:
+///   `stdbuf printf …` would exec `/usr/bin/printf` with the expanded password in its argv
+///   (Sol review of A.2). It also stays outside `sudo`, so sudoers rules that allow only
+///   `pacman` keep matching (Sol round 2).
+/// - When `with_password` is set the caller must add the stdin prelude and write the password.
+#[cfg(not(target_os = "windows"))]
+fn build_update_command(
+    tool: pacsea::logic::privilege::PrivilegeTool,
+    program: &str,
+    args: &[&str],
+    with_password: bool,
+) -> String {
+    let args_str = args
+        .iter()
+        .map(|a| shell_single_quote(a))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if program != tool.binary_name() {
+        return format!("stdbuf -oL -eL {} {args_str}", shell_single_quote(program));
+    }
+    with_password
+        .then(|| pacsea::logic::privilege::build_password_pipe(tool, &args_str))
+        .flatten()
+        .and_then(|pipe| {
+            pipe.split_once(" | ")
+                .map(|(feed, privileged)| format!("{feed} | stdbuf -oL -eL {privileged}"))
+        })
+        .unwrap_or_else(|| {
+            format!(
+                "stdbuf -oL -eL {}",
+                pacsea::logic::privilege::build_privilege_command(tool, &args_str)
+            )
+        })
+}
+
 /// What: Execute a command with output both displayed in real-time and logged to file using tee.
 ///
 /// Inputs:
@@ -389,11 +436,6 @@ fn run_command_with_logging(
     use std::process::{Command, Stdio};
 
     let log_file_str = log_file_path.to_string_lossy();
-    let args_str = args
-        .iter()
-        .map(|a| shell_single_quote(a))
-        .collect::<Vec<_>>()
-        .join(" ");
 
     // Check if stdout is a TTY for /dev/tty redirection
     let has_tty = std::io::stdout().is_terminal();
@@ -411,46 +453,8 @@ fn run_command_with_logging(
         std::env::temp_dir().join(format!("pacsea_update_output_{}.txt", std::process::id()));
     let temp_output_str = temp_output.to_string_lossy();
 
-    // Build the command with optional password piping for privilege tools.
-    // When program is the active privilege tool, handle password piping.
-    // When program is not a privilege tool (e.g., paru/yay), use directly.
     let tool = pacsea::logic::privilege::active_tool().map_err(std::io::Error::other)?;
-    let full_command = if program == tool.binary_name() {
-        password.map_or_else(
-            || pacsea::logic::privilege::build_privilege_command(tool, &args_str),
-            |pass| {
-                args.first().map_or_else(
-                    || {
-                        pacsea::logic::privilege::build_password_pipe(tool, pass, &args_str)
-                            .unwrap_or_else(|| {
-                                pacsea::logic::privilege::build_privilege_command(tool, &args_str)
-                            })
-                    },
-                    |cmd| {
-                        let cmd_escaped = shell_single_quote(cmd);
-                        let cmd_args = &args[1..];
-                        let cmd_args_str = cmd_args
-                            .iter()
-                            .map(|a| shell_single_quote(a))
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        let base = if cmd_args_str.is_empty() {
-                            cmd_escaped
-                        } else {
-                            format!("{cmd_escaped} {cmd_args_str}")
-                        };
-                        pacsea::logic::privilege::build_password_pipe(tool, pass, &base)
-                            .unwrap_or_else(|| {
-                                pacsea::logic::privilege::build_privilege_command(tool, &base)
-                            })
-                    },
-                )
-            },
-        )
-    } else {
-        let program_escaped = shell_single_quote(program);
-        format!("{program_escaped} {args_str}")
-    };
+    let full_command = build_update_command(tool, program, args, password.is_some());
 
     // Use tee twice: first logs to file, second captures to tempfile and displays
     // set -o pipefail ensures exit status reflects command failure, not tee
@@ -459,18 +463,20 @@ fn run_command_with_logging(
     // This way: output is displayed once, logged to file, and captured to tempfile
     let log_file_escaped = shell_single_quote(&log_file_str);
     let temp_output_escaped = shell_single_quote(&temp_output_str);
-    let shell_cmd = format!(
-        "set -o pipefail; stdbuf -oL -eL {full_command} 2>&1 | tee -a {log_file_escaped} | tee {temp_output_escaped} {tty_redirect}"
+    let pipeline = format!(
+        "set -o pipefail; {full_command} 2>&1 | tee -a {log_file_escaped} | tee {temp_output_escaped} {tty_redirect}"
     );
-
-    let shell_cmd_log = if program == tool.binary_name() && password.is_some() {
-        let bin = tool.binary_name();
-        format!(
-            "set -o pipefail; stdbuf -oL -eL {bin} {args_str} 2>&1 | tee -a {log_file_escaped} | tee {temp_output_escaped} {tty_redirect}"
-        )
+    // The password is read from stdin into a shell variable; it is never part of `shell_cmd`
+    // (A.2: argv is world-readable through /proc/<pid>/cmdline).
+    let pipes_password = password.is_some()
+        && program == tool.binary_name()
+        && tool.capabilities().supports_stdin_password;
+    let shell_cmd = if pipes_password {
+        pacsea::logic::privilege::with_password_prelude(&pipeline)
     } else {
-        shell_cmd.clone()
+        pipeline
     };
+    let shell_cmd_log = shell_cmd.clone();
 
     debug!(
         program,
@@ -483,7 +489,9 @@ fn run_command_with_logging(
         "executing update command with logging"
     );
 
-    let stdin_cfg = if interactive_auth {
+    let stdin_cfg = if pipes_password {
+        Stdio::piped()
+    } else if interactive_auth {
         Stdio::inherit()
     } else {
         Stdio::null()
@@ -497,7 +505,15 @@ fn run_command_with_logging(
         .stdin(stdin_cfg)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .status()
+        .spawn()
+        .and_then(|mut child| {
+            if let (Some(pass), Some(mut stdin)) =
+                (password.filter(|_| pipes_password), child.stdin.take())
+            {
+                write_password_line(&mut stdin, pass)?;
+            }
+            child.wait()
+        })
         .map_err(|err| {
             warn!(
                 program,
@@ -542,6 +558,28 @@ fn run_command_with_logging(
     );
 
     Ok((status, output))
+}
+
+/// What: Write the password as one line to a child's stdin and close it.
+///
+/// Inputs:
+/// - `stdin`: The child's piped stdin (consumed and closed on return).
+/// - `password`: Password to send.
+///
+/// Output:
+/// - `Ok(())` once the line is written; `Err` on I/O failure.
+///
+/// Details:
+/// - Pairs with [`pacsea::logic::privilege::with_password_prelude`], which reads exactly one line.
+#[cfg(not(target_os = "windows"))]
+fn write_password_line(
+    stdin: &mut std::process::ChildStdin,
+    password: &str,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    stdin.write_all(password.as_bytes())?;
+    stdin.write_all(b"\n")?;
+    stdin.flush()
 }
 
 /// What: State tracking structure for system update operations.
@@ -834,14 +872,20 @@ fn refresh_sudo_timestamp(password: Option<&str>, write_log: &(dyn Fn(&str) + Se
         let Ok(tool) = pacsea::logic::privilege::active_tool() else {
             return;
         };
-        if let Some(warmup) = pacsea::logic::privilege::build_credential_warmup(tool, pass) {
+        if let Some(warmup) = pacsea::logic::privilege::build_credential_warmup(tool) {
             let _ = Command::new("bash")
                 .arg("-c")
-                .arg(&warmup)
-                .stdin(std::process::Stdio::null())
+                .arg(pacsea::logic::privilege::with_password_prelude(&warmup))
+                .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
-                .status();
+                .spawn()
+                .and_then(|mut child| {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        write_password_line(&mut stdin, pass)?;
+                    }
+                    child.wait()
+                });
             write_log(&format!(
                 "Refreshed {} credential timestamp for AUR helper",
                 tool.binary_name()
@@ -1325,4 +1369,55 @@ pub fn handle_update(no_color: bool, update_mirrors: bool) -> ! {
     }
     tracing::error!("System update completed with errors");
     std::process::exit(1);
+}
+
+#[cfg(all(test, not(target_os = "windows")))]
+mod tests {
+    use super::build_update_command;
+    use pacsea::logic::privilege::{PASSWORD_SHELL_VAR, PrivilegeTool};
+
+    /// What: The password pipe in the CLI update stays a shell builtin.
+    ///
+    /// Inputs:
+    /// - Sudo update command for `pacman -Syu` with a password on stdin.
+    ///
+    /// Output:
+    /// - The command starts with the bare builtin `printf` of the shell variable;
+    ///   `stdbuf` wraps `sudo`, so sudo still authorizes `pacman` itself.
+    ///
+    /// Details:
+    /// - Regression test for the Sol review of A.2: `stdbuf -oL -eL printf "$pw"` executed
+    ///   `/usr/bin/printf` with the password in its argv.
+    #[test]
+    fn update_password_pipe_keeps_printf_builtin() {
+        let cmd = build_update_command(PrivilegeTool::Sudo, "sudo", &["pacman", "-Syu"], true);
+        assert_eq!(
+            cmd,
+            format!(
+                "printf '%s\\n' \"${PASSWORD_SHELL_VAR}\" | stdbuf -oL -eL sudo -S -p '' 'pacman' '-Syu'"
+            )
+        );
+    }
+
+    /// What: Commands without a password keep line buffering and quoting.
+    ///
+    /// Inputs:
+    /// - Sudo without password; an AUR helper.
+    ///
+    /// Output:
+    /// - `stdbuf -oL -eL sudo 'pacman' …` and `stdbuf -oL -eL 'paru' …`.
+    ///
+    /// Details:
+    /// - Guards the non-password paths against the builder change.
+    #[test]
+    fn update_command_without_password_is_buffered() {
+        assert_eq!(
+            build_update_command(PrivilegeTool::Sudo, "sudo", &["pacman", "-Syu"], false),
+            "stdbuf -oL -eL sudo 'pacman' '-Syu'"
+        );
+        assert_eq!(
+            build_update_command(PrivilegeTool::Sudo, "paru", &["-Sua"], false),
+            "stdbuf -oL -eL 'paru' '-Sua'"
+        );
+    }
 }

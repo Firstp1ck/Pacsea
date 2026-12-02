@@ -167,6 +167,22 @@ fn build_title_line<'a>(
         format!(" [{mode_text}]"),
         Style::default().fg(mode_color),
     ));
+    if search_focused {
+        // Typed letters are commands in normal mode, so the edit mode must be visible (B.1).
+        let (edit_key, edit_color) = if app.search_normal_mode {
+            ("app.search_edit_normal", th.yellow)
+        } else {
+            ("app.search_edit_insert", th.green)
+        };
+        title_spans.push(Span::raw(" "));
+        title_spans.push(Span::styled(
+            format!(" {} ", i18n::t(app, edit_key)),
+            Style::default()
+                .fg(th.base)
+                .bg(edit_color)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
     (Line::from(title_spans), base_title_len, mode_text)
 }
 
@@ -459,5 +475,54 @@ mod tests {
         .expect("failed to draw test terminal");
 
         // Should handle empty input without panic
+    }
+
+    /// What: Title text of the package search box with the shipped English locale.
+    ///
+    /// Inputs:
+    /// - `normal_mode`: Whether the search box is in normal (navigation) mode.
+    ///
+    /// Output:
+    /// - The concatenated title spans.
+    ///
+    /// Details:
+    /// - Search is focused and the match mode is exact.
+    fn title_text(normal_mode: bool) -> String {
+        let mut app = crate::state::AppState {
+            focus: crate::state::Focus::Search,
+            search_normal_mode: normal_mode,
+            ..crate::state::AppState::default()
+        };
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let translations = crate::i18n::load_locale_file("en-US", &dir).expect("load en-US locale");
+        app.translations = translations.clone();
+        app.translations_fallback = translations;
+        let th = crate::theme::theme();
+        let (line, _, _) = build_title_line(&app, true, &th);
+        line.spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect()
+    }
+
+    #[test]
+    /// What: The search box title shows whether typing inserts text.
+    ///
+    /// Inputs:
+    /// - Focused search box in insert mode, then in normal mode.
+    ///
+    /// Output:
+    /// - `INSERT` or `NORMAL` in the title; the exact-match label no longer reads `NORMAL`.
+    ///
+    /// Details:
+    /// - Regression test for B.1: only the match mode was shown, as `[NORMAL]`, which read
+    ///   like vim's normal mode.
+    fn title_shows_edit_mode() {
+        let insert = title_text(false);
+        assert!(insert.contains("INSERT"), "{insert}");
+        assert!(!insert.contains("NORMAL"), "{insert}");
+        let normal = title_text(true);
+        assert!(normal.contains("NORMAL"), "{normal}");
+        assert!(!normal.contains("INSERT"), "{normal}");
     }
 }

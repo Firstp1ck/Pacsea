@@ -57,8 +57,10 @@ de-DE:
       items:
         sudo_timestamp_setup: "sudo-Anmelde-Cache (sudoers)"
         doas_persist_setup: "doas-Persistenzrichtlinie"
-    search_mode_fuzzy: "FUZZY"
-    search_mode_normal: "NORMAL"
+    search_mode_fuzzy: "Treffer: unscharf"
+    search_mode_normal: "Treffer: exakt"
+    search_edit_insert: "EINFÜGEN"
+    search_edit_normal: "NORMAL"
 
     pi_scan:
       title: "Pi-Scan"
@@ -670,6 +672,14 @@ de-DE:
       downgrade_started: "Downgrade-Tool im Terminal geöffnet"
       theme_reloaded: "Theme neu geladen"
       config_reloaded: "Konfiguration neu geladen"
+      exit_while_running: "Ein Vorgang läuft noch. Zum Beenden innerhalb von 5 s erneut die Beenden-Taste drücken; der Vorgang wird dabei abgebrochen."
+      results_updating: "Die Ergebnisse für die neue Suche werden noch geladen. Gleich noch einmal Enter drücken."
+      no_terminal_found: "Kein Terminal-Emulator gefunden, daher wurde nichts ausgeführt. Bitte einen installieren (z. B. alacritty, kitty oder xterm) oder preferred_terminal in settings.conf setzen."
+      operation_already_running: "Pacsea führt noch einen anderen Vorgang aus. Bitte warten, bis er abgeschlossen ist, und es dann erneut versuchen."
+      no_hidden_operation: "Kein ausgeblendetes Vorgangsfenster zum Anzeigen."
+      config_dir_read_only: "{} ist nicht beschreibbar: Listen, Einstellungen und Logs werden nicht gespeichert."
+      settings_unreadable: "{} konnte nicht gelesen werden (kein gültiger Text): Standardeinstellungen werden verwendet. Details in pacsea.log."
+      theme_invalid: "{} ist kein gültiges Theme: Standardfarben werden verwendet. Details in pacsea.log."
       installing_skipped: "Installiere (Preflight übersprungen)"
       preflight_opened: "Preflight geöffnet"
       no_new_news: "Keine neuen Neuigkeiten heute"
@@ -698,6 +708,11 @@ de-DE:
       loading: "Prüfe Updates..."
       locked: "🔒 Gesperrt"
       locked_with_time: "🔒 Gesperrt: {} Min"
+      operation_running: "⏳ Vorgang läuft"
+      operation_running_with_key: "⏳ Vorgang läuft — {}: anzeigen"
+      operation_finished_with_key: "Vorgang beendet — {}: anzeigen"
+      operation_succeeded_with_key: "✓ Vorgang beendet — {}: anzeigen"
+      operation_failed_with_key: "✗ Vorgang fehlgeschlagen — {}: anzeigen"
     news_button:
       ready: "News bereit"
       none: "Keine News verfügbar"
@@ -801,6 +816,8 @@ de-DE:
 
     results:
       title: "Ergebnisse"
+      installed_title_leaf: "Installiert (Blattpakete) — {}"
+      installed_title_all: "Installiert (alle) — {}"
       status_label: "Status:"
       status_with_key: "Status: {} [{}]"
       buttons:
@@ -829,6 +846,7 @@ de-DE:
           options: "Optionen"
       filters:
         aur: "AUR"
+        aur_offline: "AUR offline"
         core: "core"
         extra: "extra"
         multilib: "multilib"
@@ -1280,6 +1298,8 @@ de-DE:
             label: "PKGBUILD-Prüfungen ausführen"
           keybind_cycle_pkgbuild_sections:
             label: "PKGBUILD-Abschnitte durchschalten"
+          keybind_show_operation:
+            label: "Laufenden Vorgang anzeigen"
           keybind_change_sort:
             label: "Sortierung ändern"
           keybind_pane_next:
@@ -1501,6 +1521,8 @@ de-DE:
         title_configuration_error: " Konfigurationsfehler "
         title_clipboard_copy: " Zwischenablage kopieren "
         title_connection_issue: " Verbindungsproblem "
+        header_error: "Fehler"
+        title_error: " Fehler "
         title_account_locked: " Konto gesperrt "
         title_config_directories: " Konfigurationsverzeichnisse "
         account_locked: "Ihr Konto ist jetzt gesperrt. Bitte entsperren Sie es, indem Sie sich als root mit `su` anmelden und `faillock --user {} --reset` ausführen."
@@ -1516,9 +1538,14 @@ de-DE:
         package_label_singular: "Paket:"
         package_label_plural: "Pakete:"
         password_label: "Geben Sie Ihr sudo-Passwort ein:"
+        submit_hint: "Enter: bestätigen · Esc: abbrechen"
         and_more: "... und {} weitere"
         incorrect_password: "Falsches Passwort. Bitte versuchen Sie es erneut."
         incorrect_password_attempts: "Falsches Passwort. {} Versuche verbleibend."
+        faillock_warning_timed: "Noch {} Versuche bis zu einer {}-Minuten-Sperre"
+        faillock_warning_timed_one: "Noch 1 Versuch bis zu einer {}-Minuten-Sperre"
+        faillock_warning_reset: "Noch {} Versuche, dann Sperre bis zum Zurücksetzen"
+        faillock_warning_reset_one: "Noch 1 Versuch, dann Sperre bis zum Zurücksetzen"
         validation_failed: "Passwort-Validierung fehlgeschlagen: {}"
         fingerprint_hint: "Tipp: Fingerabdruck-Auth erkannt. Setze auth_mode = interactive in settings.conf"
       confirm_install:
@@ -1570,6 +1597,15 @@ de-DE:
         line2: "Helfer können das Repository bevorzugen, wenn nicht auf AUR erzwungen wird; späteres pacman -Syu kann die AUR-Installation ersetzen."
         names_heading: "Betroffene Paketnamen:"
         hint: "Enter: AUR-Installation fortsetzen  •  Esc/q: abbrechen"
+      sync_retry:
+        title: " Installation fehlgeschlagen: Paketdatenbank veraltet "
+        heading: "pacman -S konnte die ausgewählten Pakete nicht installieren."
+        pacman_error: "pacman meldete: {}"
+        why_failed: "Grund: Die lokale Paketdatenbank ist veraltet, daher hat pacman beim Mirror eine Paketversion angefragt, die es dort nicht mehr gibt."
+        why_sy: "Warum -Sy helfen könnte: -Sy aktualisiert zuerst die Paketdatenbank, sodass pacman die aktuelle Version anfragt."
+        partial_upgrade_warning: "Warnung: -Sy ohne Aktualisierung des restlichen Systems ist ein Teil-Upgrade. Arch Linux unterstützt das nicht, und es kann dein System beschädigen. Empfohlen: zuerst ein vollständiges Systemupdate (-Syu) ausführen und dann erneut installieren."
+        keys: "[u/Enter] Vollständiges Systemupdate (empfohlen)   [r] Mit -Sy wiederholen   [Esc] Abbrechen"
+        scroll_hint: "[j/k/↑/↓] Erklärung scrollen"
       confirm_aur_update:
         title: " AUR-Update fortsetzen? "
         pacman_failed: "Pacman-Update fehlgeschlagen (Exit-Code: {})."
@@ -1596,6 +1632,7 @@ de-DE:
         title: " Hilfe "
         heading: "Pacsea Hilfe"
         sections:
+          basics: "Grundlagen:"
           pi_scan: "Pi-Scan-Arbeitsbereich:"
           search: "Suche:"
           search_normal: "Suche (Normalmodus):"
@@ -1607,6 +1644,14 @@ de-DE:
           repositories_modal: "Paketquellen-Dialog:"
           foreign_overlap_dialog: "Repository-Überschneidung / AUR vs. Repo:"
           config_editor: "Konfigurations-Editor:"
+        basics:
+          type_to_search: "  • Im Suchfeld tippen, um Pakete zu finden; die Ergebnisse aktualisieren sich beim Tippen"
+          queue: "Paket vormerken"
+          install: "Paket installieren"
+          installed: "Installierte zeigen"
+          installed_keys: "[{}] dann [1]"
+          clear: "Suche leeren"
+          close_help: "Hilfe schließen"
         pi_scan_lines:
           - "  • Öffnen: in der Suche ein AUR-Paket markieren und das Pi-Scan-Kürzel drücken · Esc schließt Pi Scan"
           - "  • Seiten: 1 Scannen · 2 Fortschritt · 3 Ergebnisse · 4 Status · 5 Einstellungen · ←/→, Tab/Shift+Tab oder [/] wechseln"
@@ -1654,7 +1699,7 @@ de-DE:
           - "  • Tastenkürzel-Zeilen: Kürzel eintippen oder Strg+K / Klick auf ● Aufnehmen und die neue Kombination drücken (Esc beendet die Aufnahme)"
           - "  • Themenfarben validieren die gesamte Datei vor dem Speichern; ungültige Änderungen erreichen die Festplatte nie"
           - "  • Strg+E exportiert die effektiven Werte der gewählten Datei (Geheimnisse geschwärzt)"
-        close_hint: "Enter oder Esc zum Schließen drücken"
+        close_hint: "j/k oder ↑/↓ scrollen • Bild↑/Bild↓ seitenweise • Pos1/Ende • Enter, Esc oder q schließt"
         key_labels:
           help_overlay: "Hilfe-Overlay"
           exit: "Beenden"
@@ -1665,6 +1710,7 @@ de-DE:
           show_pkgbuild: "PKGBUILD anzeigen"
           show_comments: "Kommentare anzeigen"
           cycle_pkgbuild_sections: "PKGBUILD-Abschnitte wechseln"
+          show_operation: "Ausgeblendetes Vorgangsfenster anzeigen"
           change_sorting: "Sortierung ändern"
           move: "  Bewegen"
           page: "  Seite"
@@ -1733,7 +1779,7 @@ de-DE:
           doas_persist_setup: "Doas-Persistenzrichtlinie"
           aur_sleuth_setup: "aur-sleuth-Setup"
           virustotal_setup: "VirusTotal-API-Setup"
-        footer_hint: "Hoch/Runter: auswählen  •  Leertaste: umschalten  •  Enter: Auswahl ausführen  •  Esc: vielleicht später  •  R: nie wieder anzeigen"
+        footer_hint: "Hoch/Runter: auswählen  •  Leertaste: umschalten  •  Enter: Auswahl ausführen  •  Esc/R: nie wieder anzeigen"
       announcement:
         footer_hint: "r: Als gelesen markieren | Enter/Esc: Schließen (erneut anzeigen)"
       updates_window:
@@ -1856,10 +1902,15 @@ de-DE:
         title_install: " Ausführen: Installieren "
         title_remove: " Ausführen: Entfernen "
         title_downgrade: " Ausführen: Downgrade "
+        footer_running: "Läuft… Esc blendet dieses Fenster aus; der Vorgang läuft weiter."
+        footer_running_with_key: "Läuft… Esc blendet dieses Fenster aus ({} zeigt es wieder an); der Vorgang läuft weiter."
+        footer_done: "[q/Esc/Enter zum Schließen]"
       preflight:
         title_install: " Preflight: Installieren "
         title_remove: " Preflight: Entfernen "
         title_downgrade: " Preflight: Downgrade "
+        title_target_more: "{} +{} weitere"
+        title_reinstall: "(Neuinstallation)"
         tabs:
           summary: "Zusammenfassung"
           deps: "Abhängigkeiten"
@@ -1886,6 +1937,10 @@ de-DE:
           summary_label: "Zusammenfassung: {}"
           summary_no_conflicts: "Zusammenfassung: Keine Konflikte oder Upgrades erforderlich."
           conflict_singular: "{} Konflikt(e)"
+          conflict_replaces_installed: "{} steht in Konflikt mit dem installierten {}: Pacsea führt pacman ohne Rückfragen aus, daher schlägt die Installation sehr wahrscheinlich fehl. Entferne zuerst {} und installiere dann erneut."
+          conflict_between_targets: "{} und {} stehen miteinander in Konflikt: pacman kann nicht beide installieren, daher schlägt die Installation sehr wahrscheinlich fehl. Entferne eines davon aus der Liste."
+          conflict_unresolvable: "{}: {}. pacman verweigert die Installation sehr wahrscheinlich."
+          conflict_confirm_proceed: "Drücke erneut p oder Enter, um trotzdem zu installieren."
           upgrade_singular: "{} Upgrade(s)"
           installed_singular: "{} installiert"
           and_more: "... und {} weitere"

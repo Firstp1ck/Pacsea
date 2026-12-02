@@ -422,4 +422,40 @@ cache-test:
         assert!(!is_valid_locale_format("en--US"));
         assert!(!is_valid_locale_format("en US"));
     }
+
+    /// What: Every shipped locale defines exactly the key paths of the English source.
+    ///
+    /// Inputs:
+    /// - The shipped `config/locales/*.yml` files.
+    ///
+    /// Output:
+    /// - Panics listing missing and extra key paths per locale.
+    ///
+    /// Details:
+    /// - A key nested under the wrong parent loads fine but silently falls back to
+    ///   English at runtime; this catches it (de-DE once had `preflight_exec` footer
+    ///   keys under `preflight`).
+    #[test]
+    fn shipped_locales_match_english_key_paths() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let english = load_locale_file("en-US", &dir).expect("en-US locale loads");
+        for locale in ["de-DE", "hu-HU"] {
+            let translations = load_locale_file(locale, &dir)
+                .unwrap_or_else(|error| panic!("{locale} locale failed: {error}"));
+            let mut missing: Vec<_> = english
+                .keys()
+                .filter(|key| !translations.contains_key(key.as_str()))
+                .collect();
+            let mut extra: Vec<_> = translations
+                .keys()
+                .filter(|key| !english.contains_key(key.as_str()))
+                .collect();
+            missing.sort();
+            extra.sort();
+            assert!(
+                missing.is_empty() && extra.is_empty(),
+                "{locale}: missing {missing:?}, extra {extra:?}"
+            );
+        }
+    }
 }

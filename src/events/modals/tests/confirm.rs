@@ -273,3 +273,124 @@ fn confirm_aur_vote_modal_message_includes_dry_run_hint() {
     }
     assert!(app.pending_aur_vote_request.is_none());
 }
+
+/// What: Build a `ConfirmSyncRetry` dialog for one official package.
+///
+/// Inputs: None.
+///
+/// Output:
+/// - The modal as opened after a stale-database install failure (A.6).
+///
+/// Details:
+/// - The message text is irrelevant to key handling.
+fn sync_retry_modal() -> crate::state::Modal {
+    crate::state::Modal::ConfirmSyncRetry {
+        items: vec![PackageItem {
+            name: "bat".to_string(),
+            version: "0.26.1-3".to_string(),
+            description: String::new(),
+            source: Source::Official {
+                repo: "extra".to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        }],
+        header_chips: crate::state::modal::PreflightHeaderChips::default(),
+        message: "retry?".to_string(),
+        scroll: 0,
+    }
+}
+
+#[test]
+/// What: The `-Sy` retry dialog cancels, recommends the full update, and ignores stray keys.
+///
+/// Inputs:
+/// - `ConfirmSyncRetry` with Esc; with `u`; with `x`.
+///
+/// Output:
+/// - Esc closes without approving `-Sy`; `u` opens the System Update dialog; `x` keeps the
+///   dialog. None of them approves a refresh.
+///
+/// Details:
+/// - The `r` path is not driven here: it enters the real authorization flow (settings,
+///   faillock, privilege tool). `start_execution` consumption is tested in preflight tests.
+fn confirm_sync_retry_keys() {
+    let (add_tx, _add_rx) = mpsc::unbounded_channel::<PackageItem>();
+
+    let mut app = new_app();
+    app.modal = sync_retry_modal();
+    assert!(handle_modal_key(
+        key_event(KeyCode::Esc, KeyModifiers::empty()),
+        &mut app,
+        &add_tx
+    ));
+    assert!(matches!(app.modal, crate::state::Modal::None));
+
+    let mut app = new_app();
+    app.modal = sync_retry_modal();
+    handle_modal_key(
+        key_event(KeyCode::Char('u'), KeyModifiers::empty()),
+        &mut app,
+        &add_tx,
+    );
+    assert!(matches!(
+        app.modal,
+        crate::state::Modal::SystemUpdate {
+            do_pacman: true,
+            ..
+        }
+    ));
+
+    let mut app = new_app();
+    app.modal = sync_retry_modal();
+    handle_modal_key(
+        key_event(KeyCode::Char('x'), KeyModifiers::empty()),
+        &mut app,
+        &add_tx,
+    );
+    assert!(matches!(
+        app.modal,
+        crate::state::Modal::ConfirmSyncRetry { .. }
+    ));
+    assert!(app.pending_install_sync_refresh.is_none());
+}
+
+#[test]
+/// What: j/k and Down/Up scroll the `-Sy` retry explanation without closing the dialog.
+///
+/// Inputs:
+/// - `ConfirmSyncRetry` at scroll 0 receiving `j`, `Down`, `k`, then `Up` twice.
+///
+/// Output:
+/// - Scroll goes 1, 2, 1, 0 and stays 0 at the top; no `-Sy` refresh is approved.
+///
+/// Details:
+/// - The renderer clamps the upper end; the handler only saturates at zero.
+fn confirm_sync_retry_scroll_keys() {
+    let (add_tx, _add_rx) = mpsc::unbounded_channel::<PackageItem>();
+    let mut app = new_app();
+    app.modal = sync_retry_modal();
+    for (code, expected) in [
+        (KeyCode::Char('j'), 1),
+        (KeyCode::Down, 2),
+        (KeyCode::Char('k'), 1),
+        (KeyCode::Up, 0),
+        (KeyCode::Up, 0),
+    ] {
+        assert!(handle_modal_key(
+            key_event(code, KeyModifiers::empty()),
+            &mut app,
+            &add_tx
+        ));
+        let crate::state::Modal::ConfirmSyncRetry { scroll, .. } = &app.modal else {
+            panic!(
+                "expected ConfirmSyncRetry after {code:?}, got {:?}",
+                app.modal
+            );
+        };
+        assert_eq!(*scroll, expected, "after {code:?}");
+    }
+    assert!(app.pending_install_sync_refresh.is_none());
+}

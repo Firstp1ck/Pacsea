@@ -17,6 +17,10 @@ mod guardrails;
 mod install;
 mod modals;
 mod mouse;
+/// `pane_next` focus cycle that skips empty panes.
+mod pane_cycle;
+/// Bracketed-paste routing to focused text fields.
+mod paste;
 /// Optional Pi Scan workspace input handling.
 pub mod pi_scan;
 mod preflight;
@@ -103,6 +107,10 @@ pub fn spawn_downgrade_in_terminal(app: &mut AppState, items: &[PackageItem]) ->
             "if (command -v downgrade >/dev/null 2>&1) || pacman -Qi downgrade >/dev/null 2>&1; then {downgrade_cmd}; else echo 'downgrade tool not found. Install \"downgrade\" package.'; fi"
         )
     };
+
+    if crate::events::utils::refuse_without_terminal(app) {
+        return true;
+    }
 
     app.downgrade_list.clear();
     app.downgrade_list_names.clear();
@@ -368,6 +376,12 @@ pub fn handle_event_with_pkgbuild_checks(
         return false;
     }
 
+    // Bracketed paste: insert as text into a focused field, never as keys (A.3).
+    if let CEvent::Paste(text) = ev {
+        paste::handle_paste(text, app, query_tx);
+        return false;
+    }
+
     // Mouse handling delegated
     if let CEvent::Mouse(m) = ev {
         return mouse::handle_mouse_event_with_pkgbuild_checks(
@@ -430,6 +444,47 @@ mod tests {
             ""
         );
         assert!(matches!(app.modal, crate::state::Modal::ClosingPiScan));
+    }
+
+    /// What: A bracketed paste reaches the search box as text through the dispatcher.
+    ///
+    /// Inputs:
+    /// - Search insert mode with query `nano`; `Event::Paste("zz\n")`.
+    ///
+    /// Output:
+    /// - Query `nanozz`, no modal opened, no exit requested.
+    ///
+    /// Details:
+    /// - Regression test for A.3: paste events were dropped, and without
+    ///   bracketed paste the newline opened the install preflight.
+    #[test]
+    fn paste_event_is_inserted_as_text() {
+        let mut app = AppState {
+            focus: Focus::Search,
+            search_normal_mode: false,
+            input: "nano".into(),
+            ..AppState::default()
+        };
+        let (qtx, _qrx) = mpsc::unbounded_channel();
+        let (dtx, _drx) = mpsc::unbounded_channel();
+        let (ptx, _prx) = mpsc::unbounded_channel();
+        let (atx, _arx) = mpsc::unbounded_channel();
+        let (pkgb_tx, _pkgb_rx) = mpsc::unbounded_channel();
+        let (comments_tx, _comments_rx) = mpsc::unbounded_channel();
+        let (pkgb_check_tx, _pkgb_check_rx) = mpsc::unbounded_channel();
+        assert!(!handle_event_with_pkgbuild_checks(
+            &CEvent::Paste("zz\n".into()),
+            &mut app,
+            &qtx,
+            &dtx,
+            &ptx,
+            &atx,
+            &pkgb_tx,
+            &comments_tx,
+            &pkgb_check_tx,
+        ));
+        assert_eq!(app.input, "nanozz");
+        assert!(matches!(app.modal, crate::state::Modal::None));
     }
 
     /// Only plain x and shifted X retain a pending scan cancellation through global routing.
@@ -1034,5 +1089,66 @@ mod tests {
             }
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    /// What: Without a terminal emulator, a downgrade keeps its queued packages.
+    ///
+    /// Inputs:
+    /// - `PATH` with only a fake `sudo`; one package in the downgrade list.
+    ///
+    /// Output:
+    /// - The downgrade list still holds the package and the "no terminal" toast shows.
+    ///
+    /// Details:
+    /// - Regression test for the Sol review of A.11: nothing runs without a terminal, but
+    ///   the queue used to be cleared anyway.
+    fn downgrade_without_terminal_keeps_queue() {
+        let _guard = crate::global_test_mutex_lock();
+        let dir = std::env::temp_dir().join(format!(
+            "pacsea_test_downgrade_no_term_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("System time is before UNIX epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("create test directory");
+        std::os::unix::fs::symlink("/usr/bin/true", dir.join("sudo")).expect("link sudo");
+        let orig_path = std::env::var_os("PATH");
+        unsafe {
+            std::env::set_var("PATH", dir.display().to_string());
+            std::env::set_var("PACSEA_TEST_OUT", dir.join("unused").display().to_string());
+        }
+        let item = PackageItem {
+            name: "nano".to_string(),
+            version: "1".to_string(),
+            description: String::new(),
+            source: crate::state::Source::Official {
+                repo: "core".to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        };
+        let mut app = AppState {
+            downgrade_list: vec![item.clone()],
+            ..AppState::default()
+        };
+        let handled = super::spawn_downgrade_in_terminal(&mut app, &[item]);
+        unsafe {
+            if let Some(v) = orig_path {
+                std::env::set_var("PATH", v);
+            } else {
+                std::env::remove_var("PATH");
+            }
+            std::env::remove_var("PACSEA_TEST_OUT");
+        }
+        let _ = crate::install::take_no_terminal_notice();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(handled);
+        assert_eq!(app.downgrade_list.len(), 1, "queue was cleared");
+        assert!(app.toast_message.is_some(), "missing no-terminal toast");
     }
 }

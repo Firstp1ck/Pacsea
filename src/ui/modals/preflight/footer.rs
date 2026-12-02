@@ -45,9 +45,11 @@ pub fn render_footer(
 
     // Render keybinds pane at the bottom
     // Check if any AUR packages are present for scanning
-    let has_aur = items
-        .iter()
-        .any(|p| matches!(p.source, crate::state::Source::Aur));
+    // AUR scans inspect sources before an install; they do not apply to removals (A.22).
+    let has_aur = !matches!(action, PreflightAction::Remove)
+        && items
+            .iter()
+            .any(|p| matches!(p.source, crate::state::Source::Aur));
 
     // Build footer hint based on current tab
     let mut scan_hint = match tab {

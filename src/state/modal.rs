@@ -92,6 +92,27 @@ pub struct RepositoriesModalResume {
     pub scroll: u16,
 }
 
+/// What: Repository follow-up steps that belong to a finished, hidden operation window (B.4).
+///
+/// Inputs:
+/// - Moved out of `AppState::pending_repo_apply_overlap_check` and
+///   `AppState::pending_repositories_modal_resume` when the operation finishes while hidden.
+///
+/// Output:
+/// - Moved back when `keybind_show_operation` shows the window again; dropped with the window
+///   when a new operation replaces it.
+///
+/// Details:
+/// - Parking them lets a new repository apply set its own steps in the live fields without
+///   the replaced window's steps being mistaken for them, or the other way round.
+#[derive(Debug, Clone)]
+pub struct HiddenRepoApplyFollowUps {
+    /// Parked foreign overlap check of the hidden repository apply.
+    pub overlap_check: Option<RepoOverlapApplyPending>,
+    /// Parked "reopen Repositories" step of the hidden repository apply.
+    pub repositories_resume: Option<RepositoriesModalResume>,
+}
+
 /// What: Step state for the post-apply foreign vs sync overlap workflow.
 ///
 /// Inputs:
@@ -853,6 +874,18 @@ pub enum Modal {
         items: Vec<PackageItem>,
         /// Whether this is a dry-run operation.
         dry_run: bool,
+    },
+    /// Choice offered after `pacman -S` failed on a stale sync database (A.6): full system
+    /// update, `pacman -Sy` retry, or cancel.
+    ConfirmSyncRetry {
+        /// Packages of the failed install.
+        items: Vec<PackageItem>,
+        /// Preflight header chips reused by the retry.
+        header_chips: PreflightHeaderChips,
+        /// Explanation with the pacman error line and the partial-upgrade warning.
+        message: String,
+        /// Vertical offset of the explanation in wrapped rows; the keys row never scrolls.
+        scroll: u16,
     },
     /// Confirmation dialog for continuing AUR update after pacman failed.
     ConfirmAurUpdate {

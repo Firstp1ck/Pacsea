@@ -9,8 +9,8 @@ use std::{
 use crate::sources::VoteAction;
 use crate::state::config_editor::ConfigEditorState;
 use crate::state::modal::{
-    CascadeMode, Modal, PreflightAction, RepoOverlapApplyPending, RepositoriesModalResume,
-    ServiceImpact,
+    CascadeMode, HiddenRepoApplyFollowUps, Modal, PreflightAction, RepoOverlapApplyPending,
+    RepositoriesModalResume, ServiceImpact,
 };
 use crate::state::types::{
     AppMode, ArchStatusColor, Focus, InstalledPackagesMode, NewsFeedItem, NewsReadFilter,
@@ -170,6 +170,9 @@ pub struct AppState {
     pub latest_query_id: u64,
     /// Next query identifier to allocate.
     pub next_query_id: u64,
+    /// Identifier of the query whose results are in `results` (A.9). Differs from
+    /// `latest_query_id` while the newest query's results have not arrived yet.
+    pub displayed_query_id: u64,
     // Search result cache
     /// Cached search query text (None if cache is empty or invalid).
     pub search_cache_query: Option<String>,
@@ -438,6 +441,11 @@ pub struct AppState {
     pub faillock_lockout_until: Option<std::time::SystemTime>,
     /// Remaining lockout time in minutes (if locked).
     pub faillock_remaining_minutes: Option<u32>,
+    /// Whether faillock was read for the password prompt currently shown (B.9).
+    pub password_prompt_faillock_checked: bool,
+    /// Pre-typing lock warning for the password prompt currently shown; `None` when no
+    /// lock is close or the faillock state is unknown.
+    pub password_prompt_faillock_warning: Option<crate::logic::faillock::FaillockAttemptWarning>,
 
     // Clickable PKGBUILD button rectangle and viewer state
     /// Rectangle of the clickable "Show PKGBUILD" in terminal cell coordinates.
@@ -519,6 +527,33 @@ pub struct AppState {
     pub toast_message: Option<String>,
     /// Deadline (Instant) after which the toast is automatically hidden.
     pub toast_expires_at: Option<Instant>,
+    /// Whether a privileged operation (install, remove, update, custom command) is running in
+    /// the PTY executor. Set when the request is sent; cleared on `Finished` or `Error`,
+    /// even while the progress modal is hidden.
+    pub executor_running: bool,
+    /// Operation window hidden while its operation ran (B.4): the `PreflightExec` progress modal,
+    /// or the follow-up dialog its completion opened while another modal was shown. Executor
+    /// output keeps updating it; `keybind_show_operation` shows it again. Cleared when that
+    /// window is dismissed after the operation ended or a new operation starts.
+    pub hidden_operation_modal: Option<Modal>,
+    /// Repository follow-up steps of the hidden window's operation, parked when it finished
+    /// while hidden (B.4). Restored when the window is shown again, dropped with the window.
+    pub hidden_operation_repo_follow_ups: Option<HiddenRepoApplyFollowUps>,
+    /// Exit result of the last executor operation (B.4): `Some(true)` for a successful exit,
+    /// `Some(false)` for a non-zero exit or an executor error, `None` while one runs or before
+    /// the first one finished. Drives the success/failure mark on the top-bar indicator for a
+    /// hidden finished window.
+    pub last_operation_success: Option<bool>,
+    /// Deadline for a second exit chord that quits while an operation is running (A.7).
+    pub exit_confirm_deadline: Option<Instant>,
+    /// Deadline for a second proceed press that installs despite known package conflicts (B.14).
+    pub preflight_conflict_confirm_deadline: Option<Instant>,
+    /// Whether the executor request in flight may be retried with `pacman -Sy` if it fails
+    /// on a stale sync database (A.6). Set when the request is sent.
+    pub executor_install_sync_retry_eligible: bool,
+    /// Install targets for which the user approved a `pacman -Sy` retry (A.6). Taken by the
+    /// next install start; applies only when that install has exactly these targets.
+    pub pending_install_sync_refresh: Option<Vec<String>>,
 
     // User settings loaded at startup
     /// Left pane width percentage.
@@ -694,6 +729,9 @@ pub struct AppState {
     pub package_marker: crate::theme::PackageMarker,
 
     // Results filters UI
+    /// Whether the last AUR search failed before the AUR answered; marks the AUR filter
+    /// chip as offline until the next AUR answer (B.13).
+    pub aur_search_offline: bool,
     /// Whether to include AUR packages in the Results view.
     pub results_filter_show_aur: bool,
     /// Whether to include packages from the `core` repo in the Results view.

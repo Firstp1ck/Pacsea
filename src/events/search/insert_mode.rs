@@ -5,9 +5,9 @@ use crate::sources::VoteAction;
 use crate::state::{AppState, PackageItem, QueryInput};
 
 use super::super::utils::matches_any;
-use super::helpers::{handle_shift_keybinds, navigate_pane};
+use super::helpers::{enter_blocked_by_stale_results, handle_shift_keybinds, navigate_pane};
 use super::preflight_helpers::open_preflight_modal;
-use crate::events::utils::{char_count, move_sel_cached_with_vote_state, refresh_install_details};
+use crate::events::utils::{char_count, move_sel_cached_with_vote_state};
 use crate::logic::send_query;
 
 /// What: Handle character input in insert mode.
@@ -20,15 +20,34 @@ use crate::logic::send_query;
 /// Output: None (modifies app state in place).
 ///
 /// Details:
-/// - Handles both News mode and normal search mode.
-/// - Updates input, caret position, and triggers search queries.
+/// - Delegates to [`insert_text`] with the single character.
 fn handle_character_input(
     ch: char,
     app: &mut AppState,
     query_tx: &mpsc::UnboundedSender<QueryInput>,
 ) {
+    insert_text(ch.encode_utf8(&mut [0; 4]), app, query_tx);
+}
+
+/// What: Append text to the active search input.
+///
+/// Inputs:
+/// - `text`: Text to append (one typed character or a sanitized paste).
+/// - `app`: Mutable application state.
+/// - `query_tx`: Channel to send debounced search queries.
+///
+/// Output: None (modifies app state in place).
+///
+/// Details:
+/// - Handles both News mode and normal search mode.
+/// - Updates input and caret, then refreshes results or sends one query.
+pub(in crate::events) fn insert_text(
+    text: &str,
+    app: &mut AppState,
+    query_tx: &mpsc::UnboundedSender<QueryInput>,
+) {
     if matches!(app.app_mode, crate::state::types::AppMode::News) {
-        app.news_search_input.push(ch);
+        app.news_search_input.push_str(text);
         app.last_input_change = std::time::Instant::now();
         app.last_saved_value = None;
         let caret = char_count(&app.news_search_input);
@@ -36,7 +55,7 @@ fn handle_character_input(
         app.news_search_select_anchor = None;
         app.refresh_news_results();
     } else {
-        app.input.push(ch);
+        app.input.push_str(text);
         app.last_input_change = std::time::Instant::now();
         app.last_saved_value = None;
         app.search_caret = char_count(&app.input);
@@ -251,7 +270,9 @@ pub fn handle_insert_mode(
     }
 
     match (ke.code, ke.modifiers) {
-        (KeyCode::Char('c'), KeyModifiers::CONTROL) => return true,
+        (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
+            return crate::events::global::request_exit(app);
+        }
         (c, m)
             if {
                 let km = &app.keymap;
@@ -261,21 +282,7 @@ pub fn handle_insert_mode(
             if matches!(app.app_mode, crate::state::types::AppMode::News) {
                 app.focus = crate::state::Focus::Install;
             } else {
-                // Desired cycle: Recent -> Search -> Downgrade -> Remove -> Recent
-                if app.installed_only_mode {
-                    app.right_pane_focus = crate::state::RightPaneFocus::Downgrade;
-                    if app.downgrade_state.selected().is_none() && !app.downgrade_list.is_empty() {
-                        app.downgrade_state.select(Some(0));
-                    }
-                    app.focus = crate::state::Focus::Install;
-                    crate::events::utils::refresh_downgrade_details(app, details_tx);
-                } else {
-                    if app.install_state.selected().is_none() && !app.install_list.is_empty() {
-                        app.install_state.select(Some(0));
-                    }
-                    app.focus = crate::state::Focus::Install;
-                    refresh_install_details(app, details_tx);
-                }
+                crate::events::pane_cycle::focus_next_non_empty_pane(app, details_tx, preview_tx);
             }
         }
         (KeyCode::Right, _) => {
@@ -313,6 +320,9 @@ pub fn handle_insert_mode(
                 tracing::debug!(
                     "[InsertMode] Enter with Ctrl detected, ignoring (likely Ctrl+M interpreted as Enter)"
                 );
+                return false;
+            }
+            if enter_blocked_by_stale_results(app) {
                 return false;
             }
             if let Some(item) = app.results.get(app.selected).cloned() {

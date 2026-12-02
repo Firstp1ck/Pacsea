@@ -20,6 +20,8 @@ mod scan;
 mod shell;
 /// Single package installation.
 mod single;
+/// `pacman -Sy` retry offer after a stale-database install failure.
+pub mod sync_retry;
 /// Utility functions for install operations.
 mod utils;
 
@@ -93,7 +95,9 @@ pub use executor::{
     build_install_command_for_executor, build_remove_command_for_executor,
     build_update_command_for_executor,
 };
-pub use shell::spawn_shell_commands_in_terminal;
+pub use shell::{
+    spawn_shell_commands_in_terminal, take_no_terminal_notice, terminal_emulator_available,
+};
 pub use single::spawn_install;
 #[cfg(not(target_os = "windows"))]
 pub use utils::editor_open_config_command;

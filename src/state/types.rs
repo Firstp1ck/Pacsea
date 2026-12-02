@@ -106,6 +106,69 @@ impl SecureString {
         self.0.remove(idx)
     }
 
+    /// What: Number of characters in the wrapped secret.
+    ///
+    /// Inputs:
+    /// - `self`: Borrowed secure string instance.
+    ///
+    /// Output:
+    /// - Count of Unicode scalar values.
+    ///
+    /// Details:
+    /// - Text cursors count characters; use this instead of [`Self::len`] (bytes) for them.
+    #[must_use]
+    pub fn char_len(&self) -> usize {
+        self.0.chars().count()
+    }
+
+    /// What: Byte offset of a character index, clamped to the end.
+    ///
+    /// Inputs:
+    /// - `char_idx`: Character position.
+    ///
+    /// Output:
+    /// - Byte offset on a UTF-8 boundary.
+    ///
+    /// Details:
+    /// - Indexes past the end map to the byte length.
+    fn byte_offset(&self, char_idx: usize) -> usize {
+        self.0
+            .char_indices()
+            .nth(char_idx)
+            .map_or(self.0.len(), |(offset, _)| offset)
+    }
+
+    /// What: Insert a character at a character index.
+    ///
+    /// Inputs:
+    /// - `char_idx`: Character position; past the end appends.
+    /// - `ch`: Character to insert.
+    ///
+    /// Output:
+    /// - Mutates the wrapped secret in place.
+    ///
+    /// Details:
+    /// - Never panics, unlike the byte-indexed [`Self::insert`].
+    pub fn insert_char(&mut self, char_idx: usize, ch: char) {
+        let offset = self.byte_offset(char_idx);
+        self.0.insert(offset, ch);
+    }
+
+    /// What: Remove the character at a character index.
+    ///
+    /// Inputs:
+    /// - `char_idx`: Character position.
+    ///
+    /// Output:
+    /// - The removed character, or `None` when the index is past the end.
+    ///
+    /// Details:
+    /// - Never panics, unlike the byte-indexed [`Self::remove`].
+    pub fn remove_char(&mut self, char_idx: usize) -> Option<char> {
+        let (offset, _) = self.0.char_indices().nth(char_idx)?;
+        Some(self.0.remove(offset))
+    }
+
     /// What: Append a character to the wrapped secret.
     ///
     /// Inputs:
@@ -490,6 +553,24 @@ pub struct QueryInput {
     pub fuzzy: bool,
 }
 
+/// What: Outcome of the AUR search behind one [`SearchResults`] message.
+///
+/// Details:
+/// - Drives the "AUR offline" marker on the AUR filter chip (B.13): `Unreachable` sets it,
+///   `Answered` clears it, `NotQueried` leaves it as it was.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AurSearchStatus {
+    /// The message carries no AUR answer: official rows sent ahead of the AUR reply, an
+    /// empty query, or a query outside the AUR RPC limits that was never sent.
+    #[default]
+    NotQueried,
+    /// The AUR answered, with rows or with an RPC rejection of the query.
+    Answered,
+    /// The request failed before the AUR answered (network error, timeout, rate limit, or an
+    /// unreadable response).
+    Unreachable,
+}
+
 /// Results corresponding to a prior [`QueryInput`].
 #[derive(Clone, Debug)]
 pub struct SearchResults {
@@ -497,6 +578,8 @@ pub struct SearchResults {
     pub id: u64,
     /// Matching packages in rank order.
     pub items: Vec<PackageItem>,
+    /// Whether this message reflects an AUR answer, a failed AUR request, or neither.
+    pub aur_status: AurSearchStatus,
 }
 
 /// What: Request payload to run PKGBUILD static checks.

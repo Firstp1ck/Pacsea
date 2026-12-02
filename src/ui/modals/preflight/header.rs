@@ -571,6 +571,8 @@ pub struct TabHeaderContext<'a> {
     pub current_tab: PreflightTab,
     /// Header chip metrics.
     pub header_chips: &'a PreflightHeaderChips,
+    /// Preflight action (install, remove, downgrade).
+    pub action: crate::state::PreflightAction,
     /// Package items being analyzed.
     pub items: &'a [crate::state::PackageItem],
     /// Preflight summary data, if available.
@@ -639,7 +641,7 @@ pub fn render_tab_header(ctx: &mut TabHeaderContext<'_>) -> (Line<'static>, Line
     // Extract rectangle storage
     store_content_rect(ctx.app, ctx.content_rect);
 
-    let header_chips_line = render_header_chips(ctx.app, ctx.header_chips);
+    let header_chips_line = render_header_chips(ctx.app, ctx.header_chips, ctx.action);
     let tab_header_line = Line::from(tab_spans);
 
     (header_chips_line, tab_header_line)

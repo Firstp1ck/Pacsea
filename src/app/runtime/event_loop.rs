@@ -652,20 +652,7 @@ async fn process_channel_messages(app: &mut AppState, channels: &mut Channels) -
             false
         }
         Some(msg) = channels.net_err_rx.recv() => {
-            tracing::warn!(error = %msg, "Network error received");
-            #[cfg(not(windows))]
-            {
-                // Package-details-unavailable errors are expected when scrolling with flaky
-                // network or circuit breaker; do not show a modal for each failed package.
-                let is_details_unavailable = msg.starts_with("Official package details unavailable for")
-                    || msg.starts_with("AUR package details unavailable for");
-                if !is_details_unavailable {
-                    app.modal = crate::state::Modal::Alert {
-                        message: msg,
-                    };
-                }
-            }
-            // On Windows, only log (no popup)
+            handle_network_error(app, msg);
             false
         }
         Some(()) = channels.tick_rx.recv() => {
@@ -3305,7 +3292,65 @@ fn handle_downgrade_success(app: &mut AppState, items: &[crate::state::PackageIt
 /// Maximum executor output lines kept in the `PreflightExec` modal, bounding memory for long runs.
 const PREFLIGHT_EXEC_LOG_LINE_LIMIT: usize = 1000;
 
-/// What: Handle executor output and update UI state accordingly.
+/// What: Handle executor output whether the progress window is shown or hidden.
+///
+/// Inputs:
+/// - `app`: Mutable application state
+/// - `output`: Executor output to process
+///
+/// Output:
+/// - None (modifies app state in place)
+///
+/// Details:
+/// - B.4: while the `PreflightExec` window is hidden it is swapped into view for the update and
+///   hidden again afterwards, so one code path buffers output (same line cap) and runs the
+///   completion steps either way.
+/// - When completion opens a follow-up dialog (stale-db `-Sy` retry, AUR update prompt) and no
+///   other modal is shown, the dialog stays visible, as with a shown window. When the user is
+///   in another modal, the dialog is hidden in its place and `keybind_show_operation` shows it.
+/// - A window that stays hidden after its operation ended takes the repository follow-up steps
+///   with it ([`AppState::park_hidden_operation_repo_follow_ups`]).
+fn handle_executor_output(app: &mut AppState, output: crate::install::ExecutorOutput) {
+    let modal_shown_instead = show_hidden_exec_modal_for_output(app);
+    apply_executor_output(app, output);
+    if let Some(other_modal) = modal_shown_instead {
+        if matches!(other_modal, crate::state::Modal::None)
+            && !matches!(app.modal, crate::state::Modal::PreflightExec { .. })
+        {
+            return;
+        }
+        app.hidden_operation_modal = Some(std::mem::replace(&mut app.modal, other_modal));
+        if !app.executor_running {
+            app.park_hidden_operation_repo_follow_ups();
+        }
+    }
+}
+
+/// What: Bring a hidden `PreflightExec` window into `app.modal` so output can update it.
+///
+/// Inputs:
+/// - `app`: Mutable application state.
+///
+/// Output:
+/// - `Some(modal)` that was shown before the swap (to restore afterwards); `None` when no swap
+///   happened (the window is already shown, or nothing is hidden).
+///
+/// Details:
+/// - Only a hidden `PreflightExec` is swapped; a hidden follow-up dialog needs no output.
+fn show_hidden_exec_modal_for_output(app: &mut AppState) -> Option<crate::state::Modal> {
+    if matches!(app.modal, crate::state::Modal::PreflightExec { .. })
+        || !matches!(
+            app.hidden_operation_modal,
+            Some(crate::state::Modal::PreflightExec { .. })
+        )
+    {
+        return None;
+    }
+    let hidden = app.hidden_operation_modal.take()?;
+    Some(std::mem::replace(&mut app.modal, hidden))
+}
+
+/// What: Apply executor output to the shown `PreflightExec` modal and update UI state.
 ///
 /// Inputs:
 /// - `app`: Mutable application state
@@ -3320,7 +3365,7 @@ const PREFLIGHT_EXEC_LOG_LINE_LIMIT: usize = 1000;
 /// - Handles success/failure cases for Install, Remove, and Downgrade actions
 /// - Shows confirmation popup for AUR update when pacman fails
 #[allow(clippy::too_many_lines)] // Function handles multiple executor output types and modal transitions (function has 187 lines)
-fn handle_executor_output(app: &mut AppState, output: crate::install::ExecutorOutput) {
+fn apply_executor_output(app: &mut AppState, output: crate::install::ExecutorOutput) {
     // Log what we received (at trace level to avoid spam)
     match &output {
         crate::install::ExecutorOutput::Line(line) => {
@@ -3350,6 +3395,26 @@ fn handle_executor_output(app: &mut AppState, output: crate::install::ExecutorOu
             tracing::warn!("[EventLoop] Received executor Error: {}", err);
         }
     }
+    // Clear before the modal check: output arriving while the progress modal is hidden must
+    // still end the "operation running" state that gates quitting (A.7).
+    let sync_retry_eligible = if matches!(
+        output,
+        crate::install::ExecutorOutput::Finished { .. } | crate::install::ExecutorOutput::Error(_)
+    ) {
+        app.executor_running = false;
+        app.exit_confirm_deadline = None;
+        app.last_operation_success = Some(matches!(
+            output,
+            crate::install::ExecutorOutput::Finished { success: true, .. }
+        ));
+        std::mem::take(&mut app.executor_install_sync_retry_eligible)
+    } else {
+        false
+    };
+    let failed = matches!(
+        output,
+        crate::install::ExecutorOutput::Finished { success: false, .. }
+    );
 
     if let crate::state::Modal::PreflightExec {
         ref mut log_lines,
@@ -3434,7 +3499,7 @@ fn handle_executor_output(app: &mut AppState, output: crate::install::ExecutorOu
                         }
                     }
                 } else {
-                    log_lines.push(format!("Execution failed (exit code: {exit_code:?})"));
+                    log_lines.push(execution_failed_line(exit_code));
 
                     // If this was a system update (empty items) and AUR update is pending, show confirmation
                     if items.is_empty() && app.pending_aur_update_command.is_some() {
@@ -3512,6 +3577,52 @@ fn handle_executor_output(app: &mut AppState, output: crate::install::ExecutorOu
             std::mem::discriminant(&app.modal)
         );
     }
+    if failed && sync_retry_eligible {
+        offer_sync_retry(app);
+    }
+}
+
+/// What: Replace a failed install's progress modal with the `-Sy` retry choice (A.6).
+///
+/// Inputs:
+/// - `app`: Application state whose modal shows the failed install.
+///
+/// Output:
+/// - Opens `Modal::ConfirmSyncRetry` when the output shows a stale sync database; otherwise
+///   leaves the progress modal with its failure line unchanged.
+///
+/// Details:
+/// - Callers only invoke this for a failed, retry-eligible install request.
+/// - Other failures (for example a declined conflict removal) cannot be fixed by `-Sy`, so
+///   they get no retry offer.
+fn offer_sync_retry(app: &mut AppState) {
+    let crate::state::Modal::PreflightExec {
+        items,
+        action: crate::state::PreflightAction::Install,
+        log_lines,
+        header_chips,
+        ..
+    } = &app.modal
+    else {
+        return;
+    };
+    let Some(failure_line) = crate::install::sync_retry::stale_sync_db_failure_line(log_lines)
+    else {
+        return;
+    };
+    let items = items.clone();
+    let header_chips = header_chips.clone();
+    tracing::info!(
+        item_count = items.len(),
+        "[EventLoop] Install failed on a stale sync database; offering -Sy retry"
+    );
+    let message = crate::install::sync_retry::sync_retry_message(app, &failure_line);
+    app.modal = crate::state::Modal::ConfirmSyncRetry {
+        items,
+        header_chips,
+        message,
+        scroll: 0,
+    };
 }
 
 /// What: Trigger startup news fetch using current startup news settings.
@@ -3550,16 +3661,8 @@ fn trigger_startup_news_fetch(channels: &Channels, app: &mut AppState) {
 
     tokio::spawn(async move {
         tracing::info!("on-demand startup news fetch task started");
-        let mut installed_set = installed;
-        if installed_set.is_empty() {
-            crate::index::refresh_installed_cache().await;
-            crate::index::refresh_explicit_cache(crate::state::InstalledPackagesMode::AllExplicit)
-                .await;
-            let refreshed: HashSet<String> = crate::index::explicit_names().into_iter().collect();
-            if !refreshed.is_empty() {
-                installed_set = refreshed;
-            }
-        }
+        let installed_set =
+            crate::app::runtime::workers::news::ensure_installed_set(installed).await;
         let include_pkg_updates =
             prefs.startup_news_show_pkg_updates || prefs.startup_news_show_aur_updates;
         // Use lower limit for startup popup (20) vs main feed (50)
@@ -3765,6 +3868,56 @@ fn prepare_pi_scan_exit_popup(app: &mut AppState) -> bool {
     true
 }
 
+/// What: Build the log line shown when an operation fails.
+///
+/// Inputs:
+/// - `exit_code`: Process exit code, if the process exited normally.
+///
+/// Output:
+/// - `Execution failed (exit code 1)`, or a note that no exit code was reported.
+///
+/// Details:
+/// - Replaces the Rust `Debug` form `Some(1)` the log used to show (A.21).
+fn execution_failed_line(exit_code: Option<i32>) -> String {
+    exit_code.map_or_else(
+        || "Execution failed (no exit code; the process was stopped by a signal)".to_string(),
+        |code| format!("Execution failed (exit code {code})"),
+    )
+}
+
+/// What: Show a network error from a background worker.
+///
+/// Inputs:
+/// - `app`: Application state
+/// - `msg`: User-facing error text
+///
+/// Output:
+/// - None; sets a toast or opens an alert (non-Windows), or only logs (Windows)
+///
+/// Details:
+/// - Package-details errors are expected when scrolling with a flaky network or an open
+///   circuit breaker, so they are only logged.
+/// - AUR search errors become a toast: they arrive for every query while offline, and a
+///   blocking modal per query made searching unusable (A.15). Official results still show.
+/// - Other errors open an alert.
+fn handle_network_error(app: &mut AppState, msg: String) {
+    tracing::warn!(error = %msg, "Network error received");
+    if cfg!(windows) {
+        return;
+    }
+    let is_details_unavailable = msg.starts_with("Official package details unavailable for")
+        || msg.starts_with("AUR package details unavailable for");
+    if is_details_unavailable {
+        return;
+    }
+    if msg.starts_with("AUR search unavailable") {
+        app.toast_message = Some(msg);
+        app.toast_expires_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
+        return;
+    }
+    app.modal = crate::state::Modal::Alert { message: msg };
+}
+
 /// What: Run the main event loop, processing all channel messages and rendering the UI.
 ///
 /// Inputs:
@@ -3792,6 +3945,10 @@ pub async fn run_event_loop(
         }
 
         if let Some(t) = terminal.as_mut() {
+            crate::logic::faillock::sync_password_prompt_warning(app, || {
+                let username = std::env::var("USER").unwrap_or_else(|_| "user".to_string());
+                crate::logic::faillock::check_faillock_status(&username)
+            });
             let _ = t.draw(|f| ui(f, app));
         }
 
@@ -3816,11 +3973,13 @@ mod tests {
     use super::continue_selected_pi_scan_result;
     use super::dispatch_pi_scan_background_toggle;
     use super::dispatch_pi_scan_ui_action;
+    use super::execution_failed_line;
     use super::finish_pi_scan_continuation;
     use super::handle_aur_vote_response;
     use super::handle_aur_vote_state_response;
     use super::handle_executor_output;
     use super::handle_index_notification;
+    use super::handle_network_error;
     use super::handle_news_content;
     use super::handle_updates_list;
     use super::install_pi_scan_owner;
@@ -6766,5 +6925,640 @@ mod tests {
         assert_eq!(log_lines.len(), super::PREFLIGHT_EXEC_LOG_LINE_LIMIT);
         assert_eq!(log_lines.first().map(String::as_str), Some("line 1"));
         assert_eq!(log_lines.last().map(String::as_str), Some("line 1000"));
+    }
+
+    /// What: Executor completion clears the running flag even with the modal hidden.
+    ///
+    /// Inputs:
+    /// - `executor_running = true`, no modal; `Finished` and `Error` outputs.
+    ///
+    /// Output:
+    /// - The flag and any pending exit confirmation are cleared.
+    ///
+    /// Details:
+    /// - Otherwise quitting would keep asking for confirmation after the operation ended (A.7).
+    #[test]
+    fn executor_completion_clears_running_flag_without_modal() {
+        for output in [
+            crate::install::ExecutorOutput::Finished {
+                success: true,
+                exit_code: Some(0),
+                failed_command: None,
+            },
+            crate::install::ExecutorOutput::Error("boom".into()),
+        ] {
+            let mut app = AppState {
+                executor_running: true,
+                exit_confirm_deadline: Some(std::time::Instant::now()),
+                ..AppState::default()
+            };
+            handle_executor_output(&mut app, output);
+            assert!(!app.executor_running);
+            assert!(app.exit_confirm_deadline.is_none());
+        }
+    }
+
+    /// What: Build a running install `PreflightExec` modal for one official package.
+    ///
+    /// Inputs:
+    /// - `log_lines`: pacman output already shown in the modal.
+    ///
+    /// Output:
+    /// - `AppState` with en-US texts, the modal, the running flag and the `-Sy` retry
+    ///   eligibility set.
+    ///
+    /// Details:
+    /// - Mirrors the state after `send_pending_executor_request` sent a plain `-S` install.
+    fn failing_install_app(log_lines: Vec<String>) -> AppState {
+        let item = crate::state::PackageItem {
+            name: "bat".into(),
+            version: "0.26.1-3".into(),
+            description: String::new(),
+            source: crate::state::Source::Official {
+                repo: "extra".into(),
+                arch: "x86_64".into(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        };
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let translations = crate::i18n::load_locale_file("en-US", &dir).expect("en-US loads");
+        AppState {
+            translations: translations.clone(),
+            translations_fallback: translations,
+            modal: crate::state::Modal::PreflightExec {
+                items: vec![item],
+                action: crate::state::PreflightAction::Install,
+                tab: crate::state::PreflightTab::Summary,
+                verbose: false,
+                log_lines,
+                abortable: false,
+                header_chips: crate::state::modal::PreflightHeaderChips::default(),
+                success: None,
+            },
+            executor_running: true,
+            executor_install_sync_retry_eligible: true,
+            ..AppState::default()
+        }
+    }
+
+    /// What: A plain `-S` install that failed on a stale database offers the `-Sy` retry (A.6).
+    ///
+    /// Inputs:
+    /// - Failing install whose output has a 404 download error; the same with a conflict
+    ///   error; the 404 case with retry eligibility off.
+    ///
+    /// Output:
+    /// - Only the first opens `ConfirmSyncRetry` carrying the package and the pacman error line.
+    ///
+    /// Details:
+    /// - Eligibility is cleared after every completion so a later failure cannot reuse it.
+    #[test]
+    fn stale_db_install_failure_offers_sync_retry() {
+        let failed = || crate::install::ExecutorOutput::Finished {
+            success: false,
+            exit_code: Some(1),
+            failed_command: None,
+        };
+        let error_404 = "error: failed retrieving file 'bat-0.26.1-3-x86_64.pkg.tar.zst' from \
+                         mirror : The requested URL returned error: 404";
+
+        let mut app = failing_install_app(vec![error_404.to_string()]);
+        handle_executor_output(&mut app, failed());
+        let crate::state::Modal::ConfirmSyncRetry { items, message, .. } = &app.modal else {
+            panic!(
+                "expected ConfirmSyncRetry, got {:?}",
+                std::mem::discriminant(&app.modal)
+            );
+        };
+        assert_eq!(items.first().map(|item| item.name.as_str()), Some("bat"));
+        assert!(message.contains(error_404), "{message}");
+        assert!(!app.executor_install_sync_retry_eligible);
+
+        let mut conflict = failing_install_app(vec![
+            "error: unresolvable package conflicts detected".to_string(),
+        ]);
+        handle_executor_output(&mut conflict, failed());
+        assert!(matches!(
+            conflict.modal,
+            crate::state::Modal::PreflightExec { .. }
+        ));
+        assert!(!conflict.executor_install_sync_retry_eligible);
+
+        let mut ineligible = failing_install_app(vec![error_404.to_string()]);
+        ineligible.executor_install_sync_retry_eligible = false;
+        handle_executor_output(&mut ineligible, failed());
+        assert!(matches!(
+            ineligible.modal,
+            crate::state::Modal::PreflightExec { .. }
+        ));
+    }
+
+    /// What: Deliver one key press through the real event dispatcher.
+    ///
+    /// Inputs:
+    /// - `app`: State to mutate.
+    /// - `code`, `mods`: The key and its modifiers.
+    ///
+    /// Output:
+    /// - None; `app` changes as the handlers decide.
+    ///
+    /// Details:
+    /// - Uses throwaway channels; B.4 tests only inspect modal state.
+    fn press_key(
+        app: &mut AppState,
+        code: crossterm::event::KeyCode,
+        mods: crossterm::event::KeyModifiers,
+    ) {
+        let (query_tx, _query_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (details_tx, _details_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (preview_tx, _preview_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (add_tx, _add_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (pkgb_tx, _pkgb_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (comments_tx, _comments_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (pkgb_check_tx, _pkgb_check_rx) = tokio::sync::mpsc::unbounded_channel();
+        let _ = crate::events::handle_event(
+            &crossterm::event::Event::Key(crossterm::event::KeyEvent::new(code, mods)),
+            app,
+            &query_tx,
+            &details_tx,
+            &preview_tx,
+            &add_tx,
+            &pkgb_tx,
+            &comments_tx,
+            &pkgb_check_tx,
+        );
+    }
+
+    /// What: Output keeps buffering while the progress window is hidden, and Ctrl+O reopens it.
+    ///
+    /// Inputs:
+    /// - Running install modal; Esc; more lines than the log cap plus `Finished`; Ctrl+O; Esc.
+    ///
+    /// Output:
+    /// - After Ctrl+O the modal shows the bounded log ending with the completion line and the
+    ///   success flag; Esc on the finished window dismisses it for good.
+    ///
+    /// Details:
+    /// - B.4: hiding used to discard all later output, and nothing reopened the window.
+    #[test]
+    fn hidden_progress_window_keeps_output_and_reopens() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = failing_install_app(vec!["before hide".to_string()]);
+        app.executor_install_sync_retry_eligible = false;
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(matches!(app.modal, crate::state::Modal::None));
+
+        for index in 0..=super::PREFLIGHT_EXEC_LOG_LINE_LIMIT {
+            handle_executor_output(
+                &mut app,
+                crate::install::ExecutorOutput::Line(format!("hidden line {index}")),
+            );
+        }
+        handle_executor_output(
+            &mut app,
+            crate::install::ExecutorOutput::Finished {
+                success: true,
+                exit_code: Some(0),
+                failed_command: None,
+            },
+        );
+        assert!(matches!(app.modal, crate::state::Modal::None));
+
+        press_key(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
+        let crate::state::Modal::PreflightExec {
+            log_lines, success, ..
+        } = &app.modal
+        else {
+            panic!(
+                "Ctrl+O should reopen the progress window, got {:?}",
+                std::mem::discriminant(&app.modal)
+            );
+        };
+        assert_eq!(*success, Some(true));
+        assert!(log_lines.len() <= super::PREFLIGHT_EXEC_LOG_LINE_LIMIT + 2);
+        assert!(log_lines.iter().any(|line| line == "hidden line 1000"));
+        assert_eq!(
+            log_lines.last().map(String::as_str),
+            Some("Installation successfully completed!")
+        );
+
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        press_key(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
+        assert!(
+            !matches!(app.modal, crate::state::Modal::PreflightExec { .. }),
+            "a dismissed result must not reopen"
+        );
+    }
+
+    /// What: A stale-database failure that completes while the window is hidden still offers `-Sy`.
+    ///
+    /// Inputs:
+    /// - Retry-eligible running install; Esc; 404 download error line; failed `Finished`.
+    ///
+    /// Output:
+    /// - `ConfirmSyncRetry` opens, as it does when the window stays visible (A.6).
+    ///
+    /// Details:
+    /// - B.4: the hidden window used to drop the output, so the retry check never saw the error.
+    #[test]
+    fn stale_db_failure_while_hidden_offers_sync_retry() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = failing_install_app(Vec::new());
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        handle_executor_output(
+            &mut app,
+            crate::install::ExecutorOutput::Line(
+                "error: failed retrieving file 'bat-0.26.1-3-x86_64.pkg.tar.zst' from mirror : \
+                 The requested URL returned error: 404"
+                    .to_string(),
+            ),
+        );
+        handle_executor_output(
+            &mut app,
+            crate::install::ExecutorOutput::Finished {
+                success: false,
+                exit_code: Some(1),
+                failed_command: None,
+            },
+        );
+        assert!(
+            matches!(app.modal, crate::state::Modal::ConfirmSyncRetry { .. }),
+            "expected ConfirmSyncRetry, got {:?}",
+            std::mem::discriminant(&app.modal)
+        );
+    }
+
+    /// What: A follow-up dialog that opens while the user is in another modal waits behind it.
+    ///
+    /// Inputs:
+    /// - Retry-eligible install hidden with Esc; Help opened; stale-db failure completes.
+    ///
+    /// Output:
+    /// - Help stays open; after closing it, Ctrl+O shows `ConfirmSyncRetry`.
+    ///
+    /// Details:
+    /// - B.4: completion must not replace a modal the user is working in.
+    #[test]
+    fn retry_dialog_waits_behind_other_modal_until_reopened() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = failing_install_app(vec![
+            "error: failed retrieving file 'bat-0.26.1-3-x86_64.pkg.tar.zst' from mirror : \
+             The requested URL returned error: 404"
+                .to_string(),
+        ]);
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        app.modal = crate::state::Modal::Help;
+        handle_executor_output(
+            &mut app,
+            crate::install::ExecutorOutput::Finished {
+                success: false,
+                exit_code: Some(1),
+                failed_command: None,
+            },
+        );
+        assert!(matches!(app.modal, crate::state::Modal::Help));
+        assert!(matches!(
+            app.hidden_operation_modal,
+            Some(crate::state::Modal::ConfirmSyncRetry { .. })
+        ));
+
+        app.modal = crate::state::Modal::None;
+        press_key(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
+        assert!(matches!(
+            app.modal,
+            crate::state::Modal::ConfirmSyncRetry { .. }
+        ));
+        assert!(app.hidden_operation_modal.is_none());
+    }
+
+    /// What: The executor's exit result is recorded for the hidden-window indicator.
+    ///
+    /// Inputs:
+    /// - Hidden running install finishing with exit 1; then one finishing with exit 0; then
+    ///   an executor `Error`.
+    ///
+    /// Output:
+    /// - `last_operation_success` is `Some(false)`, `Some(true)`, then `Some(false)`.
+    ///
+    /// Details:
+    /// - B.4 follow-up: the top bar must tell success from failure using the real result.
+    #[test]
+    fn hidden_operation_records_exit_result() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let cases = [
+            (
+                crate::install::ExecutorOutput::Finished {
+                    success: false,
+                    exit_code: Some(1),
+                    failed_command: None,
+                },
+                Some(false),
+            ),
+            (
+                crate::install::ExecutorOutput::Finished {
+                    success: true,
+                    exit_code: Some(0),
+                    failed_command: None,
+                },
+                Some(true),
+            ),
+            (
+                crate::install::ExecutorOutput::Error("spawn failed".into()),
+                Some(false),
+            ),
+        ];
+        for (output, expected) in cases {
+            let mut app = failing_install_app(Vec::new());
+            app.executor_install_sync_retry_eligible = false;
+            press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+            handle_executor_output(&mut app, output);
+            assert_eq!(app.last_operation_success, expected);
+            assert!(app.hidden_operation_modal.is_some());
+        }
+    }
+
+    /// What: A repository apply hidden while running keeps its follow-up steps for completion.
+    ///
+    /// Inputs:
+    /// - Running repository-apply window (no items) with a pending overlap check and a pending
+    ///   "reopen Repositories" step; Esc; an Alert opened and closed; successful `Finished`;
+    ///   Ctrl+O; Esc on the finished window.
+    ///
+    /// Output:
+    /// - Both steps survive hiding and the unrelated Alert; Ctrl+O shows the finished window and
+    ///   Esc there reopens the Repositories modal, as it does when the window stayed visible.
+    ///
+    /// Details:
+    /// - B.4 follow-up: hiding used to clear both steps, so they never ran after a hidden apply.
+    #[test]
+    fn hidden_repo_apply_keeps_follow_up_steps_until_finished_window_closes() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = failing_install_app(vec![":: Synchronizing package databases…".into()]);
+        app.executor_install_sync_retry_eligible = false;
+        if let crate::state::Modal::PreflightExec { items, .. } = &mut app.modal {
+            items.clear();
+        }
+        app.pending_repo_apply_overlap_check = Some(crate::state::modal::RepoOverlapApplyPending {
+            repo_section: "chaotic-aur".into(),
+            pre_apply_foreign_snapshot: None,
+        });
+        app.pending_repositories_modal_resume =
+            Some(crate::state::modal::RepositoriesModalResume {
+                section_name: "chaotic-aur".into(),
+                scroll: 0,
+            });
+
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(matches!(app.modal, crate::state::Modal::None));
+        assert!(app.pending_repo_apply_overlap_check.is_some());
+        assert!(app.pending_repositories_modal_resume.is_some());
+
+        app.modal = crate::state::Modal::Alert {
+            message: "unrelated".into(),
+        };
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(
+            matches!(app.modal, crate::state::Modal::None),
+            "closing an unrelated alert must not reopen Repositories mid-operation"
+        );
+        assert!(app.pending_repositories_modal_resume.is_some());
+
+        handle_executor_output(
+            &mut app,
+            crate::install::ExecutorOutput::Finished {
+                success: true,
+                exit_code: Some(0),
+                failed_command: None,
+            },
+        );
+        assert!(matches!(app.modal, crate::state::Modal::None));
+        assert!(
+            app.hidden_operation_repo_follow_ups
+                .as_ref()
+                .is_some_and(
+                    |parked| parked.overlap_check.is_some() && parked.repositories_resume.is_some()
+                )
+        );
+
+        press_key(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
+        assert!(matches!(
+            app.modal,
+            crate::state::Modal::PreflightExec {
+                success: Some(true),
+                ..
+            }
+        ));
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(
+            matches!(app.modal, crate::state::Modal::Repositories { .. }),
+            "expected Repositories, got {:?}",
+            std::mem::discriminant(&app.modal)
+        );
+        assert!(app.pending_repositories_modal_resume.is_none());
+    }
+
+    /// What: A new operation that replaces a hidden repository apply does not inherit its
+    /// follow-up steps.
+    ///
+    /// Inputs:
+    /// - Running repository-apply window (A) with a pending overlap check and a pending
+    ///   "reopen Repositories" step; Esc hides it; it finishes successfully while hidden.
+    /// - A new install window (B) is shown and its request is sent; B finishes; Esc.
+    ///
+    /// Output:
+    /// - Sending B drops A's hidden window together with A's overlap check and reopen step;
+    ///   closing B's finished window leaves no modal instead of reopening Repositories.
+    ///
+    /// Details:
+    /// - B.4 follow-up: replacing the hidden window used to leave A's steps behind, so B's
+    ///   window ran them as if they were its own.
+    #[test]
+    fn new_operation_does_not_inherit_replaced_hidden_repo_apply_follow_ups() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let finished_ok = || crate::install::ExecutorOutput::Finished {
+            success: true,
+            exit_code: Some(0),
+            failed_command: None,
+        };
+        let mut app = failing_install_app(Vec::new());
+        app.executor_install_sync_retry_eligible = false;
+        let crate::state::Modal::PreflightExec { items, .. } = &mut app.modal else {
+            panic!("failing_install_app should show a PreflightExec window");
+        };
+        let install_items = std::mem::take(items);
+        app.pending_repo_apply_overlap_check = Some(crate::state::modal::RepoOverlapApplyPending {
+            repo_section: "chaotic-aur".into(),
+            pre_apply_foreign_snapshot: None,
+        });
+        app.pending_repositories_modal_resume =
+            Some(crate::state::modal::RepositoriesModalResume {
+                section_name: "chaotic-aur".into(),
+                scroll: 0,
+            });
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        handle_executor_output(&mut app, finished_ok());
+        assert!(app.hidden_operation_modal.is_some());
+
+        app.modal = crate::state::Modal::PreflightExec {
+            items: install_items,
+            action: crate::state::PreflightAction::Install,
+            tab: crate::state::PreflightTab::Summary,
+            verbose: false,
+            log_lines: Vec::new(),
+            abortable: false,
+            header_chips: crate::state::modal::PreflightHeaderChips::default(),
+            success: None,
+        };
+        app.pending_executor_request = Some(crate::install::ExecutorRequest::CustomCommand {
+            command: "true".to_string(),
+            password: None,
+            dry_run: true,
+        });
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        super::super::tick_handler::send_pending_executor_request(&mut app, &tx);
+        assert!(rx.try_recv().is_ok(), "operation B was not sent");
+        assert!(app.hidden_operation_modal.is_none());
+        assert!(
+            app.pending_repo_apply_overlap_check.is_none(),
+            "operation B inherited the replaced window's overlap check"
+        );
+
+        handle_executor_output(&mut app, finished_ok());
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(
+            matches!(app.modal, crate::state::Modal::None),
+            "closing B's window must not reopen Repositories, got {:?}",
+            std::mem::discriminant(&app.modal)
+        );
+        assert!(app.pending_repositories_modal_resume.is_none());
+    }
+
+    /// What: A new repository apply that replaces a hidden one keeps its own follow-up steps.
+    ///
+    /// Inputs:
+    /// - Repository apply A for `chaotic-aur` hidden and finished successfully; a new apply B
+    ///   for `endeavouros` sets its overlap check and reopen step, shows its window and sends.
+    ///
+    /// Output:
+    /// - A's parked steps are dropped; the live steps are still B's (`endeavouros`).
+    ///
+    /// Details:
+    /// - B.4: B sets its steps before its request is sent, so dropping A's steps must not touch
+    ///   the live fields.
+    #[test]
+    fn new_repo_apply_keeps_own_follow_ups_when_replacing_hidden_repo_apply() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let repo_steps = |app: &mut AppState, section: &str| {
+            app.pending_repo_apply_overlap_check =
+                Some(crate::state::modal::RepoOverlapApplyPending {
+                    repo_section: section.into(),
+                    pre_apply_foreign_snapshot: None,
+                });
+            app.pending_repositories_modal_resume =
+                Some(crate::state::modal::RepositoriesModalResume {
+                    section_name: section.into(),
+                    scroll: 0,
+                });
+        };
+        let mut app = failing_install_app(Vec::new());
+        app.executor_install_sync_retry_eligible = false;
+        if let crate::state::Modal::PreflightExec { items, .. } = &mut app.modal {
+            items.clear();
+        }
+        repo_steps(&mut app, "chaotic-aur");
+        press_key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        handle_executor_output(
+            &mut app,
+            crate::install::ExecutorOutput::Finished {
+                success: true,
+                exit_code: Some(0),
+                failed_command: None,
+            },
+        );
+
+        repo_steps(&mut app, "endeavouros");
+        app.modal = crate::state::Modal::PreflightExec {
+            items: Vec::new(),
+            action: crate::state::PreflightAction::Install,
+            tab: crate::state::PreflightTab::Summary,
+            verbose: false,
+            log_lines: Vec::new(),
+            abortable: false,
+            header_chips: crate::state::modal::PreflightHeaderChips::default(),
+            success: None,
+        };
+        app.pending_executor_request = Some(crate::install::ExecutorRequest::CustomCommand {
+            command: "true".to_string(),
+            password: None,
+            dry_run: true,
+        });
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        super::super::tick_handler::send_pending_executor_request(&mut app, &tx);
+        assert!(rx.try_recv().is_ok(), "operation B was not sent");
+        assert!(app.hidden_operation_modal.is_none());
+        assert!(app.hidden_operation_repo_follow_ups.is_none());
+        assert_eq!(
+            app.pending_repo_apply_overlap_check
+                .as_ref()
+                .map(|pending| pending.repo_section.as_str()),
+            Some("endeavouros")
+        );
+        assert_eq!(
+            app.pending_repositories_modal_resume
+                .as_ref()
+                .map(|resume| resume.section_name.as_str()),
+            Some("endeavouros")
+        );
+    }
+
+    /// What: An AUR search error is a toast, other network errors stay alerts.
+    ///
+    /// Inputs:
+    /// - `AUR search unavailable: … check the network and retry`, then
+    ///   `Failed to refresh official index: …`.
+    ///
+    /// Output:
+    /// - The first sets a toast and leaves no modal; the second opens an alert.
+    ///
+    /// Details:
+    /// - Regression test for A.15: offline, every query opened a blocking modal.
+    #[cfg(not(windows))]
+    #[test]
+    fn aur_search_error_is_a_toast_not_a_modal() {
+        let mut app = AppState::default();
+        handle_network_error(
+            &mut app,
+            "AUR search unavailable: timeout; check the network and retry".to_string(),
+        );
+        assert!(matches!(app.modal, crate::state::Modal::None));
+        assert!(
+            app.toast_message
+                .as_deref()
+                .is_some_and(|t| t.starts_with("AUR search unavailable"))
+        );
+
+        handle_network_error(&mut app, "Failed to refresh official index: x".to_string());
+        assert!(matches!(app.modal, crate::state::Modal::Alert { .. }));
+    }
+
+    #[test]
+    /// What: Failure lines show a plain exit code, not Rust's `Some(1)`.
+    ///
+    /// Inputs:
+    /// - Exit codes `Some(1)` and `None`.
+    ///
+    /// Output:
+    /// - "Execution failed (exit code 1)" and a signal note.
+    ///
+    /// Details:
+    /// - Regression test for A.21.
+    fn failure_line_shows_plain_exit_code() {
+        assert_eq!(
+            execution_failed_line(Some(1)),
+            "Execution failed (exit code 1)"
+        );
+        assert!(!execution_failed_line(None).contains("None"));
     }
 }

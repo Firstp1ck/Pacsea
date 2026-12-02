@@ -13,49 +13,64 @@ use crate::theme::KeyChord;
 /// - Row count (including padding) reserved for footer content when rendered.
 ///
 /// Details:
-/// - Accounts for baseline GLOBALS + focused pane lines and optionally Search Normal Mode help
-///   while respecting available width in `bottom_container`.
+/// - With the footer shown, counts the word-wrapped rows of the exact lines the footer
+///   renders at the width of `bottom_container` (at least the 3-line baseline).
 pub fn calculate_footer_height(app: &AppState, bottom_container: Rect) -> u16 {
     // Reserve footer height: two GLOBALS lines, the focused pane, and optional Normal Mode help.
     let baseline_lines: u16 = 3;
+    let footer_w = usize::from(bottom_container.width.saturating_sub(2).max(1));
 
-    // Compute adaptive extra rows for Search Normal Mode footer based on available width
-    let km = &app.keymap;
-    let footer_w: u16 = bottom_container.width.saturating_sub(2);
-    let nm_rows: u16 = if matches!(app.focus, Focus::Search) && app.search_normal_mode {
-        // Build the same labels used in the footer
-        let toggle_label = km
-            .search_normal_toggle
-            .first()
-            .map_or_else(|| "Esc".to_string(), KeyChord::label);
-        let insert_label = km
-            .search_normal_insert
-            .first()
-            .map_or_else(|| "i".to_string(), KeyChord::label);
-        let clear_label = km
-            .search_normal_clear
-            .first()
-            .map_or_else(|| "Shift+Del".to_string(), KeyChord::label);
-
-        let line = format!(
-            "Normal Mode (Focused Search Window):  [{toggle_label}/{insert_label}] Insert Mode, [j / k] move, [Ctrl+d / Ctrl+u] page, [{clear_label}] Clear input"
-        );
-        let width = footer_w.max(1);
-        (u16::try_from(line.len())
+    if app.show_keybinds_footer {
+        // Count the rows the wrapped footer really needs; a fixed baseline cut off the
+        // focused pane's line when the GLOBALS lines wrapped (A.23).
+        let rows: usize = super::footer::footer_lines(app, &crate::theme::theme())
+            .iter()
+            .map(|line| crate::ui::pi_scan::wrapped_line_count(line, footer_w))
+            .sum();
+        return u16::try_from(rows)
             .unwrap_or(u16::MAX)
-            .div_ceil(width))
-        .max(1)
-    } else {
-        0
-    };
+            .max(baseline_lines)
+            .saturating_add(2);
+    }
+    normal_mode_rows(app, bottom_container).saturating_add(2)
+}
 
-    // Calculate required keybinds height
-    let base_help_h: u16 = if app.show_keybinds_footer {
-        baseline_lines
-    } else {
-        0
-    };
-    base_help_h.saturating_add(nm_rows).saturating_add(2)
+/// What: Rows taken by the Search Normal Mode help line while the keybind footer is hidden.
+///
+/// Inputs:
+/// - `app`: Application state with keymap, focus, and mode flags
+/// - `bottom_container`: Rect available for the details pane and footer
+///
+/// Output:
+/// - Row count for the help line, or `0` outside Search Normal Mode.
+///
+/// Details:
+/// - Keeps the previous reservation for the hidden-footer case unchanged.
+fn normal_mode_rows(app: &AppState, bottom_container: Rect) -> u16 {
+    if !(matches!(app.focus, Focus::Search) && app.search_normal_mode) {
+        return 0;
+    }
+    let km = &app.keymap;
+    let toggle_label = km
+        .search_normal_toggle
+        .first()
+        .map_or_else(|| "Esc".to_string(), KeyChord::label);
+    let insert_label = km
+        .search_normal_insert
+        .first()
+        .map_or_else(|| "i".to_string(), KeyChord::label);
+    let clear_label = km
+        .search_normal_clear
+        .first()
+        .map_or_else(|| "Shift+Del".to_string(), KeyChord::label);
+    let line = format!(
+        "Normal Mode (Focused Search Window):  [{toggle_label}/{insert_label}] Insert Mode, [j / k] move, [Ctrl+d / Ctrl+u] page, [{clear_label}] Clear input"
+    );
+    let width = bottom_container.width.saturating_sub(2).max(1);
+    u16::try_from(line.len())
+        .unwrap_or(u16::MAX)
+        .div_ceil(width)
+        .max(1)
 }
 
 /// What: Compute layout rectangles for package details, PKGBUILD, comments, and optional footer.

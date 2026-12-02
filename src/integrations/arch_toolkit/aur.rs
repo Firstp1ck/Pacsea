@@ -1,9 +1,72 @@
 //! AUR operations and model conversion through arch-toolkit.
 
 use crate::state::types::AurComment;
-use crate::state::{PackageDetails, PackageItem, Source};
+use crate::state::{AurSearchStatus, PackageDetails, PackageItem, Source};
 
 use super::ToolkitContext;
+
+/// What: Result of one AUR search request.
+///
+/// Details:
+/// - Separates "the AUR answered" from "the request never reached the AUR", which the
+///   results title shows as an "AUR offline" chip (B.13).
+#[derive(Debug)]
+pub enum AurSearchReply {
+    /// The query is outside the AUR RPC limits, so no request was made.
+    NotQueried,
+    /// The query was rejected locally before any request (actionable message).
+    Invalid(String),
+    /// The AUR answered with these rows (already capped and converted).
+    Rows(Vec<PackageItem>),
+    /// The AUR answered but rejected the query (message carries the server text).
+    Rejected(String),
+    /// The request failed before the AUR answered (actionable message).
+    Unreachable(String),
+}
+
+impl AurSearchReply {
+    /// What: Classify the reply for the AUR offline marker.
+    ///
+    /// Inputs:
+    /// - `self`: Search reply.
+    ///
+    /// Output:
+    /// - `Answered` for rows or an RPC rejection, `Unreachable` for a failed request, and
+    ///   `NotQueried` when no request was made.
+    ///
+    /// Details:
+    /// - An RPC rejection proves the AUR is reachable, so it clears the marker.
+    #[must_use]
+    pub const fn status(&self) -> AurSearchStatus {
+        match self {
+            Self::NotQueried | Self::Invalid(_) => AurSearchStatus::NotQueried,
+            Self::Rows(_) | Self::Rejected(_) => AurSearchStatus::Answered,
+            Self::Unreachable(_) => AurSearchStatus::Unreachable,
+        }
+    }
+
+    /// What: Split the reply into rows and user-facing errors.
+    ///
+    /// Inputs:
+    /// - `self`: Search reply.
+    ///
+    /// Output:
+    /// - `(rows, errors)`: rows only for `Rows`, one error for `Invalid`, `Rejected` and
+    ///   `Unreachable`, and neither for `NotQueried`.
+    ///
+    /// Details:
+    /// - Matches the `(items, errors)` shape the search worker and CLI already consume.
+    #[must_use]
+    pub fn into_parts(self) -> (Vec<PackageItem>, Vec<String>) {
+        match self {
+            Self::NotQueried => (Vec::new(), Vec::new()),
+            Self::Rows(items) => (items, Vec::new()),
+            Self::Invalid(message) | Self::Rejected(message) | Self::Unreachable(message) => {
+                (Vec::new(), vec![message])
+            }
+        }
+    }
+}
 
 /// What: Search AUR through arch-toolkit while preserving Pacsea result policy.
 ///
@@ -12,29 +75,88 @@ use super::ToolkitContext;
 /// - `query`: Raw user query.
 ///
 /// Output:
-/// - Up to 200 Pacsea package rows or an actionable error message.
+/// - [`AurSearchReply`]: up to 200 Pacsea package rows, or an actionable error message
+///   classified by whether the AUR answered.
 ///
 /// Details:
 /// - Empty queries are rejected before client access, empty package names are filtered, and
 ///   toolkit models do not cross this boundary.
-pub async fn search(context: &ToolkitContext, query: &str) -> Result<Vec<PackageItem>, String> {
+/// - Queries the AUR RPC always rejects (see [`aur_accepts_query`]) return no AUR rows without
+///   a request, so a short query shows official results only instead of an error (A.18).
+pub async fn search(context: &ToolkitContext, query: &str) -> AurSearchReply {
     let query = query.trim();
     if query.is_empty() {
-        return Err("AUR search query is empty; enter a package name and retry".to_string());
+        return AurSearchReply::Invalid(
+            "AUR search query is empty; enter a package name and retry".to_string(),
+        );
     }
-    context
-        .aur_client()
-        .aur()
-        .search(query)
-        .await
-        .map(|packages| {
+    if !aur_accepts_query(query) {
+        tracing::debug!(
+            bytes = query.len(),
+            "skipping AUR search: query length outside the RPC limits"
+        );
+        return AurSearchReply::NotQueried;
+    }
+    match context.aur_client().aur().search(query).await {
+        Ok(packages) => AurSearchReply::Rows(
             packages
                 .into_iter()
                 .take(200)
                 .filter_map(package_item)
-                .collect()
-        })
-        .map_err(|error| search_error_message(&error))
+                .collect(),
+        ),
+        Err(error) => search_error_reply(&error, query),
+    }
+}
+
+/// What: Classify a failed AUR search by whether the AUR answered.
+///
+/// Inputs:
+/// - `error`: Toolkit error from the search request.
+/// - `query`: Trimmed query that was sent, used to recognise arch-toolkit's rejection text.
+///
+/// Output:
+/// - `Rejected` for an RPC rejection, `Invalid` for local input validation, otherwise
+///   `Unreachable`; each carries the [`search_error_message`] text.
+///
+/// Details:
+/// - Rate limits and unreadable responses count as unreachable: no AUR rows can be shown.
+/// - Only an [`is_aur_rpc_rejection`] error counts as an answer; an undecodable body (for
+///   example a captive portal's HTML page) is unreachable (B.13).
+fn search_error_reply(error: &arch_toolkit::Error, query: &str) -> AurSearchReply {
+    let rejected = is_search_rejection(error, query);
+    let message = search_error_message(error, rejected);
+    if rejected {
+        return AurSearchReply::Rejected(message);
+    }
+    match error {
+        arch_toolkit::Error::InvalidInput(_)
+        | arch_toolkit::Error::EmptyInput { .. }
+        | arch_toolkit::Error::InvalidSearchQuery { .. }
+        | arch_toolkit::Error::InputTooLong { .. }
+        | arch_toolkit::Error::InvalidPackageName { .. } => AurSearchReply::Invalid(message),
+        _ => AurSearchReply::Unreachable(message),
+    }
+}
+
+/// Shortest query, in characters, the AUR RPC search accepts ("Query arg too small").
+const AUR_MIN_QUERY_CHARS: usize = 2;
+
+/// Longest query, in bytes, the AUR RPC search accepts.
+const AUR_MAX_QUERY_BYTES: usize = 256;
+
+/// What: Whether the AUR RPC search accepts a query of this length.
+///
+/// Inputs:
+/// - `query`: Trimmed, non-empty query.
+///
+/// Output:
+/// - `true` when the query has at least 2 characters and at most 256 bytes.
+///
+/// Details:
+/// - The RPC rejects anything outside these limits, so sending it only produces an error.
+fn aur_accepts_query(query: &str) -> bool {
+    query.chars().count() >= AUR_MIN_QUERY_CHARS && query.len() <= AUR_MAX_QUERY_BYTES
 }
 
 /// What: Build the user-facing message for a failed AUR request.
@@ -43,6 +165,8 @@ pub async fn search(context: &ToolkitContext, query: &str) -> Result<Vec<Package
 /// - `operation`: Message prefix naming the failed operation (for example
 ///   `AUR package details unavailable for paru`).
 /// - `error`: Toolkit error.
+/// - `rejected`: Whether `error` is the AUR RPC refusing the request (see
+///   [`is_aur_rpc_rejection`]).
 ///
 /// Output:
 /// - `"{operation}: {server text}"` for an AUR RPC rejection, otherwise
@@ -51,27 +175,71 @@ pub async fn search(context: &ToolkitContext, query: &str) -> Result<Vec<Package
 /// Details:
 /// - Since arch-toolkit 0.4.0 an RPC rejection (for example "Too many package results.") arrives
 ///   as `Error::Parse` carrying the server's message; telling the user to check the network
-///   would be wrong there. Every other variant keeps the network hint (D2).
-fn aur_error_message(operation: &str, error: &arch_toolkit::Error) -> String {
+///   would be wrong there. Every other error, including an undecodable body, keeps the
+///   network hint (D2).
+fn aur_error_message(operation: &str, error: &arch_toolkit::Error, rejected: bool) -> String {
     match error {
-        arch_toolkit::Error::Parse(message) => format!("{operation}: {message}"),
+        arch_toolkit::Error::Parse(message) if rejected => {
+            format!("{operation}: {message}")
+        }
         _ => format!("{operation}: {error}; check the network and retry"),
     }
+}
+
+/// What: Whether a toolkit error is the AUR RPC refusing the request.
+///
+/// Inputs:
+/// - `error`: Toolkit error from an AUR request.
+/// - `operation`: arch-toolkit's operation label (`"AUR search"` or `"AUR info"`).
+/// - `subject`: arch-toolkit's subject text for that request (`"query '<q>'"` or
+///   `"packages [<names>]"`).
+///
+/// Output:
+/// - `true` only for `Error::Parse` whose text starts with the rejection sentence arch-toolkit
+///   builds for exactly this request.
+///
+/// Details:
+/// - arch-toolkit 0.4.0 also uses `Error::Parse` for bodies that are not JSON or lack the
+///   `results` array; those did not come from a working AUR RPC, so they return `false`.
+/// - The variant has no structured field for this, so the check matches the message that
+///   `rpc_results` in arch-toolkit builds for the `type: "error"` envelope. It anchors on the
+///   full `"{operation} for {subject} was rejected by the AUR RPC: "` prefix because the query
+///   is user text: a query containing the rejection words must not turn a malformed-body
+///   error into an AUR answer (Sol round 2).
+fn is_aur_rpc_rejection(error: &arch_toolkit::Error, operation: &str, subject: &str) -> bool {
+    let prefix = format!("{operation} for {subject} was rejected by the AUR RPC: ");
+    matches!(error, arch_toolkit::Error::Parse(message) if message.starts_with(&prefix))
+}
+
+/// What: Whether a failed AUR search is the RPC refusing this query.
+///
+/// Inputs:
+/// - `error`: Toolkit error from the search request.
+/// - `query`: Trimmed query that was sent.
+///
+/// Output:
+/// - [`is_aur_rpc_rejection`] for arch-toolkit's search operation and subject.
+///
+/// Details:
+/// - Mirrors `rpc_results(&json, "AUR search", &format!("query '{query}'"))` in arch-toolkit.
+fn is_search_rejection(error: &arch_toolkit::Error, query: &str) -> bool {
+    is_aur_rpc_rejection(error, "AUR search", &format!("query '{query}'"))
 }
 
 /// What: Build the user-facing message for a failed AUR search.
 ///
 /// Inputs:
 /// - `error`: Toolkit error.
+/// - `rejected`: Whether `error` is the RPC refusing the query ([`is_search_rejection`]).
 ///
 /// Output:
 /// - [`aur_error_message`] text; RPC rejections additionally suggest a more specific query.
 ///
 /// Details:
 /// - The usual rejection for searches is "Too many package results." for short queries.
-fn search_error_message(error: &arch_toolkit::Error) -> String {
-    let message = aur_error_message("AUR search unavailable", error);
-    if matches!(error, arch_toolkit::Error::Parse(_)) {
+fn search_error_message(error: &arch_toolkit::Error, rejected: bool) -> String {
+    let message = aur_error_message("AUR search unavailable", error, rejected);
+    if rejected {
         format!("{message}; use a longer or more specific query")
     } else {
         message
@@ -99,9 +267,12 @@ pub async fn details(
         .info(&[item.name.as_str()])
         .await
         .map_err(|error| {
+            let rejected =
+                is_aur_rpc_rejection(&error, "AUR info", &format!("packages [{}]", item.name));
             aur_error_message(
                 &format!("AUR package details unavailable for {}", item.name),
                 &error,
+                rejected,
             )
         })?;
     let Some(details) = records.into_iter().next() else {
@@ -269,6 +440,31 @@ fn comment(comment: arch_toolkit::AurComment) -> AurComment {
 mod tests {
     use crate::state::{PackageItem, Source};
 
+    /// What: Queries outside the AUR RPC length limits give no AUR rows and no error.
+    ///
+    /// Inputs:
+    /// - One-character queries (`r`, a multi-byte `é`) and a 257-byte query.
+    ///
+    /// Output:
+    /// - `Ok` with no rows for each, without a network request.
+    ///
+    /// Details:
+    /// - Regression test for A.18: a one-character query used to report the RPC's
+    ///   "Query arg too small" as a connection problem.
+    #[tokio::test]
+    async fn search_skips_queries_the_aur_rejects() {
+        let context = super::super::ToolkitContext::new().expect("toolkit context");
+        for query in ["r", "é", &"a".repeat(257)] {
+            let rows = super::search(&context, query).await;
+            assert!(
+                matches!(rows, super::AurSearchReply::NotQueried),
+                "{query:?}: {rows:?}"
+            );
+        }
+        assert!(super::aur_accepts_query("ab"));
+        assert!(super::aur_accepts_query(&"a".repeat(256)));
+    }
+
     /// What: AUR RPC rejections show the server text instead of a network hint.
     ///
     /// Inputs:
@@ -288,7 +484,8 @@ mod tests {
             "AUR search for query 'py' was rejected by the AUR RPC: Too many package results."
                 .to_string(),
         );
-        let search = super::search_error_message(&rejection);
+        let search =
+            super::search_error_message(&rejection, super::is_search_rejection(&rejection, "py"));
         assert!(search.contains("Too many package results."), "{search}");
         assert!(!search.contains("check the network"), "{search}");
         assert!(
@@ -297,17 +494,106 @@ mod tests {
         );
 
         let other = arch_toolkit::Error::RateLimited { retry_after: None };
-        let search_other = super::search_error_message(&other);
+        let search_other = super::search_error_message(&other, false);
         assert!(search_other.contains("check the network"), "{search_other}");
         assert!(
             !search_other.contains("more specific query"),
             "{search_other}"
         );
 
-        let details =
-            super::aur_error_message("AUR package details unavailable for paru", &rejection);
+        assert_eq!(
+            super::search_error_reply(&rejection, "py").status(),
+            crate::state::AurSearchStatus::Answered
+        );
+        assert_eq!(
+            super::search_error_reply(&other, "py").status(),
+            crate::state::AurSearchStatus::Unreachable
+        );
+
+        let info_rejection = arch_toolkit::Error::Parse(
+            "AUR info for packages [paru] was rejected by the AUR RPC: Rate limited".to_string(),
+        );
+        assert!(super::is_aur_rpc_rejection(
+            &info_rejection,
+            "AUR info",
+            "packages [paru]"
+        ));
+        let details = super::aur_error_message(
+            "AUR package details unavailable for paru",
+            &info_rejection,
+            true,
+        );
         assert!(details.starts_with("AUR package details unavailable for paru"));
         assert!(!details.contains("check the network"), "{details}");
+    }
+
+    /// What: An undecodable or malformed AUR body counts as unreachable, not as an answer.
+    ///
+    /// Inputs:
+    /// - arch-toolkit 0.4.0's `Error::Parse` text for a non-JSON body (for example a captive
+    ///   portal's HTTP-200 HTML page) and for a JSON body without a `results` array.
+    ///
+    /// Output:
+    /// - `Unreachable` status, a "check the network" hint and no "more specific query" hint.
+    ///
+    /// Details:
+    /// - Regression test for B.13: every `Parse` error used to clear the "AUR offline" marker.
+    #[test]
+    fn search_error_reply_treats_undecodable_body_as_unreachable() {
+        for text in [
+            "failed to parse AUR search JSON for 'firefox': expected value at line 1 column 1",
+            "AUR search for query 'firefox' returned an invalid AUR RPC response: missing or \
+             non-array \"results\"",
+        ] {
+            let error = arch_toolkit::Error::Parse(text.to_string());
+            let reply = super::search_error_reply(&error, "firefox");
+            assert_eq!(
+                reply.status(),
+                crate::state::AurSearchStatus::Unreachable,
+                "{text}"
+            );
+            let message = super::search_error_message(&error, false);
+            assert!(message.contains("check the network"), "{message}");
+            assert!(!message.contains("more specific query"), "{message}");
+        }
+    }
+
+    /// What: A query that contains the rejection words cannot fake an AUR answer.
+    ///
+    /// Inputs:
+    /// - Query `x' was rejected by the AUR RPC: y` and arch-toolkit 0.4.0's non-JSON and
+    ///   missing-`results` texts for that query.
+    ///
+    /// Output:
+    /// - `Unreachable` for both; the genuine rejection for the same query stays `Answered`.
+    ///
+    /// Details:
+    /// - Sol round 2 on B.13: the rejection check searched the whole message, which embeds
+    ///   the user's query.
+    #[test]
+    fn search_query_text_cannot_fake_rpc_rejection() {
+        let query = "x' was rejected by the AUR RPC: y";
+        for text in [
+            format!("failed to parse AUR search JSON for '{query}': expected value"),
+            format!(
+                "AUR search for query '{query}' returned an invalid AUR RPC response: missing \
+                 or non-array \"results\""
+            ),
+        ] {
+            let error = arch_toolkit::Error::Parse(text.clone());
+            assert_eq!(
+                super::search_error_reply(&error, query).status(),
+                crate::state::AurSearchStatus::Unreachable,
+                "{text}"
+            );
+        }
+        let genuine = arch_toolkit::Error::Parse(format!(
+            "AUR search for query '{query}' was rejected by the AUR RPC: Too many package results."
+        ));
+        assert_eq!(
+            super::search_error_reply(&genuine, query).status(),
+            crate::state::AurSearchStatus::Answered
+        );
     }
 
     /// What: Verify toolkit AUR search rows preserve Pacsea status fields.

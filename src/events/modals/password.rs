@@ -27,6 +27,8 @@ pub(super) fn handle_password_prompt(
     match ke.code {
         KeyCode::Esc => {
             app.modal = crate::state::Modal::None;
+            // A cancelled prompt also cancels an approved `-Sy` retry (A.6).
+            app.pending_install_sync_refresh = None;
             false
         }
         KeyCode::Enter | KeyCode::Char('\n' | '\r') => {
@@ -34,8 +36,7 @@ pub(super) fn handle_password_prompt(
             true
         }
         KeyCode::Backspace => {
-            if *cursor > 0 && *cursor <= input.len() {
-                input.remove(*cursor - 1);
+            if *cursor > 0 && input.remove_char(*cursor - 1).is_some() {
                 *cursor -= 1;
             }
             false
@@ -47,7 +48,7 @@ pub(super) fn handle_password_prompt(
             false
         }
         KeyCode::Right => {
-            if *cursor < input.len() {
+            if *cursor < input.char_len() {
                 *cursor += 1;
             }
             false
@@ -57,18 +58,14 @@ pub(super) fn handle_password_prompt(
             false
         }
         KeyCode::End => {
-            *cursor = input.len();
+            *cursor = input.char_len();
             false
         }
         KeyCode::Char(ch) => {
             if !ch.is_control() {
-                if *cursor <= input.len() {
-                    input.insert(*cursor, ch);
-                    *cursor += 1;
-                } else {
-                    input.push(ch);
-                    *cursor = input.len();
-                }
+                let at = (*cursor).min(input.char_len());
+                input.insert_char(at, ch);
+                *cursor = at + 1;
             }
             false
         }
@@ -88,6 +85,49 @@ mod tests {
         let mut ke = KeyEvent::new(code, modifiers);
         ke.kind = KeyEventKind::Press;
         ke
+    }
+
+    #[test]
+    /// What: Non-ASCII password characters can be typed, edited and deleted.
+    ///
+    /// Inputs:
+    /// - Type `é`, `a`; Left; type `ß`; End; Backspace.
+    ///
+    /// Output:
+    /// - `éßa` after the inserts, `éß` after Backspace; no panic.
+    ///
+    /// Details:
+    /// - The cursor counts characters, while `String` indexes bytes; inserting after a
+    ///   multi-byte character used to panic (Sol review of A.3).
+    fn non_ascii_password_input_does_not_panic() {
+        let mut app = AppState::default();
+        let mut input = crate::state::SecureString::default();
+        let mut cursor = 0_usize;
+        for code in [
+            KeyCode::Char('é'),
+            KeyCode::Char('a'),
+            KeyCode::Left,
+            KeyCode::Char('ß'),
+        ] {
+            handle_password_prompt(
+                key_event(code, KeyModifiers::empty()),
+                &mut app,
+                &mut input,
+                &mut cursor,
+            );
+        }
+        assert_eq!(input.as_str(), "éßa");
+        assert_eq!(cursor, 2);
+        for code in [KeyCode::End, KeyCode::Backspace] {
+            handle_password_prompt(
+                key_event(code, KeyModifiers::empty()),
+                &mut app,
+                &mut input,
+                &mut cursor,
+            );
+        }
+        assert_eq!(input.as_str(), "éß");
+        assert_eq!(cursor, 2);
     }
 
     #[test]

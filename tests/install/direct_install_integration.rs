@@ -256,6 +256,7 @@ fn integration_direct_install_executor_request() {
         items,
         password,
         dry_run: app.dry_run,
+        refresh_sync_db: false,
     });
 
     // Verify executor request

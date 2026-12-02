@@ -56,6 +56,7 @@ pub fn format_count_with_indicator(count: usize, total_items: usize, is_resolvin
 /// Inputs:
 /// - `app`: Application state for i18n.
 /// - `chips`: Header chip data containing counts and sizes.
+/// - `action`: Preflight action; removals download nothing, so they get no download chip.
 ///
 /// Output:
 /// - Returns a `Line` containing styled chip spans separated by spaces.
@@ -63,7 +64,11 @@ pub fn format_count_with_indicator(count: usize, total_items: usize, is_resolvin
 /// Details:
 /// - Formats package count, download size, install delta, AUR count, and risk score
 ///   as compact chips. Risk score uses color coding (green/yellow/red) based on level.
-pub fn render_header_chips(app: &AppState, chips: &PreflightHeaderChips) -> Line<'static> {
+pub fn render_header_chips(
+    app: &AppState,
+    chips: &PreflightHeaderChips,
+    action: crate::state::PreflightAction,
+) -> Line<'static> {
     let th = theme();
     let mut spans = Vec::new();
 
@@ -82,16 +87,18 @@ pub fn render_header_chips(app: &AppState, chips: &PreflightHeaderChips) -> Line
             .add_modifier(Modifier::BOLD),
     ));
 
-    // Download size chip (always shown)
-    spans.push(Span::styled(" ", Style::default()));
-    spans.push(Span::styled(
-        i18n::t_fmt1(
-            app,
-            "app.modals.preflight.header_chips.download_label",
-            format_bytes(chips.download_bytes),
-        ),
-        Style::default().fg(th.sapphire),
-    ));
+    // A removal downloads nothing; its "download size" was the repo package size (A.22).
+    if !matches!(action, crate::state::PreflightAction::Remove) {
+        spans.push(Span::styled(" ", Style::default()));
+        spans.push(Span::styled(
+            i18n::t_fmt1(
+                app,
+                "app.modals.preflight.header_chips.download_label",
+                format_bytes(chips.download_bytes),
+            ),
+            Style::default().fg(th.sapphire),
+        ));
+    }
 
     // Install delta chip (always shown)
     spans.push(Span::styled(" ", Style::default()));

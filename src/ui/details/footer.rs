@@ -49,7 +49,7 @@ fn add_keybind_entry(
         spans.extend([
             Span::styled(format!("[{}]", k.label()), key_style),
             Span::raw(format!(" {text}")),
-            Span::styled("  |  ", sep_style),
+            Span::styled(ENTRY_SEPARATOR, sep_style),
         ]);
     }
 }
@@ -81,7 +81,7 @@ fn add_dual_keybind_entry(
         spans.extend([
             Span::styled(format!("[{} / {}]", up.label(), dn.label()), key_style),
             Span::raw(format!(" {text}")),
-            Span::styled("  |  ", sep_style),
+            Span::styled(ENTRY_SEPARATOR, sep_style),
         ]);
     }
 }
@@ -116,7 +116,7 @@ fn add_multi_keybind_entry(
         spans.extend([
             Span::styled(format!("[{keys_str}]"), key_style),
             Span::raw(format!(" {text}")),
-            Span::styled("  |  ", sep_style),
+            Span::styled(ENTRY_SEPARATOR, sep_style),
         ]);
     }
 }
@@ -232,7 +232,15 @@ fn build_globals_section(
         &mut spans,
         km.search_normal_toggle.first(),
         key_style,
-        &i18n::t(app, "app.actions.insert_mode"),
+        // Name the mode the toggle switches to, not a fixed "Insert Mode" (B.1).
+        &i18n::t(
+            app,
+            if app.search_normal_mode {
+                "app.actions.insert_mode"
+            } else {
+                "app.actions.normal_mode"
+            },
+        ),
         sep_style,
     );
 
@@ -341,7 +349,7 @@ fn build_search_section(
         spans.extend([
             Span::styled("[Ctrl+Space]", key_style),
             Span::raw(format!(" {}", i18n::t(app, "app.actions.add_to_downgrade"))),
-            Span::styled("  |  ", sep_style),
+            Span::styled(ENTRY_SEPARATOR, sep_style),
         ]);
     }
     add_keybind_entry(
@@ -391,7 +399,7 @@ fn build_search_section(
     spans.extend([
         Span::styled("[Ctrl+E]", key_style),
         Span::raw(" Toggle AUR vote for selected package"),
-        Span::styled("  |  ", sep_style),
+        Span::styled(ENTRY_SEPARATOR, sep_style),
     ]);
 
     spans
@@ -654,6 +662,83 @@ fn build_normal_mode_section(app: &AppState, th: &Theme, key_style: Style) -> Ve
     vec![Line::from(n_spans)]
 }
 
+/// Separator drawn between two footer keybind entries.
+const ENTRY_SEPARATOR: &str = "  |  ";
+
+/// What: Remove a separator that ends a footer line.
+///
+/// Inputs:
+/// - `line`: Footer line built from keybind entries.
+///
+/// Output:
+/// - The line without its trailing `  |  ` span.
+///
+/// Details:
+/// - Each entry appends a separator, so the last one dangled; when the line wrapped
+///   just before it, a row showing only `|` appeared (A.23).
+fn trim_trailing_separator(mut line: Line<'static>) -> Line<'static> {
+    if line
+        .spans
+        .last()
+        .is_some_and(|span| span.content == ENTRY_SEPARATOR)
+    {
+        line.spans.pop();
+    }
+    line
+}
+
+/// What: Build the package-mode keybind footer lines for the current focus.
+///
+/// Inputs:
+/// - `app`: Application state providing focus, keymap, and pane flags
+/// - `th`: Theme for styling
+///
+/// Output:
+/// - GLOBALS lines, the focused pane's line, and Normal Mode help when active.
+///
+/// Details:
+/// - Shared by [`render_footer`] and the footer height calculation, so the reserved
+///   rows always match the rendered, wrapped content (A.23).
+pub(super) fn footer_lines(app: &AppState, th: &Theme) -> Vec<Line<'static>> {
+    let key_style = Style::default()
+        .fg(th.text)
+        .bg(th.surface2)
+        .add_modifier(Modifier::BOLD);
+    let sep_style = Style::default().fg(th.overlay2);
+
+    // Build all sections
+    let global_lines = build_globals_section(app, th, key_style, sep_style);
+    let s_spans = build_search_section(app, th, key_style, sep_style);
+    let (right_lines_install, right_lines_split) =
+        build_install_section(app, th, key_style, sep_style);
+    let r_spans = build_recent_section(app, th, key_style, sep_style);
+
+    // Assemble lines based on focus
+    let mut lines: Vec<Line<'static>> = global_lines;
+    if matches!(app.focus, Focus::Search) {
+        lines.push(Line::from(s_spans));
+    }
+    if matches!(app.focus, Focus::Install) {
+        if let Some(i_line) = right_lines_install {
+            lines.push(i_line);
+        }
+        if let Some((d_line, rm_line)) = right_lines_split {
+            match app.right_pane_focus {
+                RightPaneFocus::Downgrade => lines.push(d_line),
+                RightPaneFocus::Remove => lines.push(rm_line),
+                RightPaneFocus::Install => {}
+            }
+        }
+    }
+    if matches!(app.focus, Focus::Recent) {
+        lines.push(Line::from(r_spans));
+    }
+    if matches!(app.focus, Focus::Search) && app.search_normal_mode {
+        lines.extend(build_normal_mode_section(app, th, key_style));
+    }
+    lines.into_iter().map(trim_trailing_separator).collect()
+}
+
 /// What: Render the keybind help footer inside the Package Info pane.
 ///
 /// Inputs:
@@ -685,42 +770,7 @@ pub fn render_footer(f: &mut Frame, app: &AppState, bottom_container: Rect, help
             height: h,
         };
 
-        let key_style = Style::default()
-            .fg(th.text)
-            .bg(th.surface2)
-            .add_modifier(Modifier::BOLD);
-        let sep_style = Style::default().fg(th.overlay2);
-
-        // Build all sections
-        let global_lines = build_globals_section(app, &th, key_style, sep_style);
-        let s_spans = build_search_section(app, &th, key_style, sep_style);
-        let (right_lines_install, right_lines_split) =
-            build_install_section(app, &th, key_style, sep_style);
-        let r_spans = build_recent_section(app, &th, key_style, sep_style);
-
-        // Assemble lines based on focus
-        let mut lines: Vec<Line<'static>> = global_lines;
-        if matches!(app.focus, Focus::Search) {
-            lines.push(Line::from(s_spans));
-        }
-        if matches!(app.focus, Focus::Install) {
-            if let Some(i_line) = right_lines_install {
-                lines.push(i_line);
-            }
-            if let Some((d_line, rm_line)) = right_lines_split {
-                match app.right_pane_focus {
-                    RightPaneFocus::Downgrade => lines.push(d_line),
-                    RightPaneFocus::Remove => lines.push(rm_line),
-                    RightPaneFocus::Install => {}
-                }
-            }
-        }
-        if matches!(app.focus, Focus::Recent) {
-            lines.push(Line::from(r_spans));
-        }
-        if matches!(app.focus, Focus::Search) && app.search_normal_mode {
-            lines.extend(build_normal_mode_section(app, &th, key_style));
-        }
+        let lines = footer_lines(app, &th);
 
         // Bottom-align the content within the reserved footer area
         // Use full footer height (including buffer) for the keybind viewer
@@ -875,21 +925,21 @@ fn build_news_footer_lines(app: &AppState, th: &Theme) -> Vec<Line<'static>> {
                 " {}",
                 i18n::t(app, "app.modals.help.key_labels.toggle_normal")
             )));
-            insert_spans.push(Span::styled("  |  ", sep_style));
+            insert_spans.push(Span::styled(ENTRY_SEPARATOR, sep_style));
 
             insert_spans.push(Span::styled(format!("[{clear_label}]"), key_style));
             insert_spans.push(Span::raw(format!(
                 " {}",
                 i18n::t(app, "app.modals.help.key_labels.clear_input")
             )));
-            insert_spans.push(Span::styled("  |  ", sep_style));
+            insert_spans.push(Span::styled(ENTRY_SEPARATOR, sep_style));
 
             insert_spans.push(Span::styled(format!("[{fuzzy_label}]"), key_style));
             insert_spans.push(Span::raw(format!(
                 " {}",
                 i18n::t(app, "app.modals.help.key_labels.toggle_fuzzy")
             )));
-            insert_spans.push(Span::styled("  |  ", sep_style));
+            insert_spans.push(Span::styled(ENTRY_SEPARATOR, sep_style));
 
             insert_spans.push(Span::styled(format!("[{change_sort_label}]"), key_style));
             insert_spans.push(Span::raw(format!(
@@ -1010,9 +1060,6 @@ impl EditorFooterItem {
     }
 }
 
-/// Separator drawn between two entries on the same footer row.
-const EDITOR_FOOTER_SEPARATOR: &str = "  |  ";
-
 /// What: Greedily pack footer items into rows no wider than `width`.
 ///
 /// Inputs:
@@ -1046,7 +1093,7 @@ fn pack_editor_footer(
         let (spans, item_width) = item.spans(th, key_style);
         let gap = match (used, item, previous_was_entry) {
             (0, _, _) => "",
-            (_, EditorFooterItem::Entry { .. }, true) => EDITOR_FOOTER_SEPARATOR,
+            (_, EditorFooterItem::Entry { .. }, true) => ENTRY_SEPARATOR,
             _ => "  ",
         };
         let gap_width = gap.chars().count();
@@ -1054,7 +1101,7 @@ fn pack_editor_footer(
             rows.push(Vec::new());
             used = 0;
         } else if !gap.is_empty() {
-            let style = if gap == EDITOR_FOOTER_SEPARATOR {
+            let style = if gap == ENTRY_SEPARATOR {
                 sep_style
             } else {
                 Style::default()
@@ -1454,5 +1501,36 @@ mod tests {
         assert!(editor_row.contains("[Esc]"));
         assert!(!editor_row.contains("Ctrl+S"));
         assert!(!editor_row.contains("Ctrl+K"));
+    }
+
+    #[test]
+    /// What: The mode-toggle hint names the mode the key switches to.
+    ///
+    /// Inputs:
+    /// - Search in insert mode, then in normal mode, with the English locale.
+    ///
+    /// Output:
+    /// - `[Esc] Normal Mode` while inserting and `[Esc] Insert Mode` in normal mode.
+    ///
+    /// Details:
+    /// - Regression test for B.1: the footer always said `[Esc] Insert Mode`.
+    fn toggle_hint_names_target_mode() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let translations = crate::i18n::load_locale_file("en-US", &dir).expect("load en-US locale");
+        let globals = |normal_mode: bool| {
+            let mut app = AppState {
+                search_normal_mode: normal_mode,
+                ..AppState::default()
+            };
+            app.translations.clone_from(&translations);
+            app.translations_fallback.clone_from(&translations);
+            build_globals_section(&app, &theme(), Style::default(), Style::default())
+                .iter()
+                .flat_map(|line| line.spans.iter())
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        };
+        assert!(globals(false).contains("[Esc] Normal Mode"));
+        assert!(globals(true).contains("[Esc] Insert Mode"));
     }
 }

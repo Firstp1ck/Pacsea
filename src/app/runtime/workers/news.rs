@@ -7,25 +7,30 @@ use crate::index as pkgindex;
 use crate::sources;
 use crate::state::types::{NewsFeedSource, NewsSortMode};
 
-/// What: Ensures installed packages set is populated, refreshing caches if needed.
+/// What: Ensures the installed-package set used for news matching is populated.
 ///
 /// Inputs:
-/// - `installed`: Initial set of installed package names
+/// - `installed`: Initial set of explicitly installed package names (may be empty at startup)
 ///
 /// Output:
-/// - `HashSet<String>` with installed package names (refreshed if needed)
+/// - `HashSet<String>` with package names; the original set if pacman gives nothing
 ///
 /// Details:
-/// - If the initial set is empty, refreshes installed and explicit caches
-/// - Returns refreshed set if available, otherwise returns original set
+/// - If the initial set is empty, refreshes the installed cache and queries all explicitly
+///   installed packages (`pacman -Qeq`) directly.
+/// - Never writes the shared explicit cache: that cache follows `installed_packages_mode`,
+///   and overwriting it with all explicit packages made the installed view ignore
+///   `installed_packages_mode = leaf` depending on startup timing (A.13).
 pub async fn ensure_installed_set(installed: HashSet<String>) -> HashSet<String> {
     if installed.is_empty() {
         crate::index::refresh_installed_cache().await;
-        crate::index::refresh_explicit_cache(crate::state::InstalledPackagesMode::AllExplicit)
-            .await;
-        let refreshed: HashSet<String> = pkgindex::explicit_names().into_iter().collect();
-        if !refreshed.is_empty() {
-            return refreshed;
+        let queried = tokio::task::spawn_blocking(|| {
+            pkgindex::query_explicit_packages_sync(crate::state::InstalledPackagesMode::AllExplicit)
+        })
+        .await
+        .unwrap_or_default();
+        if !queried.is_empty() {
+            return queried.into_iter().collect();
         }
     }
     installed
@@ -456,4 +461,73 @@ fn spawn_news_continuation_worker(
             }
         }
     });
+}
+
+#[cfg(all(test, not(target_os = "windows")))]
+mod tests {
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    /// What: The news fallback never overwrites the leaf-mode explicit cache.
+    ///
+    /// Inputs:
+    /// - Explicit cache holding the leaf set `{leafpkg}`; a fake `pacman` that prints
+    ///   `leafpkg` for `-Qetq` and `leafpkg`, `linux` for `-Qeq`; an empty initial set.
+    ///
+    /// Output:
+    /// - The news set contains `linux` (all explicit packages), and the shared cache is
+    ///   still `{leafpkg}`.
+    ///
+    /// Details:
+    /// - Regression test for A.13: the fallback used to refresh the shared cache with
+    ///   `AllExplicit`, so the installed view showed `linux` despite leaf mode.
+    async fn news_installed_set_keeps_leaf_cache() {
+        /// Restores `PATH` when the test ends.
+        struct PathGuard(String);
+        impl Drop for PathGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    std::env::set_var("PATH", &self.0);
+                }
+            }
+        }
+        let _lock = crate::global_test_mutex_lock();
+        let old_path = std::env::var("PATH").unwrap_or_default();
+        let _path_guard = PathGuard(old_path.clone());
+
+        let root = std::env::temp_dir().join(format!(
+            "pacsea_fake_pacman_news_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("System time is before UNIX epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).expect("create fake bin dir");
+        let script = root.join("pacman");
+        std::fs::write(
+            &script,
+            "#!/usr/bin/env bash\ncase \"$1\" in\n  -Qetq) echo leafpkg ;;\n  -Qeq) echo leafpkg; echo linux ;;\n  *) exit 1 ;;\nesac\n",
+        )
+        .expect("write fake pacman");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod fake pacman");
+        }
+        unsafe {
+            std::env::set_var("PATH", format!("{}:{old_path}", root.display()));
+        }
+
+        crate::index::refresh_explicit_cache(crate::state::InstalledPackagesMode::LeafOnly).await;
+        let news_set = super::ensure_installed_set(std::collections::HashSet::new()).await;
+        let cache = crate::index::explicit_names();
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(news_set.contains("linux"), "news set: {news_set:?}");
+        assert_eq!(
+            cache,
+            std::iter::once("leafpkg".to_string()).collect(),
+            "leaf cache was overwritten"
+        );
+    }
 }

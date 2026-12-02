@@ -114,7 +114,13 @@ fn clamp_repositories_scroll(scroll: u16, row_count: usize) -> u16 {
 ///
 /// Details:
 /// - No-op when `pending_repositories_modal_resume` is unset; consumes the pending value when reopening.
+/// - Also a no-op while an operation window is hidden (B.4): the resume belongs to that
+///   operation and runs when its finished window is shown again and closed, not when some
+///   unrelated modal closes in the meantime.
 pub fn reopen_repositories_modal_if_pending(app: &mut AppState) {
+    if app.hidden_operation_modal.is_some() {
+        return;
+    }
     let Some(resume) = app.pending_repositories_modal_resume.take() else {
         return;
     };

@@ -91,18 +91,26 @@ fn handle_config_editor_menu_toggle_shortcuts(ke: &KeyEvent, app: &mut AppState)
     None
 }
 
-/// What: Handle installed-only mode toggle from options menu.
+/// What: Toggle between the all-packages view and the installed-only view.
 ///
 /// Inputs:
 /// - `app`: Mutable application state
 /// - `details_tx`: Channel to request package details
+/// - `query_tx`: Channel to re-run the current search query
+///
+/// Output:
+/// - None; switches the view, shows an immediate list and re-runs the query.
 ///
 /// Details:
-/// - Toggles between showing all packages and only explicitly installed packages.
+/// - The immediate list (the saved all-view list, or every explicitly installed package)
+///   may not match the query in the box, so the query is re-sent; `handle_search_results`
+///   then applies the view's filter to the current query's results (A.10).
 /// - When enabling, saves installed packages list to config directory.
-fn handle_options_installed_only_toggle(
+/// - Shared by the keyboard options menu and the mouse options menu.
+pub(in crate::events) fn handle_options_installed_only_toggle(
     app: &mut AppState,
     details_tx: &mpsc::UnboundedSender<PackageItem>,
+    query_tx: &mpsc::UnboundedSender<crate::state::QueryInput>,
 ) {
     use std::collections::HashSet;
     if app.installed_only_mode {
@@ -154,6 +162,7 @@ fn handle_options_installed_only_toggle(
         let body = names.join("\n");
         let _ = std::fs::write(path, body);
     }
+    crate::logic::send_query(app, query_tx);
 }
 
 /// What: Handle system update option from options menu.
@@ -163,7 +172,7 @@ fn handle_options_installed_only_toggle(
 ///
 /// Details:
 /// - Opens `SystemUpdate` modal with default settings.
-fn handle_options_system_update(app: &mut AppState) {
+pub(super) fn handle_options_system_update(app: &mut AppState) {
     let countries = vec![
         "Worldwide".to_string(),
         "Germany".to_string(),
@@ -374,6 +383,27 @@ fn handle_escape(app: &mut AppState) -> Option<bool> {
     }
 }
 
+/// What: Show the operation window hidden while its operation ran (B.4).
+///
+/// Inputs:
+/// - `app`: Mutable application state (no modal is shown).
+///
+/// Output:
+/// - `false` (never exits).
+///
+/// Details:
+/// - Moves `app.hidden_operation_modal` back into `app.modal`: the progress window with its
+///   full buffered log, or the follow-up dialog its completion opened, together with its parked
+///   repository follow-up steps.
+/// - With nothing hidden, a short toast says so instead of doing nothing silently.
+fn handle_show_hidden_operation(app: &mut AppState) -> bool {
+    if !app.show_hidden_operation_modal() {
+        app.toast_message = Some(crate::i18n::t(app, "app.toasts.no_hidden_operation"));
+        app.toast_expires_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
+    }
+    false
+}
+
 /// What: Handle help overlay keybind.
 ///
 /// Inputs:
@@ -468,18 +498,37 @@ fn handle_reload_config(
     false
 }
 
-/// What: Handle exit keybind.
+/// How long a second exit chord confirms quitting while an operation runs.
+const EXIT_CONFIRM_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What: Decide whether an exit request quits now or needs confirmation.
 ///
 /// Inputs:
-/// - None (uses closure pattern)
+/// - `app`: Mutable application state.
 ///
 /// Output:
-/// - `true` to signal exit
+/// - `true` to quit; `false` when a running operation requires a second press.
 ///
 /// Details:
-/// - Returns exit signal when exit keybind is pressed.
-const fn handle_exit() -> bool {
-    true
+/// - While the PTY executor runs (install, remove, update), quitting closes its
+///   terminal and interrupts pacman (A.7). The first press shows a warning toast;
+///   a second press within [`EXIT_CONFIRM_WINDOW`] quits anyway.
+pub fn request_exit(app: &mut AppState) -> bool {
+    if !app.executor_running {
+        return true;
+    }
+    let now = std::time::Instant::now();
+    if app
+        .exit_confirm_deadline
+        .is_some_and(|deadline| now <= deadline)
+    {
+        return true;
+    }
+    let deadline = now + EXIT_CONFIRM_WINDOW;
+    app.exit_confirm_deadline = Some(deadline);
+    app.toast_message = Some(crate::i18n::t(app, "app.toasts.exit_while_running"));
+    app.toast_expires_at = Some(deadline);
+    false
 }
 
 /// What: Handle PKGBUILD viewer toggle keybind.
@@ -690,6 +739,7 @@ fn handle_change_sort(app: &mut AppState, details_tx: &mpsc::UnboundedSender<Pac
 /// - `idx`: Selected menu index (0-based, where '1' key maps to idx 0)
 /// - `app`: Mutable application state
 /// - `details_tx`: Channel to request package details
+/// - `query_tx`: Channel to re-run the search query after a view toggle
 ///
 /// Output:
 /// - `Some(false)` if selection was handled, `None` otherwise
@@ -703,6 +753,7 @@ fn handle_options_menu_numeric(
     idx: usize,
     app: &mut AppState,
     details_tx: &mpsc::UnboundedSender<PackageItem>,
+    query_tx: &mpsc::UnboundedSender<crate::state::QueryInput>,
 ) -> Option<bool> {
     let news_mode = matches!(app.app_mode, crate::state::types::AppMode::News);
     let config_editor_mode = matches!(app.app_mode, crate::state::types::AppMode::ConfigEditor);
@@ -770,7 +821,7 @@ fn handle_options_menu_numeric(
     } else {
         match idx {
             0 => {
-                handle_options_installed_only_toggle(app, details_tx);
+                handle_options_installed_only_toggle(app, details_tx, query_tx);
                 true
             }
             1 => {
@@ -848,6 +899,7 @@ fn handle_config_menu_numeric(
 /// - `ch`: Character pressed (must be '1'-'9')
 /// - `app`: Mutable application state
 /// - `details_tx`: Channel to request package details
+/// - `query_tx`: Channel to re-run the search query after a view toggle
 ///
 /// Output:
 /// - `Some(false)` if a menu selection was handled, `None` otherwise
@@ -858,10 +910,11 @@ fn handle_menu_numeric_selection(
     ch: char,
     app: &mut AppState,
     details_tx: &mpsc::UnboundedSender<PackageItem>,
+    query_tx: &mpsc::UnboundedSender<crate::state::QueryInput>,
 ) -> Option<bool> {
     let idx = (ch as u8 - b'1') as usize; // '1' -> 0
     if app.options_menu_open {
-        handle_options_menu_numeric(idx, app, details_tx)
+        handle_options_menu_numeric(idx, app, details_tx, query_tx)
     } else if app.panels_menu_open {
         Some(handle_panels_menu_numeric(idx, app))
     } else if app.config_menu_open {
@@ -920,7 +973,7 @@ fn handle_global_keybinds(
 
     // Exit should always work, even in modals (Ctrl+C to quit the app)
     if matches_keybind(ke, &km.exit) {
-        return Some(handle_exit());
+        return Some(request_exit(app));
     }
 
     // When a modal is open, block most global keybinds to let the modal handle keys
@@ -956,6 +1009,11 @@ fn handle_global_keybinds(
         return Some(handle_help_overlay(app));
     }
 
+    // Reopen the hidden operation window (only with no modal, so it never covers another one)
+    if matches!(app.modal, crate::state::Modal::None) && matches_keybind(ke, &km.show_operation) {
+        return Some(handle_show_hidden_operation(app));
+    }
+
     // Configuration reload (only if no modal is active - modals should handle their own keys)
     if matches!(app.modal, crate::state::Modal::None)
         && !matches!(app.app_mode, crate::state::types::AppMode::ConfigEditor)
@@ -966,7 +1024,7 @@ fn handle_global_keybinds(
 
     // Exit (always works, even in modals)
     if matches_keybind(ke, &km.exit) {
-        return Some(handle_exit());
+        return Some(request_exit(app));
     }
 
     // PKGBUILD toggle (only if no modal is active - modals should handle their own keys)
@@ -1114,7 +1172,7 @@ pub(super) fn handle_global_key(
     if let KeyCode::Char(ch) = ke.code
         && ch.is_ascii_digit()
         && ch != '0'
-        && let Some(result) = handle_menu_numeric_selection(ch, app, details_tx)
+        && let Some(result) = handle_menu_numeric_selection(ch, app, details_tx, query_tx)
     {
         return Some(result);
     }
@@ -1294,6 +1352,49 @@ mod tests {
         assert_eq!(exit, Some(true));
     }
 
+    /// What: The exit chord asks for confirmation while an operation is running.
+    ///
+    /// Inputs:
+    /// - `executor_running = true`; Ctrl+C pressed twice, with and without a modal open.
+    ///
+    /// Output:
+    /// - First press: no exit, warning toast shown. Second press: exit.
+    ///
+    /// Details:
+    /// - Regression test for A.7: Ctrl+C quit immediately and interrupted pacman.
+    #[test]
+    fn exit_chord_needs_confirmation_while_operation_runs() {
+        for modal_open in [false, true] {
+            let mut app = new_app();
+            app.executor_running = true;
+            if modal_open {
+                app.modal = crate::state::Modal::Alert {
+                    message: "x".into(),
+                };
+            }
+            let (details_tx, _details_rx) = mpsc::unbounded_channel::<PackageItem>();
+            let (pkgb_tx, _pkgb_rx) = mpsc::unbounded_channel::<PackageItem>();
+            let (comments_tx, _comments_rx) = mpsc::unbounded_channel::<String>();
+            let (query_tx, _query_rx) = mpsc::unbounded_channel::<crate::state::QueryInput>();
+            let (pkgb_check_tx, _pkgb_check_rx) =
+                mpsc::unbounded_channel::<crate::state::PkgbuildCheckRequest>();
+            let press = |app: &mut AppState| {
+                handle_global_key(
+                    KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+                    app,
+                    &details_tx,
+                    &pkgb_tx,
+                    &comments_tx,
+                    &query_tx,
+                    &pkgb_check_tx,
+                )
+            };
+            assert_eq!(press(&mut app), Some(false), "modal_open={modal_open}");
+            assert!(app.toast_message.is_some());
+            assert_eq!(press(&mut app), Some(true), "modal_open={modal_open}");
+        }
+    }
+
     #[test]
     fn config_editor_allows_config_menu_toggle_shortcut() {
         let mut app = new_app();
@@ -1375,6 +1476,7 @@ mod tests {
     #[test]
     fn options_menu_numeric_opens_pi_scan_from_package_and_news() {
         let (details_tx, _details_rx) = mpsc::unbounded_channel::<PackageItem>();
+        let (query_tx, _query_rx) = mpsc::unbounded_channel::<crate::state::QueryInput>();
         for (mode, index) in [
             (crate::state::types::AppMode::Package, 4),
             (crate::state::types::AppMode::News, 3),
@@ -1383,12 +1485,53 @@ mod tests {
             app.app_mode = mode;
             app.options_menu_open = true;
 
-            let handled = handle_options_menu_numeric(index, &mut app, &details_tx);
+            let handled = handle_options_menu_numeric(index, &mut app, &details_tx, &query_tx);
 
             assert_eq!(handled, Some(false));
             assert!(matches!(app.app_mode, crate::state::types::AppMode::PiScan));
             assert!(!app.options_menu_open);
         }
+    }
+
+    /// What: Leaving the installed-only view re-runs the query shown in the search box.
+    ///
+    /// Inputs:
+    /// - Installed-only view with query `fd`; the saved all-view list holds results of
+    ///   another query (`bat`).
+    ///
+    /// Output:
+    /// - A new query with text `fd` is sent and becomes the latest query id, so the
+    ///   saved `bat` list cannot stay on screen as the result of `fd`.
+    ///
+    /// Details:
+    /// - Regression test for A.10. Only the disable path is exercised; enabling runs
+    ///   `pacman -Qe` and writes `installed_packages.txt`.
+    #[test]
+    fn leaving_installed_view_requeries_current_input() {
+        let (details_tx, _details_rx) = mpsc::unbounded_channel::<PackageItem>();
+        let (query_tx, mut query_rx) = mpsc::unbounded_channel::<crate::state::QueryInput>();
+        let mut app = new_app();
+        app.installed_only_mode = true;
+        app.input = "fd".into();
+        app.results_backup_for_toggle = Some(vec![PackageItem {
+            name: "bat".into(),
+            version: "1".into(),
+            description: String::new(),
+            source: crate::state::Source::Aur,
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        }]);
+        let before = app.latest_query_id;
+
+        handle_options_installed_only_toggle(&mut app, &details_tx, &query_tx);
+
+        assert!(!app.installed_only_mode);
+        let query = query_rx.try_recv().expect("toggle must re-run the query");
+        assert_eq!(query.text, "fd");
+        assert_eq!(query.id, app.latest_query_id);
+        assert_ne!(app.latest_query_id, before);
+        assert!(!crate::logic::results_match_query(&app));
     }
 
     #[test]

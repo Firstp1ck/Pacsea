@@ -304,8 +304,7 @@ fn render_config_menu(
         app,
         th,
     );
-    f.render_widget(Clear, rect);
-    f.render_widget(menu, rect);
+    render_menu_clipped(f, menu, rect);
 }
 
 /// What: Render Panels dropdown menu.
@@ -384,8 +383,7 @@ fn render_panels_menu(
         app,
         th,
     );
-    f.render_widget(Clear, rect);
-    f.render_widget(menu, rect);
+    render_menu_clipped(f, menu, rect);
 }
 
 /// What: Build mode-specific labels for the Options dropdown.
@@ -472,8 +470,7 @@ fn render_options_menu(
         app,
         th,
     );
-    f.render_widget(Clear, rect);
-    f.render_widget(menu, rect);
+    render_menu_clipped(f, menu, rect);
 }
 
 /// What: Render Artix filter dropdown menu.
@@ -573,8 +570,7 @@ fn render_artix_filter_menu(
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(th.mauve)),
         );
-    f.render_widget(Clear, rect);
-    f.render_widget(menu, rect);
+    render_menu_clipped(f, menu, rect);
 }
 
 /// What: Render collapsed menu dropdown (contains Config/Lists, Panels, Options).
@@ -659,8 +655,29 @@ fn render_collapsed_menu(
         app,
         th,
     );
-    f.render_widget(Clear, rect);
-    f.render_widget(menu, rect);
+    render_menu_clipped(f, menu, rect);
+}
+
+/// What: Clear and draw a dropdown menu, clipped to the visible frame.
+///
+/// Inputs:
+/// - `f`: Frame to render into.
+/// - `menu`: Menu widget (bordered paragraph).
+/// - `rect`: Desired menu rectangle; may extend past the frame on tiny terminals.
+///
+/// Output:
+/// - Draws the visible part of the menu; draws nothing when no part is visible.
+///
+/// Details:
+/// - `Clear` indexes the buffer directly and panics outside it, so the rect is intersected
+///   with `f.area()` first (A.1: a 20x5 terminal crashed with exit code 101).
+fn render_menu_clipped(f: &mut Frame, menu: Paragraph<'_>, rect: Rect) {
+    let visible = rect.intersection(f.area());
+    if visible.is_empty() {
+        return;
+    }
+    f.render_widget(Clear, visible);
+    f.render_widget(menu, visible);
 }
 
 /// What: Render dropdown menus (Config/Lists, Panels, Options) on the overlay layer.
@@ -754,8 +771,7 @@ fn render_custom_repos_filter_menu(
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(th.mauve)),
         );
-    f.render_widget(Clear, rect);
-    f.render_widget(menu, rect);
+    render_menu_clipped(f, menu, rect);
 }
 
 #[cfg(test)]

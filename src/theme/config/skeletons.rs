@@ -508,6 +508,8 @@ keybind_comments_toggle = CTRL+T\n\
 # Run PKGBUILD checks; same setting as keybind_pkgbuild_checks / keybind_toggle_pkgbuild_checks\n\
 keybind_run_pkgbuild_checks = CTRL+K\n\
 keybind_cycle_pkgbuild_sections = CTRL+D\n\
+# Reopen the progress window hidden with Esc while an operation runs (or its result)\n\
+keybind_show_operation = CTRL+O\n\
 \n\
 # GLOBAL — Menus\n\
 keybind_toggle_config = Shift+C\n\

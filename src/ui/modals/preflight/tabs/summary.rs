@@ -489,6 +489,47 @@ fn build_display_items<'a>(
     display_items
 }
 
+/// What: Render what each known conflict will most likely cause, plus the proceed hint (B.14).
+///
+/// Inputs:
+/// - `app`: Application state for i18n and the conflict confirmation deadline.
+/// - `items`: Packages under review.
+/// - `dependency_info`: Dependency rows shown on the Deps tab.
+///
+/// Output:
+/// - One red line per conflict outcome; a bold "press again" line while the confirmation
+///   window armed by the first proceed press is open. Empty without conflicts.
+///
+/// Details:
+/// - Conflicts do not block the install; these lines make the consequence explicit.
+fn render_conflict_warnings(
+    app: &AppState,
+    items: &[PackageItem],
+    dependency_info: &[DependencyInfo],
+) -> Vec<Line<'static>> {
+    let th = theme();
+    let mut lines: Vec<Line<'static>> =
+        crate::logic::preflight::conflicts::conflict_warnings(app, items, dependency_info)
+            .into_iter()
+            .map(|warning| {
+                Line::from(Span::styled(
+                    format!("⚠ {warning}"),
+                    Style::default().fg(th.red),
+                ))
+            })
+            .collect();
+    let armed = app
+        .preflight_conflict_confirm_deadline
+        .is_some_and(|deadline| std::time::Instant::now() <= deadline);
+    if armed && !lines.is_empty() {
+        lines.push(Line::from(Span::styled(
+            i18n::t(app, "app.modals.preflight.summary.conflict_confirm_proceed"),
+            Style::default().fg(th.yellow).add_modifier(Modifier::BOLD),
+        )));
+    }
+    lines
+}
+
 /// What: Render install action dependencies (conflicts and upgrades).
 ///
 /// Inputs:
@@ -562,6 +603,7 @@ fn render_install_dependencies(
             })
             .add_modifier(Modifier::BOLD),
     )));
+    lines.extend(render_conflict_warnings(app, items, dependency_info));
     lines.push(Line::from(""));
 
     let display_items = build_display_items(items, &grouped, &installed_packages);
@@ -1508,5 +1550,64 @@ mod tests {
         let (text, style) = super::get_dependent_summary(&app, 0, false, None, true);
         assert_eq!(text, "Calculating reverse dependencies...");
         assert_eq!(style.fg, Some(th.subtext1));
+    }
+
+    /// What: The install summary explains a conflict and, once armed, how to proceed anyway.
+    ///
+    /// Inputs:
+    /// - Install of `jq` with a conflict row for installed `jq-git`; without and with an
+    ///   active conflict confirmation deadline.
+    ///
+    /// Output:
+    /// - The likely pacman outcome is always listed; the "press again" line only while armed.
+    ///
+    /// Details:
+    /// - B.14: conflicts warn instead of blocking.
+    #[test]
+    fn install_summary_explains_conflict_outcome() {
+        let mut app = app_with_en_us();
+        let items = [crate::state::PackageItem {
+            name: "jq".to_string(),
+            version: "1.8-1".to_string(),
+            description: String::new(),
+            source: crate::state::Source::Official {
+                repo: "extra".to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        }];
+        let deps = [crate::state::modal::DependencyInfo {
+            name: "jq-git".to_string(),
+            version: String::new(),
+            status: crate::state::modal::DependencyStatus::Conflict {
+                reason: "Conflicts with jq".to_string(),
+            },
+            source: crate::state::modal::DependencySource::Local,
+            required_by: vec!["jq".to_string()],
+            depends_on: Vec::new(),
+            is_core: false,
+            is_system: false,
+        }];
+        let text = |app: &crate::state::AppState| {
+            super::render_install_dependencies(app, &items, &deps, None)
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let warning = "jq conflicts with installed jq-git: Pacsea runs pacman without prompts, \
+                       so the install will most likely fail. Remove jq-git first, then install again.";
+        let confirm = "Press p or Enter again to install anyway.";
+
+        let unarmed = text(&app);
+        assert!(unarmed.contains(warning), "{unarmed}");
+        assert!(!unarmed.contains(confirm), "{unarmed}");
+
+        app.preflight_conflict_confirm_deadline =
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(10));
+        let armed = text(&app);
+        assert!(armed.contains(confirm), "{armed}");
     }
 }

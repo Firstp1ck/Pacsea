@@ -1,6 +1,48 @@
 use tokio::sync::mpsc;
 
-use crate::state::{AppState, PackageDetails, PackageItem, SearchResults, Source};
+use crate::state::{AppState, AurSearchStatus, PackageDetails, PackageItem, SearchResults, Source};
+
+/// What: Update the "AUR offline" marker from one search results message.
+///
+/// Inputs:
+/// - `app`: Application state.
+/// - `status`: AUR outcome carried by the message.
+///
+/// Output:
+/// - Sets `app.aur_search_offline` for `Unreachable`, clears it for `Answered`, and leaves
+///   it unchanged for `NotQueried`.
+///
+/// Details:
+/// - B.13: since A.15 an offline AUR only raises a toast per query, so the AUR filter chip
+///   keeps a persistent marker until the AUR answers again.
+const fn record_aur_search_status(app: &mut AppState, status: AurSearchStatus) {
+    match status {
+        AurSearchStatus::Answered => app.aur_search_offline = false,
+        AurSearchStatus::Unreachable => app.aur_search_offline = true,
+        AurSearchStatus::NotQueried => {}
+    }
+}
+
+/// What: Whether two package sources are the same repository (or both AUR).
+///
+/// Inputs:
+/// - `a`, `b`: Sources to compare.
+///
+/// Output:
+/// - `true` for the same official repository and architecture, or both AUR.
+///
+/// Details:
+/// - A query can get two result messages (official first, then merged with AUR). Restoring
+///   the selection by name alone moved it from `extra/foo` to `core/foo` between them.
+fn same_source(a: &Source, b: &Source) -> bool {
+    match (a, b) {
+        (Source::Official { repo: ra, arch: aa }, Source::Official { repo: rb, arch: ab }) => {
+            ra == rb && aa == ab
+        }
+        (Source::Aur, Source::Aur) => true,
+        _ => false,
+    }
+}
 
 /// What: Handle search results update event.
 ///
@@ -24,12 +66,14 @@ pub fn handle_search_results(
     if new_results.id != app.latest_query_id {
         return;
     }
+    record_aur_search_status(app, new_results.aur_status);
+    app.displayed_query_id = new_results.id;
 
     // Always process incoming worker results, even if query text is unchanged.
     // Startup index refresh can produce newer non-empty data for the same empty query.
     let query_text = app.input.trim().to_string();
 
-    let prev_selected_name = app.results.get(app.selected).map(|p| p.name.clone());
+    let prev_selected = app.results.get(app.selected).cloned();
     // Respect installed-only mode: keep results restricted to explicit installs
     let mut incoming = new_results.items;
     if app.installed_only_mode {
@@ -72,8 +116,13 @@ pub fn handle_search_results(
     }
     app.all_results = incoming;
     crate::logic::apply_filters_and_sort_preserve_selection(app);
-    let new_sel = prev_selected_name
-        .and_then(|name| app.results.iter().position(|p| p.name == name))
+    let new_sel = prev_selected
+        .and_then(|prev| {
+            app.results
+                .iter()
+                .position(|p| p.name == prev.name && same_source(&p.source, &prev.source))
+                .or_else(|| app.results.iter().position(|p| p.name == prev.name))
+        })
         .unwrap_or(0);
     app.selected = new_sel.min(app.results.len().saturating_sub(1));
     app.list_state.select(if app.results.is_empty() {
@@ -227,6 +276,63 @@ mod tests {
     }
 
     #[test]
+    /// What: The AUR offline marker follows the AUR outcome of current results.
+    ///
+    /// Inputs:
+    /// - Results for the latest query with `Unreachable`, then `NotQueried`, then
+    ///   `Answered`; and a stale `Answered` message for an older query.
+    ///
+    /// Output:
+    /// - Marker set by `Unreachable`, kept by `NotQueried` and by the stale message, cleared
+    ///   by `Answered`.
+    ///
+    /// Details:
+    /// - B.13: an offline AUR must stay visible after the per-query toast expires.
+    fn handle_search_results_tracks_aur_offline_marker() {
+        let mut app = new_app();
+        app.latest_query_id = 5;
+        let (details_tx, _details_rx) = mpsc::unbounded_channel();
+        let (index_tx, _index_rx) = mpsc::unbounded_channel();
+        let results = |id: u64, aur_status: AurSearchStatus| SearchResults {
+            id,
+            items: Vec::new(),
+            aur_status,
+        };
+
+        handle_search_results(
+            &mut app,
+            results(5, AurSearchStatus::Unreachable),
+            &details_tx,
+            &index_tx,
+        );
+        assert!(app.aur_search_offline);
+        handle_search_results(
+            &mut app,
+            results(5, AurSearchStatus::NotQueried),
+            &details_tx,
+            &index_tx,
+        );
+        assert!(app.aur_search_offline);
+        handle_search_results(
+            &mut app,
+            results(4, AurSearchStatus::Answered),
+            &details_tx,
+            &index_tx,
+        );
+        assert!(
+            app.aur_search_offline,
+            "stale results must not clear the marker"
+        );
+        handle_search_results(
+            &mut app,
+            results(5, AurSearchStatus::Answered),
+            &details_tx,
+            &index_tx,
+        );
+        assert!(!app.aur_search_offline);
+    }
+
+    #[test]
     /// What: Verify that `handle_search_results` ignores results with mismatched query ID.
     ///
     /// Inputs:
@@ -256,6 +362,7 @@ mod tests {
 
         let stale_results = SearchResults {
             id: 2, // Different from app.latest_query_id
+            aur_status: crate::state::AurSearchStatus::NotQueried,
             items: vec![PackageItem {
                 name: "new-package".to_string(),
                 version: "2.0.0".to_string(),
@@ -306,6 +413,7 @@ mod tests {
 
         let new_results = SearchResults {
             id: 1, // Matches app.latest_query_id
+            aur_status: crate::state::AurSearchStatus::NotQueried,
             items: vec![PackageItem {
                 name: "new-package".to_string(),
                 version: "2.0.0".to_string(),
@@ -322,9 +430,84 @@ mod tests {
         // Results should be updated
         assert_eq!(app.results.len(), 1);
         assert_eq!(app.results[0].name, "new-package");
+        // The displayed results now belong to the latest query (A.9)
+        assert_eq!(app.displayed_query_id, 1);
         // Cache should be updated
         assert_eq!(app.search_cache_query.as_deref(), Some("hello"));
         assert_eq!(app.search_cache_results.as_ref().map(Vec::len), Some(1));
+    }
+
+    #[tokio::test]
+    /// What: A second result message for the same query keeps the selected repository.
+    ///
+    /// Inputs:
+    /// - `foo` in `core` and `extra`, with the `extra` row selected; then the merged reply
+    ///   (same rows plus an AUR row) for the same query id.
+    ///
+    /// Output:
+    /// - The selection stays on `extra/foo`.
+    ///
+    /// Details:
+    /// - Regression test for the Sol review of A.15: selection was restored by name only.
+    // Current-thread runtime with no `.await`: the spawned enrichment task never runs, so no
+    // pacman query starts.
+    async fn second_reply_keeps_selected_repository() {
+        let row = |repo: &str| PackageItem {
+            name: "foo".to_string(),
+            version: "1".to_string(),
+            description: String::new(),
+            source: Source::Official {
+                repo: repo.to_string(),
+                arch: "x86_64".to_string(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        };
+        let mut app = new_app();
+        app.latest_query_id = 1;
+        app.input = "foo".to_string();
+        let (details_tx, _details_rx) = mpsc::unbounded_channel();
+        let (index_tx, _index_rx) = mpsc::unbounded_channel();
+        let official = vec![row("core"), row("extra")];
+        handle_search_results(
+            &mut app,
+            SearchResults {
+                id: 1,
+                aur_status: crate::state::AurSearchStatus::NotQueried,
+                items: official.clone(),
+            },
+            &details_tx,
+            &index_tx,
+        );
+        let extra = app
+            .results
+            .iter()
+            .position(|p| matches!(&p.source, Source::Official { repo, .. } if repo == "extra"))
+            .expect("extra row");
+        app.selected = extra;
+
+        let mut merged = official;
+        merged.push(PackageItem {
+            source: Source::Aur,
+            name: "foo-git".to_string(),
+            ..row("aur")
+        });
+        handle_search_results(
+            &mut app,
+            SearchResults {
+                id: 1,
+                aur_status: crate::state::AurSearchStatus::NotQueried,
+                items: merged,
+            },
+            &details_tx,
+            &index_tx,
+        );
+        assert!(
+            matches!(&app.results[app.selected].source, Source::Official { repo, .. } if repo == "extra"),
+            "selection moved to {:?}",
+            app.results[app.selected].source
+        );
     }
 
     #[tokio::test]
@@ -352,6 +535,7 @@ mod tests {
         let (index_tx, _index_rx) = mpsc::unbounded_channel();
         let fresh_results = SearchResults {
             id: 5,
+            aur_status: crate::state::AurSearchStatus::NotQueried,
             items: vec![PackageItem {
                 name: "linux".to_string(),
                 version: "6.0".to_string(),

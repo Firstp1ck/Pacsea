@@ -25,6 +25,7 @@ use std::fmt::Write;
 ///
 /// Details:
 /// - Should be called after spawning external processes (like terminals) that might disable mouse capture.
+/// - Also re-enables bracketed paste, which such processes may disable too.
 /// - Safe to call multiple times.
 /// - In headless/test mode (`PACSEA_TEST_HEADLESS=1`), this is a no-op to prevent mouse escape sequences from appearing in test output.
 /// - If terminal raw mode is not active, this is a no-op to avoid leaking mouse-reporting sequences into normal shell sessions (e.g. tests/doctests).
@@ -41,7 +42,13 @@ pub fn ensure_mouse_capture() {
         #[cfg(not(target_os = "windows"))]
         {
             use crossterm::execute;
-            let _ = execute!(std::io::stdout(), crossterm::event::EnableMouseCapture);
+            // External programs may also turn bracketed paste off; without it a
+            // pasted newline acts as Enter again (A.3).
+            let _ = execute!(
+                std::io::stdout(),
+                crossterm::event::EnableMouseCapture,
+                crossterm::event::EnableBracketedPaste
+            );
         }
     }
 }

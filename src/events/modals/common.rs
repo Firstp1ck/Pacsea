@@ -347,6 +347,8 @@ fn consume_repo_apply_overlap_on_preflight_exec_enter(
 ///
 /// Details:
 /// - Handles Esc/q to close, Enter to show summary, l to toggle verbose, x to abort
+/// - Esc/q while the operation is in progress only hides the window (B.4) and keeps the
+///   repository overlap check and Repositories reopen step for the finished window
 /// - Success must be passed in since app.modal is taken during dispatch
 pub(super) fn handle_preflight_exec(
     ke: KeyEvent,
@@ -358,6 +360,12 @@ pub(super) fn handle_preflight_exec(
 ) -> bool {
     match ke.code {
         KeyCode::Esc | KeyCode::Char('q') => {
+            if app.operation_in_progress() {
+                // B.4: this only hides the window; the repository follow-up steps run when the
+                // finished window is shown again (`keybind_show_operation`) and closed.
+                app.modal = crate::state::Modal::None;
+                return true;
+            }
             app.pending_repo_apply_overlap_check = None;
             let reopen_ok = success == Some(true);
             if !reopen_ok {
@@ -469,26 +477,38 @@ pub(super) fn handle_post_summary(
 ///
 /// Inputs:
 /// - `ke`: Key event
-/// - `app`: Mutable application state
+/// - `app`: Mutable application state (the Help modal was taken out of `app.modal`)
 ///
 /// Output:
-/// - `true` if Esc was pressed (to stop propagation), otherwise `false`
+/// - `true` (every key is consumed by the Help overlay)
 ///
 /// Details:
-/// - Handles Esc/Enter to close
-/// - Returns `true` for Esc to prevent mode toggling in search handler
+/// - Esc, Enter, `q` and the help keybind close Help and reset the scroll.
+/// - `j`/`k`/Up/Down scroll one line, PageUp/PageDown ten, Home/End to the ends
+///   (`render_help` clamps the offset to the content).
+/// - Any other key keeps Help open. It used to close it, which made content below the
+///   first screen unreachable from the keyboard (A.14).
 pub(super) fn handle_help(ke: KeyEvent, app: &mut AppState) -> bool {
-    match ke.code {
-        KeyCode::Esc => {
-            app.modal = crate::state::Modal::None;
-            true // Stop propagation to prevent mode toggle
-        }
-        KeyCode::Enter | KeyCode::Char('\n' | '\r') => {
-            app.modal = crate::state::Modal::None;
-            false
-        }
-        _ => false,
+    let closes = matches!(
+        ke.code,
+        KeyCode::Esc | KeyCode::Enter | KeyCode::Char('\n' | '\r' | 'q')
+    ) || crate::events::utils::matches_any(&ke, &app.keymap.help_overlay);
+    if closes {
+        app.modal = crate::state::Modal::None;
+        app.help_scroll = 0;
+        return true;
     }
+    app.help_scroll = match ke.code {
+        KeyCode::Down | KeyCode::Char('j') => app.help_scroll.saturating_add(1),
+        KeyCode::Up | KeyCode::Char('k') => app.help_scroll.saturating_sub(1),
+        KeyCode::PageDown => app.help_scroll.saturating_add(10),
+        KeyCode::PageUp => app.help_scroll.saturating_sub(10),
+        KeyCode::Home => 0,
+        KeyCode::End => u16::MAX,
+        _ => app.help_scroll,
+    };
+    app.modal = crate::state::Modal::Help;
+    true
 }
 
 /// What: Calculate scroll offset to keep the selected item in the middle of the viewport.

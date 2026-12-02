@@ -1252,7 +1252,7 @@ pub(super) fn body_with_title(
 }
 
 /// Clamp a line offset against unwrapped content and the current inner height.
-pub(super) fn clamp_line_scroll(offset: u16, lines: &[Line<'static>], area: Rect) -> u16 {
+pub(in crate::ui) fn clamp_line_scroll(offset: u16, lines: &[Line<'static>], area: Rect) -> u16 {
     let viewport = usize::from(area.height.saturating_sub(2)).max(1);
     let width = usize::from(area.width.saturating_sub(2).max(1));
     let wrapped_lines = lines
@@ -1264,7 +1264,7 @@ pub(super) fn clamp_line_scroll(offset: u16, lines: &[Line<'static>], area: Rect
 }
 
 /// Count Ratatui-style word-wrapped display rows for scrolling and mouse hit seams.
-pub(super) fn wrapped_line_count(line: &Line<'static>, width: usize) -> usize {
+pub(in crate::ui) fn wrapped_line_count(line: &Line<'static>, width: usize) -> usize {
     let text = line
         .spans
         .iter()

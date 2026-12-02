@@ -10,9 +10,7 @@ use std::hash::{Hash, Hasher};
 use super::super::utils::matches_any;
 use super::helpers::navigate_pane;
 use super::preflight_helpers::open_preflight_modal;
-use crate::events::utils::{
-    byte_index_for_char, char_count, move_sel_cached_with_vote_state, refresh_install_details,
-};
+use crate::events::utils::{byte_index_for_char, char_count, move_sel_cached_with_vote_state};
 
 /// What: Handle numeric selection (1-9) for config menu items.
 ///
@@ -488,6 +486,9 @@ fn handle_preflight_open(ke: &KeyEvent, app: &mut AppState) -> bool {
     let should_open = matches_any(ke, &app.keymap.search_install)
         || matches!(ke.code, KeyCode::Char('\n' | '\r') | KeyCode::Enter);
 
+    if should_open && super::helpers::enter_blocked_by_stale_results(app) {
+        return true;
+    }
     if should_open && let Some(item) = app.results.get(app.selected).cloned() {
         if app.installed_only_mode {
             tracing::debug!(
@@ -538,20 +539,7 @@ fn handle_pane_navigation(
                 app.focus = crate::state::Focus::Install;
                 return true;
             }
-            if app.installed_only_mode {
-                app.right_pane_focus = crate::state::RightPaneFocus::Downgrade;
-                if app.downgrade_state.selected().is_none() && !app.downgrade_list.is_empty() {
-                    app.downgrade_state.select(Some(0));
-                }
-                app.focus = crate::state::Focus::Install;
-                crate::events::utils::refresh_downgrade_details(app, details_tx);
-            } else {
-                if app.install_state.selected().is_none() && !app.install_list.is_empty() {
-                    app.install_state.select(Some(0));
-                }
-                app.focus = crate::state::Focus::Install;
-                refresh_install_details(app, details_tx);
-            }
+            crate::events::pane_cycle::focus_next_non_empty_pane(app, details_tx, preview_tx);
             true
         }
         _ => false,
@@ -862,6 +850,106 @@ fn handle_aur_vote_action(ke: &KeyEvent, app: &mut AppState) -> bool {
     true
 }
 
+/// Characters `handle_navigation` treats as movement in normal mode, whatever the modifiers.
+const NORMAL_MODE_FIXED_NAV_CHARS: [char; 2] = ['j', 'k'];
+
+/// What: Report whether a key has a meaning anywhere Search normal mode can route it.
+///
+/// Inputs:
+/// - `ke`: Key event from terminal.
+/// - `app`: Application state holding the effective keymap and app mode.
+///
+/// Output:
+/// - `true` when the key matches a hard-coded normal-mode arm or any keymap entry that a
+///   global, Search, or normal-mode handler consults.
+///
+/// Details:
+/// - Checked in addition to the handlers' own return values, because several handlers
+///   return `false` for a bound key when its action does not apply right now (for example
+///   News `r` on an already-read item, or Pi Scan outside Package mode). Such keys must
+///   keep their meaning rather than being typed.
+/// - News feed read/unread bindings only count in News mode, where they are active.
+fn is_bound_in_normal_mode(ke: &KeyEvent, app: &AppState) -> bool {
+    if let KeyCode::Char(ch) = ke.code
+        && (NORMAL_MODE_FIXED_NAV_CHARS.contains(&ch) || matches!(ch, ' ' | '\n' | '\r'))
+    {
+        return true;
+    }
+    let km = &app.keymap;
+    let lists: [&[crate::theme::KeyChord]; 37] = [
+        &km.help_overlay,
+        &km.reload_config,
+        &km.config_editor_pi_scan_setup,
+        &km.exit,
+        &km.show_pkgbuild,
+        &km.comments_toggle,
+        &km.run_pkgbuild_checks,
+        &km.cycle_pkgbuild_sections,
+        &km.show_operation,
+        &km.change_sort,
+        &km.pane_next,
+        &km.pane_left,
+        &km.pane_right,
+        &km.config_menu_toggle,
+        &km.options_menu_toggle,
+        &km.panels_menu_toggle,
+        &km.search_move_up,
+        &km.search_move_down,
+        &km.search_page_up,
+        &km.search_page_down,
+        &km.search_add,
+        &km.search_install,
+        &km.search_focus_left,
+        &km.search_focus_right,
+        &km.search_backspace,
+        &km.search_insert_clear,
+        &km.search_normal_toggle,
+        &km.search_normal_insert,
+        &km.search_normal_select_left,
+        &km.search_normal_select_right,
+        &km.search_normal_delete,
+        &km.search_normal_clear,
+        &km.search_normal_open_status,
+        &km.search_normal_import,
+        &km.search_normal_export,
+        &km.search_normal_updates,
+        &km.search_normal_pi_scan,
+    ];
+    if lists.iter().any(|list| matches_any(ke, list)) || matches_any(ke, &km.toggle_fuzzy) {
+        return true;
+    }
+    matches!(app.app_mode, crate::state::types::AppMode::News)
+        && (matches_any(ke, &km.news_mark_read_feed)
+            || matches_any(ke, &km.news_mark_unread_feed)
+            || matches_any(ke, &km.news_toggle_read_feed))
+}
+
+/// What: Return the character to type when a normal-mode key is an unbound printable key.
+///
+/// Inputs:
+/// - `ke`: Key event from terminal.
+/// - `app`: Application state holding the effective keymap.
+///
+/// Output:
+/// - `Some(ch)` for a printable character pressed with no modifier or Shift only that no
+///   normal-mode binding claims; `None` otherwise.
+///
+/// Details:
+/// - B.1: the search box looks like a text field, so a stray letter in normal mode should
+///   type instead of being swallowed. Ctrl/Alt/Super chords never qualify.
+fn unbound_printable_char(ke: &KeyEvent, app: &AppState) -> Option<char> {
+    let KeyCode::Char(ch) = ke.code else {
+        return None;
+    };
+    if !(ke.modifiers - KeyModifiers::SHIFT).is_empty() || ch.is_control() {
+        return None;
+    }
+    if is_bound_in_normal_mode(ke, app) {
+        return None;
+    }
+    Some(ch)
+}
+
 /// What: Handle key events in Normal mode for the Search pane.
 ///
 /// Inputs:
@@ -878,6 +966,8 @@ fn handle_aur_vote_action(ke: &KeyEvent, app: &mut AppState) -> bool {
 /// Details:
 /// - Handles vim-like navigation, selection, deletion, menu toggles, import/export, and preflight opening.
 /// - Supports numeric selection for config menu items.
+/// - A printable key that no handler or binding claims switches to insert mode and is typed
+///   into the query (see [`unbound_printable_char`]).
 pub fn handle_normal_mode(
     ke: KeyEvent,
     app: &mut AppState,
@@ -942,6 +1032,13 @@ pub fn handle_normal_mode(
     // Handle pane navigation
     if handle_pane_navigation(&ke, app, details_tx, preview_tx) {
         return false;
+    }
+
+    // Nothing claimed the key: an unbound printable character switches to insert and types.
+    if let Some(ch) = unbound_printable_char(&ke, app) {
+        app.search_normal_mode = false;
+        app.search_select_anchor = None;
+        super::insert_mode::insert_text(ch.encode_utf8(&mut [0; 4]), app, query_tx);
     }
 
     false
@@ -1051,5 +1148,117 @@ mod tests {
         );
         assert!(!handled);
         assert!(app.news_read_ids.contains("three"));
+    }
+
+    /// What: Send one key through `handle_normal_mode` with throwaway channels.
+    ///
+    /// Inputs:
+    /// - `app`: Application state in Search normal mode.
+    /// - `ke`: Key event to deliver.
+    ///
+    /// Output:
+    /// - None; `app` is updated in place.
+    ///
+    /// Details:
+    /// - Receivers are dropped, so sends are ignored.
+    fn press_normal(app: &mut AppState, ke: KeyEvent) {
+        let (query_tx, _query_rx) = mpsc::unbounded_channel();
+        let (details_tx, _details_rx) = mpsc::unbounded_channel();
+        let (add_tx, _add_rx) = mpsc::unbounded_channel();
+        let (preview_tx, _preview_rx) = mpsc::unbounded_channel();
+        let (comments_tx, _comments_rx) = mpsc::unbounded_channel();
+        let _ = handle_normal_mode(
+            ke,
+            app,
+            &query_tx,
+            &details_tx,
+            &add_tx,
+            &preview_tx,
+            &comments_tx,
+        );
+    }
+
+    #[test]
+    /// What: An unbound printable key in normal mode switches to insert and types it.
+    ///
+    /// Inputs:
+    /// - Normal mode with query `rip`; plain `g`, then (back in normal mode) Shift+`Z`.
+    ///
+    /// Output:
+    /// - Query becomes `ripg` and then `ripgZ`; normal mode is left each time.
+    ///
+    /// Details:
+    /// - B.1: letters typed in normal mode were silently swallowed.
+    fn unbound_printable_key_switches_to_insert_and_types() {
+        let mut app = AppState {
+            input: "rip".to_string(),
+            search_caret: 3,
+            search_normal_mode: true,
+            ..AppState::default()
+        };
+        press_normal(&mut app, key(KeyCode::Char('g')));
+        assert!(!app.search_normal_mode);
+        assert_eq!(app.input, "ripg");
+        assert_eq!(app.search_caret, 4);
+
+        app.search_normal_mode = true;
+        press_normal(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('Z'), KeyModifiers::SHIFT),
+        );
+        assert!(!app.search_normal_mode);
+        assert_eq!(app.input, "ripgZ");
+    }
+
+    #[test]
+    /// What: Bound normal-mode keys keep their meaning and are never typed.
+    ///
+    /// Inputs:
+    /// - Normal mode with query `rip`; `j`, `k`, `h`, `l` (default bindings), Shift+`A`
+    ///   (Pi Scan, inactive in News mode), `r` in News mode with the item already read, and
+    ///   Ctrl+`g` (modifier other than Shift).
+    ///
+    /// Output:
+    /// - Normal mode stays on and the query is unchanged after every key.
+    ///
+    /// Details:
+    /// - B.1: the insert fallback must consult the keymap, not just the match arms that fired.
+    fn bound_or_modified_keys_stay_in_normal_mode() {
+        let mut app = AppState {
+            input: "rip".to_string(),
+            search_caret: 3,
+            search_normal_mode: true,
+            ..AppState::default()
+        };
+        for ke in [
+            key(KeyCode::Char('j')),
+            key(KeyCode::Char('k')),
+            key(KeyCode::Char('h')),
+            key(KeyCode::Char('l')),
+            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL),
+        ] {
+            press_normal(&mut app, ke);
+            assert!(app.search_normal_mode, "{ke:?} left normal mode");
+            assert_eq!(app.input, "rip", "{ke:?} changed the query");
+        }
+
+        let item = make_news_item("read", "https://example.com/read");
+        let mut news_app = AppState {
+            app_mode: AppMode::News,
+            news_items: vec![item.clone()],
+            news_results: vec![item],
+            news_search_input: "ar".to_string(),
+            search_normal_mode: true,
+            ..AppState::default()
+        };
+        news_app.news_read_ids.insert("read".to_string());
+        for ke in [
+            key(KeyCode::Char('r')),
+            KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT),
+        ] {
+            press_normal(&mut news_app, ke);
+            assert!(news_app.search_normal_mode, "{ke:?} left normal mode");
+            assert_eq!(news_app.news_search_input, "ar", "{ke:?} was typed");
+        }
     }
 }

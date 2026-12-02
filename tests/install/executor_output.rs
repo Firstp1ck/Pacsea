@@ -494,6 +494,7 @@ fn integration_executor_request_install() {
         items: items.clone(),
         password: Some("testpassword".to_string().into()),
         dry_run: false,
+        refresh_sync_db: false,
     };
 
     match request {
@@ -501,6 +502,7 @@ fn integration_executor_request_install() {
             items,
             password,
             dry_run,
+            refresh_sync_db,
         } => {
             assert_eq!(items.len(), 2);
             assert_eq!(items[0].name, "ripgrep");
@@ -508,6 +510,7 @@ fn integration_executor_request_install() {
             // Avoid logging password on assert failure.
             assert!(password.as_deref() == Some("testpassword"), "Password mismatch");
             assert!(!dry_run);
+            assert!(!refresh_sync_db);
         }
         _ => panic!("Expected ExecutorRequest::Install"),
     }

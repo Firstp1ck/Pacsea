@@ -356,6 +356,7 @@ fn handle_sort_menu_click(
 /// - `my`: Mouse Y coordinate
 /// - `app`: Mutable application state
 /// - `details_tx`: Channel to request package details
+/// - `query_tx`: Channel to re-run the search query after a view toggle
 ///
 /// Output:
 /// - `Some(false)` if handled, `None` otherwise
@@ -364,6 +365,7 @@ fn handle_options_menu_click(
     my: u16,
     app: &mut AppState,
     details_tx: &mpsc::UnboundedSender<PackageItem>,
+    query_tx: &mpsc::UnboundedSender<crate::state::QueryInput>,
 ) -> Option<bool> {
     if let Some((_x, y, _w, _h)) = app.options_menu_rect {
         let row = my.saturating_sub(y) as usize;
@@ -398,7 +400,9 @@ fn handle_options_menu_click(
             }
         } else {
             match row {
-                0 => handle_installed_only_toggle(app, details_tx),
+                0 => crate::events::global::handle_options_installed_only_toggle(
+                    app, details_tx, query_tx,
+                ),
                 1 => handle_system_update_option(app),
                 2 => handle_optional_deps_option(app),
                 3 => handle_repositories_option(app),
@@ -411,73 +415,6 @@ fn handle_options_menu_click(
         Some(false)
     } else {
         None
-    }
-}
-
-/// Handle installed-only mode toggle.
-///
-/// What: Toggles between showing all packages and only explicitly installed packages.
-///
-/// Inputs:
-/// - `app`: Mutable application state
-/// - `details_tx`: Channel to request package details
-///
-/// Details:
-/// - When enabling, saves installed packages list to config directory
-fn handle_installed_only_toggle(
-    app: &mut AppState,
-    details_tx: &mpsc::UnboundedSender<PackageItem>,
-) {
-    use std::collections::HashSet;
-    if app.installed_only_mode {
-        if let Some(prev) = app.results_backup_for_toggle.take() {
-            app.all_results = prev;
-        }
-        app.installed_only_mode = false;
-        app.right_pane_focus = crate::state::RightPaneFocus::Install;
-        crate::logic::apply_filters_and_sort_preserve_selection(app);
-        crate::events::utils::refresh_selected_details(app, details_tx);
-    } else {
-        app.results_backup_for_toggle = Some(app.all_results.clone());
-        let explicit = crate::index::explicit_names();
-        let mut items: Vec<crate::state::PackageItem> = crate::index::all_official()
-            .into_iter()
-            .filter(|p| explicit.contains(&p.name))
-            .collect();
-        let official_names: HashSet<String> = items.iter().map(|p| p.name.clone()).collect();
-        for name in explicit {
-            if !official_names.contains(&name) {
-                let is_eos = crate::index::is_eos_name(&name);
-                let src = if is_eos {
-                    crate::state::Source::Official {
-                        repo: "EOS".to_string(),
-                        arch: String::new(),
-                    }
-                } else {
-                    crate::state::Source::Aur
-                };
-                items.push(crate::state::PackageItem {
-                    name,
-                    version: String::new(),
-                    description: String::new(),
-                    source: src,
-                    popularity: None,
-                    out_of_date: None,
-                    orphaned: false,
-                });
-            }
-        }
-        app.all_results = items;
-        app.installed_only_mode = true;
-        app.right_pane_focus = crate::state::RightPaneFocus::Remove;
-        crate::logic::apply_filters_and_sort_preserve_selection(app);
-        crate::events::utils::refresh_selected_details(app, details_tx);
-
-        let path = crate::theme::config_dir().join("installed_packages.txt");
-        // Query pacman directly with current mode to ensure file reflects the setting
-        let names = crate::index::query_explicit_packages_sync(app.installed_packages_mode);
-        let body = names.join("\n");
-        let _ = std::fs::write(path, body);
     }
 }
 
@@ -887,6 +824,7 @@ const fn click_on_filter_overflow_targets(mx: u16, my: u16, app: &AppState) -> b
 /// - `my`: Mouse Y coordinate (row)
 /// - `app`: Mutable application state containing menu state and UI rectangles
 /// - `details_tx`: Channel to request package details when selection changes
+/// - `query_tx`: Channel to re-run the search query after a view toggle
 ///
 /// Output:
 /// - `Some(bool)` if the event was handled (consumed by a menu), `None` if not handled.
@@ -906,6 +844,7 @@ pub(super) fn handle_menus_mouse(
     my: u16,
     app: &mut AppState,
     details_tx: &mpsc::UnboundedSender<PackageItem>,
+    query_tx: &mpsc::UnboundedSender<crate::state::QueryInput>,
 ) -> Option<bool> {
     // Check button clicks first
     // Config editor shows both strips; News mode only the news strip; Package mode only updates.
@@ -957,7 +896,7 @@ pub(super) fn handle_menus_mouse(
         return handle_sort_menu_click(mx, my, app, details_tx);
     }
     if app.options_menu_open && point_in_rect(mx, my, app.options_menu_rect) {
-        return handle_options_menu_click(mx, my, app, details_tx);
+        return handle_options_menu_click(mx, my, app, details_tx, query_tx);
     }
     if app.config_menu_open && point_in_rect(mx, my, app.config_menu_rect) {
         return handle_config_menu_click(mx, my, app, details_tx);
@@ -1066,6 +1005,7 @@ mod tests {
     #[test]
     fn options_menu_click_opens_pi_scan_from_package_and_news() {
         let (details_tx, _details_rx) = mpsc::unbounded_channel();
+        let (query_tx, _query_rx) = mpsc::unbounded_channel();
         for (mode, row) in [(AppMode::Package, 4_u16), (AppMode::News, 3_u16)] {
             let mut app = crate::state::AppState {
                 app_mode: mode,
@@ -1074,7 +1014,7 @@ mod tests {
                 ..crate::state::AppState::default()
             };
 
-            let handled = handle_options_menu_click(6, 10 + row, &mut app, &details_tx);
+            let handled = handle_options_menu_click(6, 10 + row, &mut app, &details_tx, &query_tx);
 
             assert_eq!(handled, Some(false));
             assert!(matches!(app.app_mode, AppMode::PiScan));
@@ -1181,6 +1121,7 @@ mod tests {
     ///   `custom_repos_filter_menu_open`, so the subsequent filter pass ignored checkbox toggles.
     fn handle_menus_mouse_leaves_custom_repos_dropdown_open_for_filter_pass() {
         let (tx, _rx) = mpsc::unbounded_channel();
+        let (query_tx, _query_rx) = mpsc::unbounded_channel();
         let mut app = crate::state::AppState {
             custom_repos_filter_menu_open: true,
             custom_repos_filter_menu_rect: Some((50u16, 3u16, 24u16, 5u16)),
@@ -1189,7 +1130,7 @@ mod tests {
         let mx = 55u16;
         let my = 5u16;
         assert!(super::click_on_filter_overflow_targets(mx, my, &app));
-        let r = super::handle_menus_mouse(mx, my, &mut app, &tx);
+        let r = super::handle_menus_mouse(mx, my, &mut app, &tx, &query_tx);
         assert!(r.is_none());
         assert!(app.custom_repos_filter_menu_open);
     }

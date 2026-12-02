@@ -108,15 +108,22 @@ async fn main() {
                 tracing::info!(path = %log_path.display(), "logging initialized");
             }
             Err(e) => {
-                // Fallback: init stderr logger to avoid blocking startup
+                // Fallback: log to stderr only when it is not the terminal the TUI draws on;
+                // otherwise every log line is printed across the panes (A.12). The TUI shows a
+                // read-only config warning instead.
+                use std::io::IsTerminal;
                 let env_filter = build_env_filter(&log_level);
-                tracing_subscriber::fmt()
+                let builder = tracing_subscriber::fmt()
                     .with_env_filter(env_filter)
                     .with_target(false)
                     .with_ansi(!args.no_color)
-                    .with_timer(PacseaTimer)
-                    .init();
-                tracing::warn!(error = %e, "failed to open log file; using stderr");
+                    .with_timer(PacseaTimer);
+                if std::io::stderr().is_terminal() {
+                    builder.with_writer(std::io::sink).init();
+                } else {
+                    builder.init();
+                    tracing::warn!(error = %e, "failed to open log file; using stderr");
+                }
             }
         }
     }

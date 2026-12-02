@@ -8,6 +8,8 @@
 pub(super) struct TitleI18nStrings {
     /// Translated "Results" title text.
     pub(super) results_title: String,
+    /// Installed-view title template with one `{}` for the count; `None` outside installed-only mode.
+    pub(super) installed_title_template: Option<String>,
     /// Translated sort button text.
     pub(super) sort_button: String,
     /// Translated options button text.

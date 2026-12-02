@@ -2,7 +2,7 @@ use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout},
     prelude::{Alignment, Rect},
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Paragraph},
 };
@@ -80,6 +80,50 @@ fn package_updates_top_bar_label(app: &AppState) -> String {
         (pending > 0).then(|| i18n::t_fmt1(app, "app.pi_scan.top_bar.rescans_pending", pending))
     };
     pi_status.map_or_else(|| updates.clone(), |status| format!("{updates} · {status}"))
+}
+
+/// What: Top-bar text and colour for an operation whose progress window is not shown.
+///
+/// Inputs:
+/// - `app`: Application state.
+/// - `th`: Active theme.
+///
+/// Output:
+/// - `Some((text, colour))` while the executor is busy and the `PreflightExec` modal is not
+///   shown, or while a finished operation's window is still hidden; otherwise `None`.
+///
+/// Details:
+/// - Esc hides the progress window without stopping pacman (A.17). The text names the
+///   `keybind_show_operation` key that shows the window again (B.4); without a binding the
+///   running text has no key and a finished hidden window is not announced.
+/// - A finished hidden window shows the executor's exit result from
+///   `app.last_operation_success`: green "✓ … finished" or red "✗ … failed", the success and
+///   failure colours of the post-operation summary. Running (or an unknown result) stays yellow.
+fn hidden_operation_status(app: &AppState, th: &crate::theme::Theme) -> Option<(String, Color)> {
+    if matches!(app.modal, crate::state::Modal::PreflightExec { .. }) {
+        return None;
+    }
+    let key = app
+        .keymap
+        .show_operation
+        .first()
+        .map(crate::theme::KeyChord::label);
+    if app.executor_running {
+        let text = key.map_or_else(
+            || i18n::t(app, "app.updates_button.operation_running"),
+            |key| i18n::t_fmt1(app, "app.updates_button.operation_running_with_key", key),
+        );
+        return Some((text, th.yellow));
+    }
+    if app.hidden_operation_modal.is_some() {
+        let (text_key, colour) = match app.last_operation_success {
+            Some(true) => ("app.updates_button.operation_succeeded_with_key", th.green),
+            Some(false) => ("app.updates_button.operation_failed_with_key", th.red),
+            None => ("app.updates_button.operation_finished_with_key", th.yellow),
+        };
+        return key.map(|key| (i18n::t_fmt1(app, text_key, key), colour));
+    }
+    None
 }
 
 /// Build the compact app-wide unattended Pi scan preference indicator.
@@ -296,6 +340,7 @@ pub fn render_updates_button(f: &mut Frame, app: &mut AppState, area: Rect) {
         return;
     }
 
+    let operation_status = hidden_operation_status(app, &th);
     // Check if lockout status should be displayed
     let lockout_text: Option<String> = if app.faillock_locked {
         app.faillock_remaining_minutes.map_or_else(
@@ -314,6 +359,11 @@ pub fn render_updates_button(f: &mut Frame, app: &mut AppState, area: Rect) {
         )
     } else {
         None
+    };
+    let (lockout_text, status_color) = match (lockout_text, operation_status) {
+        (Some(lockout), _) => (Some(lockout), th.red),
+        (None, Some((text, colour))) => (Some(text), colour),
+        (None, None) => (None, th.yellow),
     };
 
     let lockout_w = lockout_text.as_ref().map_or(0u16, |lockout| {
@@ -377,7 +427,7 @@ pub fn render_updates_button(f: &mut Frame, app: &mut AppState, area: Rect) {
 
     if let Some(lockout) = lockout_text.filter(|_| lockout_w > 0) {
         let lockout_style = Style::default()
-            .fg(th.red)
+            .fg(status_color)
             .bg(th.base)
             .add_modifier(Modifier::BOLD);
         let lockout_line = Line::from(Span::styled(lockout, lockout_style));
@@ -627,5 +677,141 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    /// What: The top bar shows a running indicator while the progress window is hidden.
+    ///
+    /// Inputs:
+    /// - Executor running with no modal, then with the `PreflightExec` modal open.
+    ///
+    /// Output:
+    /// - Indicator shown only while the modal is hidden.
+    ///
+    /// Details:
+    /// - Regression test for A.17: after Esc nothing showed that pacman was still running.
+    fn hidden_operation_shows_running_indicator() {
+        let mut app = ready_app();
+        app.app_mode = AppMode::Package;
+        app.executor_running = true;
+        let hidden = render_row(160, &mut app);
+        assert!(hidden.contains("Operation running"), "{hidden:?}");
+
+        app.modal = crate::state::Modal::PreflightExec {
+            verbose: false,
+            log_lines: Vec::new(),
+            abortable: false,
+            items: Vec::new(),
+            action: crate::state::PreflightAction::Install,
+            tab: crate::state::PreflightTab::Summary,
+            success: None,
+            header_chips: crate::state::modal::PreflightHeaderChips::default(),
+        };
+        let shown = render_row(160, &mut app);
+        assert!(!shown.contains("Operation running"), "{shown:?}");
+    }
+
+    #[test]
+    /// What: The running indicator names the key that reopens the hidden progress window.
+    ///
+    /// Inputs:
+    /// - Default keymap, no modal shown: executor running; then finished with a hidden window;
+    ///   then nothing hidden.
+    ///
+    /// Output:
+    /// - Running: "⏳ Operation running — Ctrl+O: show". Finished but still hidden:
+    ///   "Operation finished — Ctrl+O: show". Dismissed: no indicator.
+    ///
+    /// Details:
+    /// - B.4: the indicator used to give no way back to the hidden window.
+    fn hidden_operation_indicator_names_reopen_key() {
+        let mut app = ready_app();
+        app.app_mode = AppMode::Package;
+        app.keymap = crate::theme::KeyMap::default();
+        app.executor_running = true;
+        // The emoji fills two cells, so the buffer text has a padding cell after it.
+        let running = render_row(200, &mut app);
+        assert!(running.contains('⏳'), "{running:?}");
+        assert!(
+            running.contains("Operation running — Ctrl+O: show"),
+            "{running:?}"
+        );
+
+        app.executor_running = false;
+        app.hidden_operation_modal = Some(crate::state::Modal::None);
+        let finished = render_row(200, &mut app);
+        assert!(
+            finished.contains("Operation finished — Ctrl+O: show"),
+            "{finished:?}"
+        );
+
+        app.hidden_operation_modal = None;
+        let dismissed = render_row(200, &mut app);
+        assert!(!dismissed.contains("Operation"), "{dismissed:?}");
+    }
+
+    /// What: Render one top-bar row and return its text plus the colour of the first match.
+    ///
+    /// Inputs:
+    /// - `app`: State to render at 200 columns.
+    /// - `needle`: Character whose cell colour is returned.
+    ///
+    /// Output:
+    /// - The row text and the foreground colour of the first cell showing `needle`, if any.
+    ///
+    /// Details:
+    /// - Lets the B.4 indicator test check the success/failure styling, not only the text.
+    fn render_row_with_colour(
+        app: &mut AppState,
+        needle: &str,
+    ) -> (String, Option<ratatui::style::Color>) {
+        let mut terminal = Terminal::new(TestBackend::new(200, 1)).expect("terminal");
+        terminal
+            .draw(|frame| render_updates_button(frame, app, frame.area()))
+            .expect("top bar render");
+        let cells = &terminal.backend().buffer().content;
+        let text = cells.iter().map(ratatui::buffer::Cell::symbol).collect();
+        let colour = cells
+            .iter()
+            .find(|cell| cell.symbol() == needle)
+            .map(|cell| cell.fg);
+        (text, colour)
+    }
+
+    #[test]
+    /// What: A hidden finished operation's indicator says whether it succeeded or failed.
+    ///
+    /// Inputs:
+    /// - Default keymap, no modal shown, a hidden finished window; last exit result success,
+    ///   then failure.
+    ///
+    /// Output:
+    /// - Success: "✓ Operation finished — Ctrl+O: show" in the theme's green. Failure:
+    ///   "✗ Operation failed — Ctrl+O: show" in the theme's red.
+    ///
+    /// Details:
+    /// - B.4 follow-up: "Operation finished" used to read the same for both outcomes.
+    fn hidden_finished_indicator_shows_success_or_failure() {
+        let th = crate::theme::theme();
+        let mut app = ready_app();
+        app.app_mode = AppMode::Package;
+        app.keymap = crate::theme::KeyMap::default();
+        app.hidden_operation_modal = Some(crate::state::Modal::None);
+
+        app.last_operation_success = Some(true);
+        let (succeeded, colour) = render_row_with_colour(&mut app, "✓");
+        assert!(
+            succeeded.contains("✓ Operation finished — Ctrl+O: show"),
+            "{succeeded:?}"
+        );
+        assert_eq!(colour, Some(th.green));
+
+        app.last_operation_success = Some(false);
+        let (failed, colour) = render_row_with_colour(&mut app, "✗");
+        assert!(
+            failed.contains("✗ Operation failed — Ctrl+O: show"),
+            "{failed:?}"
+        );
+        assert_eq!(colour, Some(th.red));
     }
 }

@@ -115,6 +115,7 @@ fn ui_direct_install_preflight_exec_structure() {
             items,
             password: None,
             dry_run: false,
+            refresh_sync_db: false,
         }),
         ..Default::default()
     };
@@ -260,6 +261,7 @@ fn ui_direct_install_modal_transition() {
         items,
         password,
         dry_run: app.dry_run,
+        refresh_sync_db: false,
     });
 
     // Verify transition to PreflightExec

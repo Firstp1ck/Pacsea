@@ -1371,3 +1371,188 @@ fn test_keys_return_false_on_all_tabs() {
         );
     }
 }
+
+#[test]
+/// What: `s` does not open an AUR scan from a removal preflight.
+///
+/// Inputs:
+///   - Remove preflight holding one AUR package; `s` pressed.
+///
+/// Output:
+///   - No scan configuration modal opens.
+///
+/// Details:
+///   - Regression test for A.22: removals offered and ran "scan AUR".
+fn remove_preflight_ignores_scan_key() {
+    let mut app = AppState::default();
+    let mut item = pkg("yay-bin");
+    item.source = Source::Aur;
+    app.modal = Modal::Preflight {
+        items: vec![item],
+        action: PreflightAction::Remove,
+        tab: PreflightTab::Summary,
+        summary: None,
+        summary_scroll: 0,
+        header_chips: crate::state::modal::PreflightHeaderChips::default(),
+        dependency_info: Vec::new(),
+        dep_selected: 0,
+        dep_tree_expanded: HashSet::new(),
+        deps_error: None,
+        file_info: Vec::new(),
+        file_selected: 0,
+        file_tree_expanded: HashSet::new(),
+        files_error: None,
+        service_info: Vec::new(),
+        service_selected: 0,
+        services_loaded: false,
+        services_error: None,
+        sandbox_info: Vec::new(),
+        sandbox_selected: 0,
+        sandbox_tree_expanded: HashSet::new(),
+        sandbox_loaded: false,
+        sandbox_error: None,
+        selected_optdepends: std::collections::HashMap::new(),
+        cascade_mode: CascadeMode::Basic,
+        cached_reverse_deps_report: None,
+    };
+    let _ = handle_preflight_key(
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::empty()),
+        &mut app,
+    );
+    assert!(
+        !matches!(app.modal, Modal::ScanConfig { .. }),
+        "scan opened from a removal"
+    );
+    assert!(app.pending_install_names.is_none());
+}
+
+/// What: Build an install preflight on the Deps tab whose target conflicts with an installed package.
+///
+/// Inputs: None.
+///
+/// Output:
+/// - `AppState` installing `target` with one `Conflict` row for installed `target-git`.
+///
+/// Details:
+/// - The row mirrors arch-toolkit's root conflict row (`Conflicts with <target>`).
+/// - Dry run is on, so a regression that proceeds never stages a real install.
+fn conflicting_install_app() -> AppState {
+    let mut app = setup_preflight_app(
+        PreflightTab::Deps,
+        vec![dep_with_status(
+            "target-git",
+            &["target"],
+            DependencyStatus::Conflict {
+                reason: "Conflicts with target".into(),
+            },
+        )],
+        0,
+        HashSet::new(),
+    );
+    app.dry_run = true;
+    app
+}
+
+#[test]
+/// What: The first proceed press with a known conflict stops on the Summary tab (B.14).
+///
+/// Inputs:
+/// - Install preflight with a conflict row; `p` pressed once.
+///
+/// Output:
+/// - The preflight stays open, switches to the Summary tab and arms the confirmation.
+///
+/// Details:
+/// - Before B.14 the first press closed the preflight and went straight to install.
+fn proceed_with_conflict_first_press_shows_summary_warning() {
+    let mut app = conflicting_install_app();
+    let _ = handle_preflight_key(
+        KeyEvent::new(KeyCode::Char('p'), KeyModifiers::empty()),
+        &mut app,
+    );
+    assert!(
+        matches!(
+            app.modal,
+            Modal::Preflight {
+                tab: PreflightTab::Summary,
+                ..
+            }
+        ),
+        "preflight closed on the first press despite a conflict"
+    );
+    assert!(app.preflight_conflict_confirm_deadline.is_some());
+}
+
+#[test]
+/// What: A second proceed press inside the window is allowed through; conflicts never block.
+///
+/// Inputs:
+/// - Install preflight with a conflict row; the guard asked twice; a removal preflight.
+///
+/// Output:
+/// - First call holds, second call lets the install proceed and disarms; removals never hold.
+///
+/// Details:
+/// - Calls the guard directly so the test never reaches pacman queries in the proceed path.
+fn proceed_with_conflict_second_press_is_allowed() {
+    use super::keys::conflict_confirmation_pending;
+
+    let mut app = conflicting_install_app();
+    assert!(conflict_confirmation_pending(&mut app));
+    assert!(!conflict_confirmation_pending(&mut app));
+    assert!(app.preflight_conflict_confirm_deadline.is_none());
+
+    let mut expired = conflicting_install_app();
+    expired.preflight_conflict_confirm_deadline = Some(std::time::Instant::now());
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert!(conflict_confirmation_pending(&mut expired));
+
+    let mut no_conflict = setup_preflight_app(
+        PreflightTab::Summary,
+        vec![dep("plain", &["target"])],
+        0,
+        HashSet::new(),
+    );
+    assert!(!conflict_confirmation_pending(&mut no_conflict));
+}
+
+#[test]
+/// What: An approved `-Sy` retry reaches only the install it was approved for (A.6).
+///
+/// Inputs:
+/// - Approval for `target`, then `start_execution` for `target`; approval for `other`, then
+///   `start_execution` for `target`; no approval.
+///
+/// Output:
+/// - `refresh_sync_db` is `true` only in the first case; every start consumes the approval.
+///
+/// Details:
+/// - Dry run, so the executor request is only staged and the db-lock guard is skipped.
+fn start_execution_applies_sync_refresh_only_to_approved_targets() {
+    use crate::install::ExecutorRequest;
+
+    let refresh_of = |approved: Option<Vec<String>>| {
+        let mut app = AppState {
+            dry_run: true,
+            pending_install_sync_refresh: approved,
+            ..AppState::default()
+        };
+        super::start_execution(
+            &mut app,
+            &[pkg("target")],
+            PreflightAction::Install,
+            crate::state::modal::PreflightHeaderChips::default(),
+            None,
+        );
+        assert!(app.pending_install_sync_refresh.is_none());
+        match app.pending_executor_request {
+            Some(ExecutorRequest::Install {
+                refresh_sync_db, ..
+            }) => refresh_sync_db,
+            _ => panic!("expected an install request"),
+        }
+    };
+    assert!(refresh_of(Some(vec!["target".to_string()])));
+    assert!(!refresh_of(Some(vec!["other".to_string()])));
+    assert!(!refresh_of(None));
+}

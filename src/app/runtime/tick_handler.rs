@@ -36,10 +36,13 @@ use crate::sources::VoteAction;
 /// - When `PreflightExec` shows success, items are empty (system update), and pending AUR command
 ///   is set, queues the AUR command and updates the modal log. Called from tick to avoid borrow
 ///   conflict in `event_loop`.
+/// - Also continues when the progress window is hidden (B.4).
 fn maybe_queue_aur_after_system_update_success(app: &mut AppState) {
     let (success_is_true, items_empty) =
-        if let crate::state::Modal::PreflightExec { success, items, .. } = &app.modal {
-            (success == &Some(true), items.is_empty())
+        if let Some(crate::state::Modal::PreflightExec { success, items, .. }) =
+            app.operation_exec_modal_mut()
+        {
+            (*success == Some(true), items.is_empty())
         } else {
             (false, false)
         };
@@ -54,9 +57,9 @@ fn maybe_queue_aur_after_system_update_success(app: &mut AppState) {
             password: Some(password),
             dry_run: app.dry_run,
         });
-        if let crate::state::Modal::PreflightExec {
+        if let Some(crate::state::Modal::PreflightExec {
             log_lines, success, ..
-        } = &mut app.modal
+        }) = app.operation_exec_modal_mut()
         {
             log_lines.push(String::new());
             log_lines.push("Running AUR update...".to_string());
@@ -203,6 +206,7 @@ pub fn handle_comments_result(
 /// - Applies the outcome only when its action and target names match the open modal; a late
 ///   summary for another request leaves summary, header, cached report and `deps_error`
 ///   untouched (W11-I-R2-1)
+/// - For an install, adds the conflict risk of dependency rows that arrived first (A.25)
 /// - Respects cancellation flag
 pub fn handle_summary_result(
     app: &mut AppState,
@@ -245,8 +249,17 @@ pub fn handle_summary_result(
                 let _ = tick_tx.send(());
                 return;
             }
-            *summary = Some(Box::new(summary_outcome.summary));
+            let mut new_summary = summary_outcome.summary;
             *header_chips = summary_outcome.header;
+            if *action == crate::state::PreflightAction::Install {
+                // Dependency rows may have arrived first; the worker never sees conflicts (A.25).
+                crate::logic::preflight::replace_conflict_risk(
+                    &mut new_summary,
+                    header_chips,
+                    crate::logic::preflight::conflict_count(dependency_info),
+                );
+            }
+            *summary = Some(Box::new(new_summary));
             if *action == crate::state::PreflightAction::Remove
                 && let Some(report) = summary_outcome.reverse_deps_report.as_ref()
             {
@@ -524,6 +537,37 @@ fn handle_pkgbuild_reload_debounce(
     app.pkgb_reload_requested_for = None;
 }
 
+/// What: Drop just-installed packages from the Install List.
+///
+/// Inputs:
+/// - `app`: Mutable application state.
+/// - `installed`: Names of the packages the finished install covered.
+///
+/// Output:
+/// - Removes matching entries; other queued packages stay (A.8).
+///
+/// Details:
+/// - Name matching ignores ASCII case, like `install_list_names`.
+/// - Dependency and file caches are cleared because the list changed, and the
+///   selection is clamped to the remaining entries.
+fn remove_installed_from_install_list(app: &mut AppState, installed: &[String]) {
+    let is_installed = |name: &str| installed.iter().any(|n| n.eq_ignore_ascii_case(name));
+    app.install_list.retain(|item| !is_installed(&item.name));
+    app.install_list_names.retain(|name| !is_installed(name));
+    app.install_dirty = true;
+    let remaining = app.install_list.len();
+    let selected = app
+        .install_state
+        .selected()
+        .filter(|_| remaining > 0)
+        .map(|index| index.min(remaining - 1));
+    app.install_state.select(selected);
+    app.install_list_deps.clear();
+    app.install_list_files.clear();
+    app.deps_resolving = false;
+    app.files_resolving = false;
+}
+
 /// What: Handle installed cache polling logic.
 ///
 /// Inputs:
@@ -574,16 +618,8 @@ fn handle_installed_cache_polling(
     if let Some(pending) = maybe_pending_installs {
         let all_installed = pending.iter().all(|n| crate::index::is_installed(n));
         if all_installed {
-            // Clear install list and stop tracking
-            app.install_list.clear();
-            app.install_list_names.clear();
-            app.install_dirty = true;
+            remove_installed_from_install_list(app, &pending);
             app.pending_install_names = None;
-            // Clear dependency cache when install list is cleared
-            app.install_list_deps.clear();
-            app.install_list_files.clear();
-            app.deps_resolving = false;
-            app.files_resolving = false;
             // End polling soon to avoid extra work
             app.refresh_installed_until = Some(now + Duration::from_secs(1));
         }
@@ -655,6 +691,24 @@ fn queue_file_sync_command_without_password(app: &mut AppState, command: String)
         password: None,
         dry_run: app.dry_run,
     });
+}
+
+/// What: Show a toast when a command could not start for lack of a terminal emulator.
+///
+/// Inputs:
+/// - `app`: Mutable application state.
+///
+/// Output:
+/// - Sets `app.toast_message` when the notice from `crate::install::take_no_terminal_notice` is pending.
+///
+/// Details:
+/// - Terminal spawns often run on worker threads, so the notice is passed through a flag
+///   and surfaced on the next tick (A.11).
+fn show_no_terminal_notice(app: &mut AppState) {
+    if crate::install::take_no_terminal_notice() {
+        app.toast_message = Some(crate::i18n::t(app, "app.toasts.no_terminal_found"));
+        app.toast_expires_at = Some(Instant::now() + Duration::from_secs(8));
+    }
 }
 
 /// What: Handle tick event (periodic updates).
@@ -731,6 +785,7 @@ pub fn handle_tick(
     maybe_flush_services_cache(app);
     maybe_flush_sandbox_cache(app);
     maybe_flush_pkgbuild_parse_cache();
+    show_no_terminal_notice(app);
     let last_check = LAST_FAILLOCK_CHECK.get_or_init(|| std::sync::Mutex::new(Instant::now()));
     if let Ok(mut last_check_guard) = last_check.lock()
         && last_check_guard.elapsed().as_secs() >= 60
@@ -847,13 +902,7 @@ pub fn handle_tick(
         }
     }
 
-    // Send pending executor request if PreflightExec modal is active
-    if let Some(request) = app.pending_executor_request.take()
-        && matches!(app.modal, crate::state::Modal::PreflightExec { .. })
-        && let Err(e) = executor_req_tx.send(request)
-    {
-        tracing::error!("Failed to send executor request: {:?}", e);
-    }
+    send_pending_executor_request(app, executor_req_tx);
 
     // Send pending post-summary request if Loading modal is active
     if let Some((items, success)) = app.pending_post_summary_items.take()
@@ -1059,6 +1108,56 @@ pub fn handle_status(app: &mut AppState, txt: &str, color: ArchStatusColor) {
     app.arch_status_color = color;
 }
 
+/// What: Hand a queued executor request to the executor worker.
+///
+/// Inputs:
+/// - `app`: Application state holding `pending_executor_request`.
+/// - `executor_req_tx`: Channel to the executor worker.
+///
+/// Output:
+/// - None; sets `executor_running` when the request is sent.
+///
+/// Details:
+/// - Waits until a `PreflightExec` modal exists, shown or hidden (B.4), so output has
+///   somewhere to go; a hidden one covers a follow-up step such as the AUR update.
+/// - Refuses a second request while one is still running: the first one holds the pacman
+///   lock, and its output would land in the new modal. The user sees an alert that names
+///   Pacsea's own operation instead of "another package manager" (A.17).
+/// - A request sent from a shown window starts a new operation, so the hidden window of the
+///   previous one is dropped.
+pub(super) fn send_pending_executor_request(
+    app: &mut AppState,
+    executor_req_tx: &mpsc::UnboundedSender<crate::install::ExecutorRequest>,
+) {
+    let exec_shown = matches!(app.modal, crate::state::Modal::PreflightExec { .. });
+    if app.operation_exec_modal_mut().is_none() {
+        return;
+    }
+    let Some(request) = app.pending_executor_request.take() else {
+        return;
+    };
+    if app.executor_running {
+        tracing::warn!("Refusing executor request: another operation is still running");
+        app.modal = crate::state::Modal::Alert {
+            message: crate::i18n::t(app, "app.toasts.operation_already_running"),
+        };
+        return;
+    }
+    let sync_retry_eligible = crate::install::sync_retry::is_sync_retry_candidate(&request);
+    match executor_req_tx.send(request) {
+        Ok(()) => {
+            app.executor_running = true;
+            app.exit_confirm_deadline = None;
+            app.executor_install_sync_retry_eligible = sync_retry_eligible;
+            app.last_operation_success = None;
+            if exec_shown {
+                app.discard_hidden_operation_modal();
+            }
+        }
+        Err(e) => tracing::error!("Failed to send executor request: {:?}", e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1095,6 +1194,59 @@ mod tests {
 
     use crate::state::Modal;
     use crate::state::modal::{PreflightAction, PreflightTab};
+
+    /// What: Build an official package item for Install List tests.
+    ///
+    /// Inputs:
+    /// - `name`: Package name.
+    ///
+    /// Output:
+    /// - `PackageItem` from `extra`.
+    ///
+    /// Details:
+    /// - Only the name matters for these tests.
+    fn pkg(name: &str) -> crate::state::PackageItem {
+        crate::state::PackageItem {
+            name: name.into(),
+            version: "1".into(),
+            description: String::new(),
+            source: crate::state::Source::Official {
+                repo: "extra".into(),
+                arch: "x86_64".into(),
+            },
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        }
+    }
+
+    #[test]
+    /// What: Installing one package keeps the other queued packages.
+    ///
+    /// Inputs:
+    /// - Install List `jq`, `cowsay` (selected); `cowsay` installed directly.
+    ///
+    /// Output:
+    /// - The list holds only `jq`, its name set matches, and the selection is clamped.
+    ///
+    /// Details:
+    /// - Regression test for A.8: the whole list was cleared and `jq` was lost.
+    fn direct_install_keeps_other_queued_packages() {
+        let mut app = new_app();
+        app.install_list = vec![pkg("jq"), pkg("cowsay")];
+        app.install_list_names = ["jq".to_string(), "cowsay".to_string()].into();
+        app.install_state.select(Some(1));
+        remove_installed_from_install_list(&mut app, &["Cowsay".to_string()]);
+        let names: Vec<&str> = app.install_list.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["jq"]);
+        assert_eq!(app.install_list_names, ["jq".to_string()].into());
+        assert!(app.install_dirty);
+        assert_eq!(app.install_state.selected(), Some(0));
+
+        remove_installed_from_install_list(&mut app, &["jq".to_string()]);
+        assert!(app.install_list.is_empty());
+        assert_eq!(app.install_state.selected(), None);
+    }
 
     /// What: Provide a baseline `AppState` for tick handler tests.
     ///
@@ -2930,6 +3082,215 @@ mod tests {
         assert_eq!(
             trigger_summary_once(&mut app),
             Some((vec!["foo".to_string()], PreflightAction::Remove))
+        );
+    }
+
+    #[test]
+    /// What: A second executor request is refused while one is running.
+    ///
+    /// Inputs:
+    /// - `executor_running = true`, a queued request and the `PreflightExec` modal.
+    ///
+    /// Output:
+    /// - Nothing reaches the executor; an alert names Pacsea's own running operation.
+    ///
+    /// Details:
+    /// - Regression test for A.17: the second install used to blame "another package
+    ///   manager" for the lock held by Pacsea's hidden operation.
+    fn second_executor_request_refused_while_running() {
+        let mut app = AppState {
+            executor_running: true,
+            pending_executor_request: Some(ExecutorRequest::CustomCommand {
+                command: "true".to_string(),
+                password: None,
+                dry_run: true,
+            }),
+            modal: Modal::PreflightExec {
+                verbose: false,
+                log_lines: Vec::new(),
+                abortable: false,
+                items: Vec::new(),
+                action: PreflightAction::Install,
+                tab: PreflightTab::Summary,
+                success: None,
+                header_chips: crate::state::modal::PreflightHeaderChips::default(),
+            },
+            ..AppState::default()
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        send_pending_executor_request(&mut app, &tx);
+        assert!(
+            rx.try_recv().is_err(),
+            "second request reached the executor"
+        );
+        assert!(app.pending_executor_request.is_none());
+        assert!(matches!(app.modal, Modal::Alert { .. }));
+    }
+
+    #[test]
+    /// What: Sending a plain official install marks it eligible for the `-Sy` retry (A.6).
+    ///
+    /// Inputs:
+    /// - A real install of one official package, then a dry-run install, each sent with the
+    ///   `PreflightExec` modal open.
+    ///
+    /// Output:
+    /// - Eligibility is `true` for the real install and `false` for the dry run.
+    ///
+    /// Details:
+    /// - The request only goes into a test channel; no executor worker runs.
+    fn sent_install_records_sync_retry_eligibility() {
+        for (dry_run, expected) in [(false, true), (true, false)] {
+            let mut app = AppState {
+                pending_executor_request: Some(ExecutorRequest::Install {
+                    items: vec![crate::state::PackageItem {
+                        name: "bat".to_string(),
+                        version: String::new(),
+                        description: String::new(),
+                        source: crate::state::Source::Official {
+                            repo: "extra".to_string(),
+                            arch: "x86_64".to_string(),
+                        },
+                        popularity: None,
+                        out_of_date: None,
+                        orphaned: false,
+                    }],
+                    password: None,
+                    dry_run,
+                    refresh_sync_db: false,
+                }),
+                modal: Modal::PreflightExec {
+                    verbose: false,
+                    log_lines: Vec::new(),
+                    abortable: false,
+                    items: Vec::new(),
+                    action: PreflightAction::Install,
+                    tab: PreflightTab::Summary,
+                    success: None,
+                    header_chips: crate::state::modal::PreflightHeaderChips::default(),
+                },
+                ..AppState::default()
+            };
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            send_pending_executor_request(&mut app, &tx);
+            assert!(rx.try_recv().is_ok());
+            assert_eq!(app.executor_install_sync_retry_eligible, expected);
+        }
+    }
+
+    /// What: Build a `PreflightExec` modal for the B.4 dispatch tests.
+    ///
+    /// Inputs:
+    /// - `success`: Completion state stored in the modal.
+    ///
+    /// Output:
+    /// - A system-update style modal (no items).
+    ///
+    /// Details:
+    /// - Only the variant and `success` matter to the dispatch logic.
+    fn exec_modal(success: Option<bool>) -> Modal {
+        Modal::PreflightExec {
+            verbose: false,
+            log_lines: Vec::new(),
+            abortable: false,
+            items: Vec::new(),
+            action: PreflightAction::Install,
+            tab: PreflightTab::Summary,
+            success,
+            header_chips: crate::state::modal::PreflightHeaderChips::default(),
+        }
+    }
+
+    #[test]
+    /// What: A request queued for a hidden progress window is still sent.
+    ///
+    /// Inputs:
+    /// - No modal shown, a hidden `PreflightExec`, a queued request, executor idle.
+    ///
+    /// Output:
+    /// - The request reaches the executor; the hidden window stays hidden.
+    ///
+    /// Details:
+    /// - B.4: covers follow-up steps such as the AUR update after a hidden system update.
+    fn pending_request_sent_while_window_hidden() {
+        let mut app = AppState {
+            hidden_operation_modal: Some(exec_modal(Some(true))),
+            pending_executor_request: Some(ExecutorRequest::CustomCommand {
+                command: "true".to_string(),
+                password: None,
+                dry_run: true,
+            }),
+            ..AppState::default()
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        send_pending_executor_request(&mut app, &tx);
+        assert!(rx.try_recv().is_ok(), "request was not sent");
+        assert!(app.executor_running);
+        assert!(app.hidden_operation_modal.is_some());
+        assert!(matches!(app.modal, Modal::None));
+    }
+
+    #[test]
+    /// What: Starting a new operation drops the previous operation's hidden window.
+    ///
+    /// Inputs:
+    /// - A shown `PreflightExec` with a queued request and an older finished, hidden window.
+    ///
+    /// Output:
+    /// - The request is sent and the old hidden window is gone.
+    ///
+    /// Details:
+    /// - B.4: the reopen key must show the current operation, not a stale one.
+    fn new_operation_drops_previous_hidden_window() {
+        let mut app = AppState {
+            modal: exec_modal(None),
+            hidden_operation_modal: Some(exec_modal(Some(true))),
+            pending_executor_request: Some(ExecutorRequest::CustomCommand {
+                command: "true".to_string(),
+                password: None,
+                dry_run: true,
+            }),
+            ..AppState::default()
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        send_pending_executor_request(&mut app, &tx);
+        assert!(rx.try_recv().is_ok(), "request was not sent");
+        assert!(app.hidden_operation_modal.is_none());
+    }
+
+    #[test]
+    /// What: A hidden system update that succeeds still queues the pending AUR update.
+    ///
+    /// Inputs:
+    /// - Hidden successful system-update window, a pending AUR command and stored password.
+    ///
+    /// Output:
+    /// - An `Update` request is queued and the hidden log notes the AUR step.
+    ///
+    /// Details:
+    /// - B.4: this chain used to need the window to be shown.
+    fn hidden_system_update_success_queues_aur_update() {
+        let mut app = AppState {
+            hidden_operation_modal: Some(exec_modal(Some(true))),
+            pending_aur_update_command: Some("paru -Sua".to_string()),
+            pending_executor_password: Some("pw".to_string().into()),
+            ..AppState::default()
+        };
+        maybe_queue_aur_after_system_update_success(&mut app);
+        assert!(matches!(
+            app.pending_executor_request,
+            Some(ExecutorRequest::Update { .. })
+        ));
+        let Some(Modal::PreflightExec {
+            log_lines, success, ..
+        }) = &app.hidden_operation_modal
+        else {
+            panic!("hidden window should stay a PreflightExec");
+        };
+        assert_eq!(*success, None);
+        assert_eq!(
+            log_lines.last().map(String::as_str),
+            Some("Running AUR update...")
         );
     }
 }
