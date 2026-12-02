@@ -16,7 +16,9 @@ impl AppState {
     /// - Opens, continues, or leaves no window; sets `current_run_transaction_id`.
     ///
     /// Details:
-    /// - Called only from the single dispatch point, after the request was sent.
+    /// - Called only from the single dispatch point, right before the request is sent, so
+    ///   no log line of the run can precede the captured offset. A failed send is undone
+    ///   with [`AppState::abandon_transaction_window`].
     /// - `Open` closes any stale window first, so a fresh update never merges into it.
     /// - `Continue` (the AUR leg of a system update) keeps the open window; without one it
     ///   behaves like a run with no window.
@@ -57,6 +59,33 @@ impl AppState {
                 self.current_run_transaction_id = Some(id);
             }
         }
+    }
+
+    /// What: Undo [`AppState::begin_transaction_window`] after the request could not be sent.
+    ///
+    /// Inputs:
+    /// - `opened`: Whether the request opened a new window (`TransactionStart::Open`).
+    /// - `previous_run_id`: `current_run_transaction_id` before the dispatch attempt.
+    ///
+    /// Output:
+    /// - No window stays open; `current_run_transaction_id` is restored.
+    ///
+    /// Details:
+    /// - A newly opened window is dropped without a record: nothing ran.
+    /// - A continued window (the AUR leg) is closed into a record of the official leg,
+    ///   which did run, so it does not stay open until the next dispatch.
+    pub fn abandon_transaction_window(&mut self, opened: bool, previous_run_id: Option<u64>) {
+        if opened {
+            if let Some(open) = self.active_transaction.take() {
+                tracing::debug!(
+                    id = open.id,
+                    "Dropped transaction window of an unsent request"
+                );
+            }
+        } else {
+            self.close_transaction_window();
+        }
+        self.current_run_transaction_id = previous_run_id;
     }
 
     /// What: Close the open transaction window into `last_transaction`.

@@ -1131,10 +1131,32 @@ pub fn handle_status(app: &mut AppState, txt: &str, color: ArchStatusColor) {
 /// - A request sent from a shown window starts a new operation, so the hidden window of the
 ///   previous one is dropped.
 /// - This is the only place that opens or continues the `pacman.log` transaction window
-///   (A.16); see `AppState::begin_transaction_window`.
+///   (A.16); see `AppState::begin_transaction_window`. The window is captured before the
+///   request is sent and abandoned again if sending fails.
 pub(super) fn send_pending_executor_request(
     app: &mut AppState,
     executor_req_tx: &mpsc::UnboundedSender<crate::install::ExecutorRequest>,
+) {
+    dispatch_pending_executor_request(app, |request| {
+        executor_req_tx.send(request).map_err(|e| format!("{e:?}"))
+    });
+}
+
+/// What: Dispatch the queued executor request through `send`.
+///
+/// Inputs:
+/// - `app`: Application state holding `pending_executor_request`.
+/// - `send`: Hands the request to the executor; the production caller uses the mpsc
+///   channel, tests can observe the moment of sending.
+///
+/// Output:
+/// - None; see [`send_pending_executor_request`].
+///
+/// Details:
+/// - Shared body of [`send_pending_executor_request`].
+pub(super) fn dispatch_pending_executor_request(
+    app: &mut AppState,
+    send: impl FnOnce(crate::install::ExecutorRequest) -> Result<(), String>,
 ) {
     let exec_shown = matches!(app.modal, crate::state::Modal::PreflightExec { .. });
     if app.operation_exec_modal_mut().is_none() {
@@ -1151,10 +1173,17 @@ pub(super) fn send_pending_executor_request(
         return;
     }
     let sync_retry_eligible = crate::install::sync_retry::is_sync_retry_candidate(&request);
+    // The log offset must be recorded before the worker can start pacman, or its first
+    // lines fall before the window and the delta is incomplete while looking complete.
+    let previous_run_id = app.current_run_transaction_id;
     let transaction_start = request.transaction_start();
-    match executor_req_tx.send(request) {
+    let opens_window = matches!(
+        transaction_start,
+        crate::install::TransactionStart::Open { .. }
+    );
+    app.begin_transaction_window(transaction_start);
+    match send(request) {
         Ok(()) => {
-            app.begin_transaction_window(transaction_start);
             app.executor_running = true;
             app.exit_confirm_deadline = None;
             app.executor_install_sync_retry_eligible = sync_retry_eligible;
@@ -1163,7 +1192,10 @@ pub(super) fn send_pending_executor_request(
                 app.discard_hidden_operation_modal();
             }
         }
-        Err(e) => tracing::error!("Failed to send executor request: {:?}", e),
+        Err(e) => {
+            tracing::error!("Failed to send executor request: {e}");
+            app.abandon_transaction_window(opens_window, previous_run_id);
+        }
     }
 }
 

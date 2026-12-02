@@ -7,7 +7,8 @@ use tokio::sync::mpsc;
 
 use super::event_loop::handle_executor_output;
 use super::tick_handler::{
-    maybe_queue_aur_after_system_update_success, send_pending_executor_request,
+    dispatch_pending_executor_request, maybe_queue_aur_after_system_update_success,
+    send_pending_executor_request,
 };
 use crate::install::{ExecutorOutput, ExecutorRequest};
 use crate::logic::transaction_log::{PackageChange, set_test_log_path};
@@ -347,4 +348,63 @@ fn window_less_runs_keep_last_transaction() {
         assert_eq!(app.last_transaction.as_ref().map(|r| r.id), Some(id));
         assert!(app.current_run_transaction().is_none());
     }
+}
+
+#[test]
+/// What: Log lines written as soon as the request is sent belong to the run.
+///
+/// Inputs:
+/// - A real update; the injected send step appends an `[ALPM] upgraded` line before it
+///   returns, as a fast executor would.
+///
+/// Output:
+/// - The closed record contains that package.
+///
+/// Details:
+/// - Regression: the window used to be captured after the send, so the worker could
+///   write early lines before the start offset and the delta silently missed them.
+fn window_captured_before_request_is_sent() {
+    let log = TestLog::new();
+    let mut app = AppState {
+        modal: update_exec_modal(),
+        pending_executor_request: Some(update_request("sudo pacman -Syu", false)),
+        ..AppState::default()
+    };
+    dispatch_pending_executor_request(&mut app, |_request| {
+        log.append("[t] [ALPM] upgraded early (1-1 -> 2-1)\n");
+        Ok(())
+    });
+    handle_executor_output(&mut app, finished(true));
+    assert_eq!(recorded_names(&app), vec!["early"]);
+}
+
+#[test]
+/// What: A failed send leaves no window open and keeps the previous record.
+///
+/// Inputs:
+/// - A closed record from an earlier run, then a real update whose send fails.
+///
+/// Output:
+/// - No open window, the executor is idle, and `last_transaction` is unchanged.
+///
+/// Details:
+/// - The window is captured before the send, so a failure must discard it again.
+fn failed_send_discards_window() {
+    let log = TestLog::new();
+    let mut app = AppState {
+        modal: update_exec_modal(),
+        pending_executor_request: Some(update_request("sudo pacman -Syu", false)),
+        ..AppState::default()
+    };
+    dispatch(&mut app);
+    log.append("[t] [ALPM] upgraded linux (1-1 -> 2-1)\n");
+    handle_executor_output(&mut app, finished(true));
+    let id = app.last_transaction.as_ref().expect("record").id;
+    app.modal = update_exec_modal();
+    app.pending_executor_request = Some(update_request("sudo pacman -Syu", false));
+    dispatch_pending_executor_request(&mut app, |_request| Err("closed".to_string()));
+    assert!(app.active_transaction.is_none());
+    assert!(!app.executor_running);
+    assert_eq!(app.last_transaction.as_ref().map(|r| r.id), Some(id));
+    assert_eq!(recorded_names(&app), vec!["linux"]);
 }
