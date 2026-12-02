@@ -436,7 +436,7 @@ fn is_core_system_name(name: &str) -> bool {
 ///   the unit was missing from the output.
 ///
 /// Output:
-/// - [`ServiceClass`]; missing data is `Critical(Unknown)`.
+/// - [`ServiceClass`]; missing data (any of the four properties) is `Critical(Unknown)`.
 ///
 /// Details:
 /// - Excluded rules run first, then the critical table over `Id` and every alias.
@@ -445,8 +445,11 @@ pub fn classify_block(block: Option<&BTreeMap<String, String>>) -> ServiceClass 
     let Some(block) = block else {
         return ServiceClass::Critical(CriticalReason::Unknown);
     };
-    let (Some(id), Some(can_restart), Some(refuse_stop)) = (
+    // `Names` is required too: without the aliases the critical table cannot see that a
+    // unit is, for example, `display-manager.service`, so it must not become Normal.
+    let (Some(id), Some(aliases), Some(can_restart), Some(refuse_stop)) = (
         block.get("Id"),
+        block.get("Names"),
         block.get("CanRestart"),
         block.get("RefuseManualStop"),
     ) else {
@@ -462,12 +465,7 @@ pub fn classify_block(block: Option<&BTreeMap<String, String>>) -> ServiceClass 
         return ServiceClass::Critical(CriticalReason::Unknown);
     }
     let names: Vec<&str> = std::iter::once(id.as_str())
-        .chain(
-            block
-                .get("Names")
-                .map_or("", String::as_str)
-                .split_whitespace(),
-        )
+        .chain(aliases.split_whitespace())
         .collect();
     if names.iter().any(|n| is_core_system_name(n)) {
         return ServiceClass::Excluded(ExcludedReason::CoreSystem);
@@ -477,6 +475,37 @@ pub fn classify_block(block: Option<&BTreeMap<String, String>>) -> ServiceClass 
         .filter_map(|n| critical_reason_for_name(n))
         .min()
         .map_or(ServiceClass::Normal, ServiceClass::Critical)
+}
+
+/// What: Apply the name-based safety rules to a unit's own name.
+///
+/// Inputs:
+/// - `unit`: The queried unit name.
+/// - `queried`: Class from `systemctl show`, or `None` when the query failed or had no
+///   block for the unit.
+///
+/// Output:
+/// - The final [`ServiceClass`].
+///
+/// Details:
+/// - The Excluded names (`user@*`, journald, udevd) win over any query result, and a
+///   critical name is never Normal or `Unknown`. These rules need no query, so a failed
+///   `systemctl show` cannot make an excluded unit selectable.
+/// - Without query data and without a name rule the unit is `Critical(Unknown)`.
+#[must_use]
+pub fn finalize_class(unit: &str, queried: Option<ServiceClass>) -> ServiceClass {
+    if is_core_system_name(unit) {
+        return ServiceClass::Excluded(ExcludedReason::CoreSystem);
+    }
+    match (queried, critical_reason_for_name(unit)) {
+        (Some(ServiceClass::Excluded(reason)), _) => ServiceClass::Excluded(reason),
+        (Some(ServiceClass::Critical(reason)), _) if reason != CriticalReason::Unknown => {
+            ServiceClass::Critical(reason)
+        }
+        (_, Some(reason)) => ServiceClass::Critical(reason),
+        (Some(class), None) => class,
+        (None, None) => ServiceClass::Critical(CriticalReason::Unknown),
+    }
 }
 
 /// What: Classify units from batched `systemctl show` output.
@@ -569,7 +598,8 @@ fn match_units_to_packages(
 /// - Candidates: running units shipped by the packages (templates expanded) plus running
 ///   units whose `ExecStart` binary the packages ship.
 /// - Normal units are preselected unless deferred; Critical and Excluded never are.
-/// - Failed classification marks every unit `Critical(Unknown)` instead of failing.
+/// - Failed classification marks units `Critical(Unknown)` instead of failing; the
+///   name-based Excluded and critical rules still apply ([`finalize_class`]).
 /// - Invalid unit names are dropped so they never reach a shell command.
 ///
 /// # Errors
@@ -614,10 +644,7 @@ pub fn discover_restart_candidates(
     let mut candidates: Vec<ServiceCandidate> = units
         .into_iter()
         .map(|unit| {
-            let class = classes
-                .get(&unit)
-                .copied()
-                .unwrap_or(ServiceClass::Critical(CriticalReason::Unknown));
+            let class = finalize_class(&unit, classes.get(&unit).copied());
             let preselected = class == ServiceClass::Normal && !deferred_units.contains(&unit);
             let package = unit_to_package.get(&unit).cloned().unwrap_or_default();
             ServiceCandidate {
@@ -1041,6 +1068,83 @@ mod tests {
             ServiceClass::Critical(CriticalReason::Unknown)
         );
         assert!(!discovery.candidates[0].preselected);
+    }
+
+    #[test]
+    /// What: Name-based safety rules apply even when classification data is missing.
+    ///
+    /// Inputs:
+    /// - Running `user@1000.service`, `sshd.service` and `nginx.service`, with the
+    ///   `systemctl show` query failing.
+    ///
+    /// Output:
+    /// - `user@1000` is Excluded (not selectable), `sshd` is Critical(RemoteSession),
+    ///   `nginx` falls back to Critical(Unknown); none is preselected.
+    ///
+    /// Details:
+    /// - Regression: a failed query used to make every unit `Critical(Unknown)`, so the
+    ///   unconditionally excluded `user@*` became selectable.
+    fn name_rules_apply_when_query_fails() {
+        let probe = FakeProbe {
+            systemd: true,
+            file_lists: Some(
+                "systemd /usr/lib/systemd/system/user@.service\nopenssh /usr/lib/systemd/system/sshd.service\nnginx /usr/lib/systemd/system/nginx.service\n"
+                    .to_string(),
+            ),
+            running: Ok(owned(&["user@1000.service", "sshd.service", "nginx.service"])
+                .into_iter()
+                .collect()),
+            exec: BTreeMap::new(),
+            show: None,
+        };
+        let discovery = discover_restart_candidates(
+            &probe,
+            &owned(&["systemd", "openssh", "nginx"]),
+            Coverage::Full,
+            &[],
+        )
+        .expect("discovery");
+        let class_of = |unit: &str| {
+            discovery
+                .candidates
+                .iter()
+                .find(|c| c.unit == unit)
+                .map(|c| (c.class, c.preselected))
+        };
+        assert_eq!(
+            class_of("user@1000.service"),
+            Some((ServiceClass::Excluded(ExcludedReason::CoreSystem), false))
+        );
+        assert_eq!(
+            class_of("sshd.service"),
+            Some((ServiceClass::Critical(CriticalReason::RemoteSession), false))
+        );
+        assert_eq!(
+            class_of("nginx.service"),
+            Some((ServiceClass::Critical(CriticalReason::Unknown), false))
+        );
+        assert!(discovery.has_selectable());
+    }
+
+    #[test]
+    /// What: A block without `Names` is never classified as Normal.
+    ///
+    /// Inputs:
+    /// - `Id=custom-dm.service`, `CanRestart=yes`, `RefuseManualStop=no`, no `Names` line
+    ///   (the unit could really be `display-manager.service`).
+    ///
+    /// Output:
+    /// - `Critical(Unknown)`, so it is not preselected by discovery.
+    ///
+    /// Details:
+    /// - Regression: missing aliases skipped the critical table and made the unit Normal.
+    fn missing_names_is_critical() {
+        let output = "Id=custom-dm.service\nCanRestart=yes\nRefuseManualStop=no\n\n";
+        let classes = classify(output, &owned(&["custom-dm.service"]));
+        assert_eq!(
+            classes["custom-dm.service"],
+            ServiceClass::Critical(CriticalReason::Unknown)
+        );
     }
 
     #[test]
