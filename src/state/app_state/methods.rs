@@ -25,6 +25,24 @@ impl AppState {
         self.executor_running || self.pending_executor_request.is_some()
     }
 
+    /// What: Whether the current package run can still change what it installs or removes.
+    ///
+    /// Inputs:
+    /// - `self`: Application state.
+    ///
+    /// Output:
+    /// - `true` while an operation is queued or running, or while the AUR leg of a system
+    ///   update is still pending (queued on the next tick or awaiting `ConfirmAurUpdate`).
+    ///
+    /// Details:
+    /// - Guards the hand-off to the post-transaction summary (A.16): the transaction window
+    ///   must stay open until the whole run, both legs included, has finished.
+    #[must_use]
+    pub const fn package_run_in_progress(&self) -> bool {
+        self.operation_in_progress()
+            || (self.pending_aur_update_command.is_some() && self.active_transaction.is_some())
+    }
+
     /// What: The operation's `PreflightExec` progress modal, whether shown or hidden.
     ///
     /// Inputs:

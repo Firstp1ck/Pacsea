@@ -408,3 +408,86 @@ fn failed_send_discards_window() {
     assert_eq!(app.last_transaction.as_ref().map(|r| r.id), Some(id));
     assert_eq!(recorded_names(&app), vec!["linux"]);
 }
+
+/// What: Package names in the queued post-summary request's delta.
+///
+/// Inputs: `app`.
+///
+/// Output: Net-change names, or `None` when no summary is queued or it has no delta.
+///
+/// Details: Reads `pending_post_summary_items`.
+fn queued_summary_names(app: &AppState) -> Option<Vec<String>> {
+    let request = app.pending_post_summary_items.as_ref()?;
+    let delta = request.delta.as_ref()?;
+    Some(delta.changes.iter().map(|c| c.name.clone()).collect())
+}
+
+#[test]
+/// What: Enter while the run is still going neither closes the window nor queues a summary.
+///
+/// Inputs:
+/// - A running update (window open); Enter; more log lines; `Finished`; Enter again.
+///
+/// Output:
+/// - The first Enter is ignored (window open, modal kept, a toast explains why); the
+///   summary queued by the second Enter contains the changes from the whole run.
+///
+/// Details:
+/// - Regression: Enter closed the window mid-run, so later changes were missing from the
+///   record and the summary was built from a partial delta.
+fn enter_while_running_keeps_window_open() {
+    let log = TestLog::new();
+    let mut app = AppState {
+        modal: update_exec_modal(),
+        pending_executor_request: Some(update_request("sudo pacman -Syu", false)),
+        ..AppState::default()
+    };
+    dispatch(&mut app);
+    log.append("[t] [ALPM] upgraded linux (1-1 -> 2-1)\n");
+    press_key(&mut app, KeyCode::Enter);
+    assert!(app.active_transaction.is_some(), "window closed mid-run");
+    assert!(
+        app.pending_post_summary_items.is_none(),
+        "summary queued mid-run"
+    );
+    assert!(matches!(app.modal, Modal::PreflightExec { .. }));
+    assert!(app.toast_message.is_some());
+    log.append("[t] [ALPM] upgraded mesa (1-1 -> 2-1)\n");
+    handle_executor_output(&mut app, finished(true));
+    press_key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        queued_summary_names(&app),
+        Some(vec!["linux".to_string(), "mesa".to_string()])
+    );
+}
+
+#[test]
+/// What: Enter between the official and the AUR leg does not end the run.
+///
+/// Inputs:
+/// - Official leg finished successfully with the AUR leg still pending; Enter.
+///
+/// Output:
+/// - The window stays open and no summary is queued.
+///
+/// Details:
+/// - The AUR leg is queued on the next tick; closing here would split the record.
+fn enter_before_aur_leg_keeps_window_open() {
+    let log = TestLog::new();
+    let mut app = AppState {
+        modal: update_exec_modal(),
+        pending_aur_update_command: Some("paru -Sua".to_string()),
+        pending_executor_password: Some("pw".to_string().into()),
+        pending_executor_request: Some(update_request("sudo pacman -Syu", false)),
+        ..AppState::default()
+    };
+    dispatch(&mut app);
+    log.append("[t] [ALPM] upgraded linux (1-1 -> 2-1)\n");
+    handle_executor_output(&mut app, finished(true));
+    press_key(&mut app, KeyCode::Enter);
+    assert!(
+        app.active_transaction.is_some(),
+        "window closed before AUR leg"
+    );
+    assert!(app.pending_post_summary_items.is_none());
+}

@@ -73,6 +73,8 @@ pub(super) fn handle_alert_modal(ke: KeyEvent, app: &mut AppState, modal: &Modal
 /// - Returns `true` when modal is closed/transitioned to stop key propagation
 /// - Defers Enter to post-summary when a repository overlap check is pending but the executor has
 ///   not yet set `success`, so the overlap step can still run after completion
+/// - Ignores Enter (with a toast) while the package run is still in progress, so the
+///   transaction window is never closed early (A.16)
 /// - Leaving the window while the operation is still in progress parks it in
 ///   `app.hidden_operation_modal` (B.4); leaving it after the operation ended dismisses it
 pub(super) fn handle_preflight_exec_modal(
@@ -103,6 +105,19 @@ pub(super) fn handle_preflight_exec_modal(
                 app,
                 "app.toasts.repo_apply_wait_exec_finish",
             ));
+            app.toast_expires_at =
+                Some(std::time::Instant::now() + std::time::Duration::from_secs(4));
+            app.modal = modal;
+            return true;
+        }
+        // A.16: the summary is built from the closed transaction window, so Enter must not
+        // close it while the run (or its pending AUR leg) can still change packages. Esc/q
+        // still hide the window (B.4).
+        if matches!(ke.code, KeyCode::Enter | KeyCode::Char('\n' | '\r'))
+            && !items.iter().any(|item| item.name.starts_with("scan:"))
+            && app.package_run_in_progress()
+        {
+            app.toast_message = Some(crate::i18n::t(app, "app.toasts.summary_wait_exec_finish"));
             app.toast_expires_at =
                 Some(std::time::Instant::now() + std::time::Duration::from_secs(4));
             app.modal = modal;

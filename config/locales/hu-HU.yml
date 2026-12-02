@@ -697,6 +697,7 @@ hu-HU:
       update_check_degraded: "A frissítésellenőrzés korlátozott (elavult pacman DB vagy homokozó). Használja inkább a pacman-contrib-ot (checkupdates), vagy szinkronizáljon: sudo pacman -Sy"
       gnome_terminal_warning: "Gnome Terminál nélkül a program váratlanul viselkedhet"
       repo_apply_wait_exec_finish: "Várja meg, amíg a parancs befejeződik (a napló jelzi a kész állapotot), majd nyomja meg az Entert a következő lépéshez."
+      summary_wait_exec_finish: "The operation is still running. Press Enter for the summary once it has finished, or Esc to hide this window."
       repo_overlap_no_sync_list: "„{}” tároló: a pacman nem jelzett csomaglistát (hiányzó szinkronizációs adatbázis, hibás szakasznév a repos.conf fájlban, vagy üres tároló)."
       repo_overlap_no_matching_names: "Külső (foreign) telepítések találhatók, de egyik csomagnév sem egyezik a(z) „{}” tárolóban lévőkkel. Az ebből a tárolóból már telepített csomagok szinkronizált telepítések (nem listázza a pacman -Qm)."
     errors:

@@ -694,6 +694,7 @@ en-US:
       update_check_degraded: "Update check is degraded (stale pacman DB or sandbox). Prefer pacman-contrib (checkupdates), or sync: sudo pacman -Sy"
       gnome_terminal_warning: "Continuing without gnome-terminal may cause unexpected behavior"
       repo_apply_wait_exec_finish: "Wait until the command finishes (log shows completion), then press Enter for the next step."
+      summary_wait_exec_finish: "The operation is still running. Press Enter for the summary once it has finished, or Esc to hide this window."
       repo_overlap_no_sync_list: "Repository \"{}\": pacman reported no package list (sync DB missing, wrong section name vs repos.conf, or empty repo)."
       repo_overlap_no_matching_names: "You have foreign installs, but none share a pkgname with repository \"{}\". Packages already installed from that repo are sync installs (not listed by pacman -Qm)."
     errors:
