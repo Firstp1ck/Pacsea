@@ -25,6 +25,7 @@ pub mod sort;
 pub mod ssh_setup;
 pub mod sudo_timestamp_setup;
 pub mod summary;
+pub mod transaction_log;
 
 // Re-export public APIs to preserve existing import paths (crate::logic::...)
 pub use aur_official_catalog_dup::aur_pkgnames_also_in_official_catalog;

@@ -37,7 +37,7 @@ use crate::sources::VoteAction;
 ///   is set, queues the AUR command and updates the modal log. Called from tick to avoid borrow
 ///   conflict in `event_loop`.
 /// - Also continues when the progress window is hidden (B.4).
-fn maybe_queue_aur_after_system_update_success(app: &mut AppState) {
+pub(super) fn maybe_queue_aur_after_system_update_success(app: &mut AppState) {
     let (success_is_true, items_empty) =
         if let Some(crate::state::Modal::PreflightExec { success, items, .. }) =
             app.operation_exec_modal_mut()
@@ -51,20 +51,25 @@ fn maybe_queue_aur_after_system_update_success(app: &mut AppState) {
     }
     let aur_cmd = app.pending_aur_update_command.take();
     let password = app.pending_executor_password.take();
-    if let (Some(aur_cmd), Some(password)) = (aur_cmd, password) {
-        app.pending_executor_request = Some(ExecutorRequest::Update {
-            commands: vec![aur_cmd],
-            password: Some(password),
-            dry_run: app.dry_run,
-        });
-        if let Some(crate::state::Modal::PreflightExec {
-            log_lines, success, ..
-        }) = app.operation_exec_modal_mut()
-        {
-            log_lines.push(String::new());
-            log_lines.push("Running AUR update...".to_string());
-            *success = None;
-        }
+    let (Some(aur_cmd), Some(password)) = (aur_cmd, password) else {
+        // The official leg ran without a stored password (passwordless sudo or the
+        // interactive handoff), so the AUR leg is dropped: nothing follows this run.
+        app.close_transaction_window();
+        return;
+    };
+    app.pending_executor_request = Some(ExecutorRequest::Update {
+        commands: vec![aur_cmd],
+        password: Some(password),
+        dry_run: app.dry_run,
+        continues_window: true,
+    });
+    if let Some(crate::state::Modal::PreflightExec {
+        log_lines, success, ..
+    }) = app.operation_exec_modal_mut()
+    {
+        log_lines.push(String::new());
+        log_lines.push("Running AUR update...".to_string());
+        *success = None;
     }
 }
 
@@ -756,7 +761,7 @@ pub fn handle_tick(
     aur_vote_req_tx: &mpsc::UnboundedSender<AurVoteRequest>,
     aur_vote_state_req_tx: &mpsc::UnboundedSender<AurVoteStateRequest>,
     executor_req_tx: &mpsc::UnboundedSender<crate::install::ExecutorRequest>,
-    post_summary_req_tx: &mpsc::UnboundedSender<(Vec<PackageItem>, Option<bool>)>,
+    post_summary_req_tx: &mpsc::UnboundedSender<crate::logic::summary::PostSummaryRequest>,
     news_content_req_tx: &mpsc::UnboundedSender<String>,
 ) {
     // Check faillock status periodically (every minute via worker, but also check here)
@@ -905,9 +910,9 @@ pub fn handle_tick(
     send_pending_executor_request(app, executor_req_tx);
 
     // Send pending post-summary request if Loading modal is active
-    if let Some((items, success)) = app.pending_post_summary_items.take()
+    if let Some(request) = app.pending_post_summary_items.take()
         && matches!(app.modal, crate::state::Modal::Loading { .. })
-        && let Err(e) = post_summary_req_tx.send((items, success))
+        && let Err(e) = post_summary_req_tx.send(request)
     {
         tracing::error!("Failed to send post-summary request: {:?}", e);
     }
@@ -1125,9 +1130,33 @@ pub fn handle_status(app: &mut AppState, txt: &str, color: ArchStatusColor) {
 ///   Pacsea's own operation instead of "another package manager" (A.17).
 /// - A request sent from a shown window starts a new operation, so the hidden window of the
 ///   previous one is dropped.
+/// - This is the only place that opens or continues the `pacman.log` transaction window
+///   (A.16); see `AppState::begin_transaction_window`. The window is captured before the
+///   request is sent and abandoned again if sending fails.
 pub(super) fn send_pending_executor_request(
     app: &mut AppState,
     executor_req_tx: &mpsc::UnboundedSender<crate::install::ExecutorRequest>,
+) {
+    dispatch_pending_executor_request(app, |request| {
+        executor_req_tx.send(request).map_err(|e| format!("{e:?}"))
+    });
+}
+
+/// What: Dispatch the queued executor request through `send`.
+///
+/// Inputs:
+/// - `app`: Application state holding `pending_executor_request`.
+/// - `send`: Hands the request to the executor; the production caller uses the mpsc
+///   channel, tests can observe the moment of sending.
+///
+/// Output:
+/// - None; see [`send_pending_executor_request`].
+///
+/// Details:
+/// - Shared body of [`send_pending_executor_request`].
+pub(super) fn dispatch_pending_executor_request(
+    app: &mut AppState,
+    send: impl FnOnce(crate::install::ExecutorRequest) -> Result<(), String>,
 ) {
     let exec_shown = matches!(app.modal, crate::state::Modal::PreflightExec { .. });
     if app.operation_exec_modal_mut().is_none() {
@@ -1144,7 +1173,16 @@ pub(super) fn send_pending_executor_request(
         return;
     }
     let sync_retry_eligible = crate::install::sync_retry::is_sync_retry_candidate(&request);
-    match executor_req_tx.send(request) {
+    // The log offset must be recorded before the worker can start pacman, or its first
+    // lines fall before the window and the delta is incomplete while looking complete.
+    let previous_run_id = app.current_run_transaction_id;
+    let transaction_start = request.transaction_start();
+    let opens_window = matches!(
+        transaction_start,
+        crate::install::TransactionStart::Open { .. }
+    );
+    app.begin_transaction_window(transaction_start);
+    match send(request) {
         Ok(()) => {
             app.executor_running = true;
             app.exit_confirm_deadline = None;
@@ -1154,7 +1192,10 @@ pub(super) fn send_pending_executor_request(
                 app.discard_hidden_operation_modal();
             }
         }
-        Err(e) => tracing::error!("Failed to send executor request: {:?}", e),
+        Err(e) => {
+            tracing::error!("Failed to send executor request: {e}");
+            app.abandon_transaction_window(opens_window, previous_run_id);
+        }
     }
 }
 

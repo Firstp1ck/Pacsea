@@ -260,6 +260,7 @@ fn integration_system_update_uses_executor_not_terminal() {
         commands: update_cmds,
         password: password.clone(),
         dry_run: app.dry_run,
+        continues_window: false,
     });
 
     app.modal = pacsea::state::Modal::PreflightExec {
@@ -285,6 +286,7 @@ fn integration_system_update_uses_executor_not_terminal() {
             commands,
             password: req_password,
             dry_run,
+            continues_window: false,
         }) => {
             assert_eq!(
                 *commands, cmds,
@@ -328,6 +330,7 @@ fn integration_system_update_mirror_command() {
         commands: vec![mirror_cmd],
         password: None,
         dry_run: false,
+        continues_window: false,
     };
 
     match request {
@@ -359,6 +362,7 @@ fn integration_system_update_pacman_command() {
         commands: vec![pacman_cmd],
         password: Some("testpassword".to_string().into()),
         dry_run: false,
+        continues_window: false,
     };
 
     match request {
@@ -366,6 +370,7 @@ fn integration_system_update_pacman_command() {
             commands,
             password,
             dry_run,
+            ..
         } => {
             assert_eq!(commands.len(), 1);
             assert!(commands[0].contains("pacman"));
@@ -406,6 +411,7 @@ fn integration_system_update_aur_command() {
         commands: vec![aur_cmd],
         password: None, // AUR helpers typically don't need sudo upfront
         dry_run: false,
+        continues_window: false,
     };
 
     match request {
@@ -437,6 +443,7 @@ fn integration_system_update_cache_command() {
         commands: vec![cache_cmd],
         password: Some("testpassword".to_string().into()),
         dry_run: false,
+        continues_window: false,
     };
 
     match request {
@@ -479,6 +486,7 @@ fn integration_system_update_full_sequence() {
         commands,
         password: Some("testpassword".to_string().into()),
         dry_run: false,
+        continues_window: false,
     };
 
     match request {
@@ -595,6 +603,7 @@ fn integration_system_update_to_preflight_exec() {
         commands: vec!["sudo pacman -Syu --noconfirm".to_string()],
         password,
         dry_run: false,
+        continues_window: false,
     });
 
     // Verify modal
@@ -636,6 +645,7 @@ fn integration_system_update_dry_run() {
         commands: vec!["sudo pacman -Syu --noconfirm".to_string()],
         password: None,
         dry_run: true,
+        continues_window: false,
     };
 
     match request {
@@ -752,6 +762,7 @@ fn integration_system_update_network_failure() {
         commands,
         password: Some("testpassword".to_string().into()),
         dry_run: false,
+        continues_window: false,
     };
 
     match request {

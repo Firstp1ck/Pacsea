@@ -64,6 +64,18 @@ pub enum ExecutorRequest {
         password: Option<SecureString>,
         /// Whether to run in dry-run mode.
         dry_run: bool,
+        /// `true` only for the AUR leg queued after the official leg of the same system
+        /// update: it continues that run's `pacman.log` window instead of opening a new one.
+        continues_window: bool,
+    },
+    /// Restart running systemd services after a package run (A.16 wave 1).
+    RestartServices {
+        /// Unit names, each validated as a `.service` name.
+        units: Vec<String>,
+        /// Optional sudo password (written to the PTY's stdin, never into the command).
+        password: Option<SecureString>,
+        /// Whether to run in dry-run mode.
+        dry_run: bool,
     },
     /// Security scan for AUR package (excluding aur-sleuth).
     Scan {
@@ -84,6 +96,78 @@ pub enum ExecutorRequest {
         /// Whether to run in dry-run mode.
         dry_run: bool,
     },
+}
+
+/// What: How a dispatched request relates to the `pacman.log` transaction window.
+///
+/// Inputs:
+/// - Returned by [`ExecutorRequest::transaction_start`].
+///
+/// Output:
+/// - Tells the dispatch function whether to open, continue or skip a window.
+///
+/// Details:
+/// - Only real (non-dry-run) Install, Remove, Update and Downgrade runs change packages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransactionStart {
+    /// Open a new window (closing any stale one first).
+    Open {
+        /// Kind of package run.
+        kind: crate::logic::transaction_log::TransactionKind,
+        /// Requested package names.
+        requested: Vec<String>,
+    },
+    /// The AUR leg of a system update: keep the official leg's window open.
+    Continue,
+    /// Not a package run (or a dry run): no window.
+    None,
+}
+
+impl ExecutorRequest {
+    /// What: Decide what this request means for the transaction window.
+    ///
+    /// Inputs: None.
+    ///
+    /// Output:
+    /// - [`TransactionStart`] for the dispatch function.
+    ///
+    /// Details:
+    /// - Dry runs execute nothing, so they never open or continue a window.
+    /// - Scans and custom commands never open a window, so they cannot replace the
+    ///   record of the last package run.
+    #[must_use]
+    pub fn transaction_start(&self) -> TransactionStart {
+        use crate::logic::transaction_log::TransactionKind;
+        match self {
+            Self::Install { dry_run: true, .. }
+            | Self::Remove { dry_run: true, .. }
+            | Self::Downgrade { dry_run: true, .. }
+            | Self::Update { dry_run: true, .. }
+            | Self::Scan { .. }
+            | Self::RestartServices { .. }
+            | Self::CustomCommand { .. } => TransactionStart::None,
+            Self::Install { items, .. } => TransactionStart::Open {
+                kind: TransactionKind::Install,
+                requested: items.iter().map(|i| i.name.clone()).collect(),
+            },
+            Self::Remove { names, .. } => TransactionStart::Open {
+                kind: TransactionKind::Remove,
+                requested: names.clone(),
+            },
+            Self::Downgrade { names, .. } => TransactionStart::Open {
+                kind: TransactionKind::Downgrade,
+                requested: names.clone(),
+            },
+            Self::Update {
+                continues_window: true,
+                ..
+            } => TransactionStart::Continue,
+            Self::Update { .. } => TransactionStart::Open {
+                kind: TransactionKind::Update,
+                requested: Vec::new(),
+            },
+        }
+    }
 }
 
 /// What: Output messages from command execution.
@@ -495,10 +579,174 @@ pub fn build_scan_command_for_executor(
     }
 }
 
+/// What: Build the service restart command for a given privilege tool.
+///
+/// Inputs:
+/// - `tool`: Resolved privilege tool.
+/// - `units`: Units to restart.
+/// - `password_provided`: Whether the executor writes a password to the PTY's stdin.
+/// - `dry_run`: Whether to echo the command instead of running it.
+///
+/// Output:
+/// - `<priv> systemctl --no-ask-password try-restart -- 'a.service' …`, or an `echo DRY RUN:`
+///   line; `Err` when a unit name is invalid.
+///
+/// Details:
+/// - Every unit must match `^[A-Za-z0-9:_.\\@-]+\.service$` and is then single-quoted.
+/// - `try-restart` never starts a unit that stopped meanwhile; `--no-ask-password` keeps
+///   polkit from waiting on the PTY. No `daemon-reload` (systemd's pacman hook does it).
+/// - The password is never part of the string (read from `$__pacsea_pw`).
+///
+/// # Errors
+///
+/// Returns `Err` naming the first invalid unit.
+pub fn build_service_restart_command(
+    tool: crate::logic::privilege::PrivilegeTool,
+    units: &[String],
+    password_provided: bool,
+    dry_run: bool,
+) -> Result<String, String> {
+    use super::utils::shell_single_quote;
+
+    if units.is_empty() {
+        return Ok(if dry_run {
+            "echo DRY RUN: nothing to restart".to_string()
+        } else {
+            "echo nothing to restart".to_string()
+        });
+    }
+    if let Some(bad) = units
+        .iter()
+        .find(|u| !crate::logic::services::restart::is_valid_service_unit_name(u))
+    {
+        return Err(format!(
+            "Refusing to restart {bad:?}: not a valid systemd service name. Restart it manually with systemctl."
+        ));
+    }
+    let quoted: Vec<String> = units.iter().map(|u| shell_single_quote(u)).collect();
+    let base = format!(
+        "systemctl --no-ask-password try-restart -- {}",
+        quoted.join(" ")
+    );
+    if dry_run {
+        let command = crate::logic::privilege::build_privilege_command(tool, &base);
+        return Ok(format!("echo DRY RUN: {}", shell_single_quote(&command)));
+    }
+    if password_provided
+        && let Some(piped) = crate::logic::privilege::build_password_pipe(tool, &base)
+    {
+        return Ok(piped);
+    }
+    Ok(crate::logic::privilege::build_privilege_command(
+        tool, &base,
+    ))
+}
+
+/// What: Build the service restart command with the configured privilege tool.
+///
+/// Inputs:
+/// - `units`: Units to restart.
+/// - `password`: Optional password; only signals that the executor supplies it on stdin.
+/// - `dry_run`: Whether to echo the command instead of running it.
+///
+/// Output:
+/// - Command string for `PTY` execution.
+///
+/// Details:
+/// - See [`build_service_restart_command`].
+///
+/// # Errors
+///
+/// Returns `Err` when no privilege tool is available or a unit name is invalid.
+pub fn build_service_restart_command_for_executor(
+    units: &[String],
+    password: Option<&str>,
+    dry_run: bool,
+) -> Result<String, String> {
+    let tool = crate::logic::privilege::active_tool()?;
+    build_service_restart_command(
+        tool,
+        units,
+        password.is_some_and(|p| !p.is_empty()),
+        dry_run,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::state::Source;
+
+    #[test]
+    /// What: The restart command uses `try-restart`, `--no-ask-password` and quoted units.
+    ///
+    /// Inputs:
+    /// - Two units, with and without a password, with sudo and doas.
+    ///
+    /// Output:
+    /// - `sudo systemctl --no-ask-password try-restart -- 'a.service' 'b@x.service'`; the
+    ///   password form pipes `$__pacsea_pw` and never contains a password.
+    ///
+    /// Details:
+    /// - Pure builder; nothing runs.
+    fn service_restart_command_shape() {
+        use crate::logic::privilege::PrivilegeTool;
+        let units = vec!["a.service".to_string(), "b@x.service".to_string()];
+        let plain = build_service_restart_command(PrivilegeTool::Sudo, &units, false, false)
+            .expect("command");
+        assert_eq!(
+            plain,
+            "sudo systemctl --no-ask-password try-restart -- 'a.service' 'b@x.service'"
+        );
+        let piped = build_service_restart_command(PrivilegeTool::Sudo, &units, true, false)
+            .expect("command");
+        assert!(piped.contains("$__pacsea_pw"), "{piped}");
+        assert!(
+            piped.ends_with(
+                "sudo -S -p '' systemctl --no-ask-password try-restart -- 'a.service' 'b@x.service'"
+            ),
+            "{piped}"
+        );
+        let doas = build_service_restart_command(PrivilegeTool::Doas, &units, true, false)
+            .expect("command");
+        assert!(
+            doas.starts_with("doas systemctl --no-ask-password try-restart"),
+            "{doas}"
+        );
+    }
+
+    #[test]
+    /// What: Hostile unit names are rejected; dry-run echoes; an empty list is a no-op.
+    ///
+    /// Inputs:
+    /// - A name with a shell metacharacter, a dry run, and an empty list.
+    ///
+    /// Output:
+    /// - `Err`, an `echo DRY RUN:` line, and `echo nothing to restart`.
+    ///
+    /// Details:
+    /// - The hostile name never reaches a command string.
+    fn service_restart_command_rejects_and_dry_runs() {
+        use crate::logic::privilege::PrivilegeTool;
+        let hostile = vec!["x.service'; rm -rf /; '.service".to_string()];
+        assert!(
+            build_service_restart_command(PrivilegeTool::Sudo, &hostile, false, false).is_err()
+        );
+        let dry = build_service_restart_command(
+            PrivilegeTool::Sudo,
+            &["nginx.service".to_string()],
+            true,
+            true,
+        )
+        .expect("command");
+        assert!(dry.starts_with("echo DRY RUN: "), "{dry}");
+        assert!(dry.contains("try-restart"), "{dry}");
+        assert!(!dry.contains("__pacsea_pw"), "{dry}");
+        assert_eq!(
+            build_service_restart_command(PrivilegeTool::Sudo, &[], false, false).expect("command"),
+            "echo nothing to restart"
+        );
+    }
 
     /// What: Create a test package item with specified source.
     ///

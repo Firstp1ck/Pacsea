@@ -117,6 +117,8 @@ pub(super) fn handle_enter_key(app: &mut AppState) -> bool {
 
         // Use the same proceed handlers as "p" key to ensure consistent flow
         match action_clone {
+            // Preflight never opens for a service restart (A.16); nothing to proceed with.
+            crate::state::PreflightAction::RestartServices => {}
             crate::state::PreflightAction::Install => {
                 use super::command_keys;
                 command_keys::handle_proceed_install(app, items_clone, header_chips_clone);
@@ -248,6 +250,11 @@ pub fn start_execution(
                 dry_run: app.dry_run,
             }
         }
+        crate::state::PreflightAction::RestartServices => ExecutorRequest::RestartServices {
+            units: app.pending_service_restart_units.take().unwrap_or_default(),
+            password,
+            dry_run: app.dry_run,
+        },
     });
 }
 

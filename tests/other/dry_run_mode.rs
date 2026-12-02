@@ -118,6 +118,7 @@ fn integration_dry_run_update() {
         commands,
         password: None,
         dry_run: true,
+        continues_window: false,
     };
 
     match request {
@@ -341,6 +342,7 @@ fn integration_dry_run_all_false() {
         commands: vec![],
         password: None,
         dry_run: false,
+        continues_window: false,
     };
 
     let scan_req = ExecutorRequest::Scan {

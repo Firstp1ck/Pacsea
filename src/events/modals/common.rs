@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent};
 
+use crate::state::modal::ServiceRestartDecision;
 use crate::state::{AppState, PackageItem, Source};
 
 /// What: Build startup setup steps in dependency-aware execution order.
@@ -338,15 +339,15 @@ fn consume_repo_apply_overlap_on_preflight_exec_enter(
 /// - `ke`: Key event
 /// - `app`: Mutable application state
 /// - `verbose`: Mutable reference to verbose flag
-/// - `abortable`: Whether execution can be aborted
 /// - `items`: Package items being processed
+/// - `action`: Action of the run shown in the window
 /// - `success`: Execution success status from the modal
 ///
 /// Output:
 /// - `true` when modal is closed/transitioned to stop propagation, `false` otherwise
 ///
 /// Details:
-/// - Handles Esc/q to close, Enter to show summary, l to toggle verbose, x to abort
+/// - Handles Esc/q to close, Enter to show summary, l to toggle verbose; `x` is a no-op
 /// - Esc/q while the operation is in progress only hides the window (B.4) and keeps the
 ///   repository overlap check and Repositories reopen step for the finished window
 /// - Success must be passed in since app.modal is taken during dispatch
@@ -354,10 +355,26 @@ pub(super) fn handle_preflight_exec(
     ke: KeyEvent,
     app: &mut AppState,
     verbose: &mut bool,
-    abortable: bool,
     items: &[crate::state::PackageItem],
+    action: crate::state::PreflightAction,
     success: Option<bool>,
 ) -> bool {
+    let closes = matches!(
+        ke.code,
+        KeyCode::Esc | KeyCode::Char('q' | '\n' | '\r') | KeyCode::Enter
+    );
+    if closes && action == crate::state::PreflightAction::RestartServices {
+        if !app.operation_in_progress() {
+            // A.16: the restart changed no packages, so the saved summary is shown again
+            // instead of recomputing it.
+            super::service_restart::return_to_summary(app);
+            return true;
+        }
+        if !matches!(ke.code, KeyCode::Esc | KeyCode::Char('q')) {
+            // Enter while running: keep the window (Esc/q still hide it below).
+            return false;
+        }
+    }
     match ke.code {
         KeyCode::Esc | KeyCode::Char('q') => {
             if app.operation_in_progress() {
@@ -404,7 +421,7 @@ pub(super) fn handle_preflight_exec(
 
             // For regular installs, show loading modal and queue background computation
             // Use the success flag passed in from the modal (app.modal is taken during dispatch)
-            app.pending_post_summary_items = Some((items.to_vec(), success));
+            app.pending_post_summary_items = Some(post_summary_request(app, items, success));
             app.modal = crate::state::Modal::Loading {
                 message: "Computing summary...".to_string(),
             };
@@ -416,14 +433,55 @@ pub(super) fn handle_preflight_exec(
             app.toast_message = Some(format!("Verbose: {verbose_status}"));
             false
         }
-        // TODO: implement Logic for aborting the transaction
-        KeyCode::Char('x') => {
-            if abortable {
-                app.toast_message = Some(crate::i18n::t(app, "app.toasts.abort_requested"));
-            }
-            false
-        }
+        // `x` (abort) stays a silent no-op until interruptible steps exist (A.16 wave 2);
+        // a placeholder toast made users believe the run was being stopped.
         _ => false,
+    }
+}
+
+/// What: Build the post-summary request at the hand-off from the progress window.
+///
+/// Inputs:
+/// - `app`: Application state (closes the open transaction window).
+/// - `items`: Requested package items of the run.
+/// - `success`: Run result from the progress window.
+///
+/// Output:
+/// - [`crate::logic::summary::PostSummaryRequest`] with the run's delta when available.
+///
+/// Details:
+/// - Closes a still-open window first (A.16), then uses the record only when it belongs to
+///   the run shown in this window. Deferred units come from the record's snapshot of the
+///   preflight Services decisions, else from the current plan.
+fn post_summary_request(
+    app: &mut AppState,
+    items: &[PackageItem],
+    success: Option<bool>,
+) -> crate::logic::summary::PostSummaryRequest {
+    app.close_transaction_window();
+    let record = app.current_run_transaction();
+    let delta = record.and_then(|r| r.delta.as_ref().ok().cloned());
+    let deferred_units = record.map_or_else(
+        || {
+            app.pending_service_plan
+                .iter()
+                .filter(|s| s.restart_decision == ServiceRestartDecision::Defer)
+                .map(|s| s.unit_name.clone())
+                .collect()
+        },
+        |r| {
+            r.service_decisions
+                .iter()
+                .filter(|(_, d)| *d == ServiceRestartDecision::Defer)
+                .map(|(u, _)| u.clone())
+                .collect()
+        },
+    );
+    crate::logic::summary::PostSummaryRequest {
+        items: items.to_vec(),
+        success,
+        delta,
+        deferred_units,
     }
 }
 
@@ -432,19 +490,14 @@ pub(super) fn handle_preflight_exec(
 /// Inputs:
 /// - `ke`: Key event
 /// - `app`: Mutable application state
-/// - `services_pending`: List of services pending restart
 ///
 /// Output:
-/// - `false` (never stops propagation)
+/// - `true` when the modal closed (stop propagation), otherwise `false`
 ///
 /// Details:
-/// - Handles Esc/Enter/q to close, r for rollback, s for service restart
-/// - Returns `true` when closing modal to stop key propagation
-pub(super) fn handle_post_summary(
-    ke: KeyEvent,
-    app: &mut AppState,
-    services_pending: &[String],
-) -> bool {
+/// - Handles Esc/Enter/q to close. `s` is handled by the caller (it needs the modal to
+///   return to). `r` (rollback) is a silent no-op until rollback exists.
+pub(super) fn handle_post_summary(ke: KeyEvent, app: &mut AppState) -> bool {
     match ke.code {
         // Close modal and stop propagation to prevent key from reaching other handlers
         KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | '\n' | '\r') => {
@@ -456,19 +509,8 @@ pub(super) fn handle_post_summary(
             super::repositories::reopen_repositories_modal_if_pending(app);
             true // Stop propagation - prevents Enter from opening preflight again
         }
-        KeyCode::Char('r') => {
-            app.toast_message = Some(crate::i18n::t(app, "app.toasts.rollback"));
-            false
-        }
-        // TODO: implement Logic for restarting the services
-        KeyCode::Char('s') => {
-            if services_pending.is_empty() {
-                app.toast_message = Some(crate::i18n::t(app, "app.toasts.no_services_to_restart"));
-            } else {
-                app.toast_message = Some(crate::i18n::t(app, "app.toasts.restart_services"));
-            }
-            false
-        }
+        // `r` (rollback) stays a silent no-op until rollback exists (A.16 wave 3): an
+        // advertised undo that does nothing makes users assume they can undo.
         _ => false,
     }
 }

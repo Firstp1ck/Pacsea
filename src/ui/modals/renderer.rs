@@ -8,7 +8,7 @@ use crate::state::{
 };
 use crate::ui::modals::{
     alert, announcement, confirm, foreign_overlap, help, misc, news, password, post_summary,
-    preflight, preflight_exec, system_update, updates,
+    preflight, preflight_exec, service_restart, system_update, updates,
 };
 
 /// What: Render `ConfirmBatchUpdate` modal and return reconstructed state.
@@ -187,10 +187,15 @@ struct PostSummaryContext {
     pacnew_count: usize,
     /// Number of .pacsave files created.
     pacsave_count: usize,
-    /// List of services pending restart.
-    services_pending: Vec<String>,
+    /// Running services the run touched, or why discovery failed.
+    services: Result<
+        crate::logic::services::restart::ServiceDiscovery,
+        crate::logic::services::restart::DiscoveryError,
+    >,
     /// Snapshot label if a snapshot was created.
     snapshot_label: Option<String>,
+    /// Whether the summary covers everything the run changed.
+    coverage: crate::logic::summary::Coverage,
 }
 
 /// What: Context struct grouping `ScanConfig` modal fields to reduce data flow complexity.
@@ -620,18 +625,47 @@ impl ModalRenderer for Modal {
                 changed_files,
                 pacnew_count,
                 pacsave_count,
-                services_pending,
+                services,
                 snapshot_label,
+                coverage,
             } => {
                 let ctx = PostSummaryContext {
                     success,
                     changed_files,
                     pacnew_count,
                     pacsave_count,
-                    services_pending,
+                    services,
                     snapshot_label,
+                    coverage,
                 };
                 render_post_summary_modal(f, app, area, ctx)
+            }
+            Self::ServiceRestart {
+                candidates,
+                selected,
+                cursor,
+                confirm_critical,
+                confirm_scroll,
+                return_to,
+            } => {
+                let view = service_restart::RestartView {
+                    candidates: &candidates,
+                    selected: &selected,
+                    cursor,
+                    confirm_critical,
+                    confirm_scroll,
+                };
+                let outcome = service_restart::render_service_restart(f, app, area, &view);
+                // The key handler cannot see the terminal size; it reads these back.
+                app.service_restart_too_small = outcome.too_small;
+                Self::ServiceRestart {
+                    candidates,
+                    selected,
+                    cursor,
+                    confirm_critical,
+                    confirm_scroll: outcome.confirm_scroll,
+                    return_to,
+                }
             }
             Self::ConfirmRemove { items } => {
                 let ctx = ConfirmRemoveContext { items };
@@ -1042,16 +1076,18 @@ fn render_post_summary_modal(
         ctx.changed_files,
         ctx.pacnew_count,
         ctx.pacsave_count,
-        &ctx.services_pending,
+        &ctx.services,
         ctx.snapshot_label.as_ref(),
+        ctx.coverage,
     );
     Modal::PostSummary {
         success: ctx.success,
         changed_files: ctx.changed_files,
         pacnew_count: ctx.pacnew_count,
         pacsave_count: ctx.pacsave_count,
-        services_pending: ctx.services_pending,
+        services: ctx.services,
         snapshot_label: ctx.snapshot_label,
+        coverage: ctx.coverage,
     }
 }
 

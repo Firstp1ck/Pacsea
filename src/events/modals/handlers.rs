@@ -73,6 +73,8 @@ pub(super) fn handle_alert_modal(ke: KeyEvent, app: &mut AppState, modal: &Modal
 /// - Returns `true` when modal is closed/transitioned to stop key propagation
 /// - Defers Enter to post-summary when a repository overlap check is pending but the executor has
 ///   not yet set `success`, so the overlap step can still run after completion
+/// - Ignores Enter (with a toast) while the package run is still in progress, so the
+///   transaction window is never closed early (A.16)
 /// - Leaving the window while the operation is still in progress parks it in
 ///   `app.hidden_operation_modal` (B.4); leaving it after the operation ended dismisses it
 pub(super) fn handle_preflight_exec_modal(
@@ -108,10 +110,23 @@ pub(super) fn handle_preflight_exec_modal(
             app.modal = modal;
             return true;
         }
+        // A.16: the summary is built from the closed transaction window, so Enter must not
+        // close it while the run (or its pending AUR leg) can still change packages. Esc/q
+        // still hide the window (B.4).
+        if matches!(ke.code, KeyCode::Enter | KeyCode::Char('\n' | '\r'))
+            && !items.iter().any(|item| item.name.starts_with("scan:"))
+            && app.package_run_in_progress()
+        {
+            app.toast_message = Some(crate::i18n::t(app, "app.toasts.summary_wait_exec_finish"));
+            app.toast_expires_at =
+                Some(std::time::Instant::now() + std::time::Duration::from_secs(4));
+            app.modal = modal;
+            return true;
+        }
         let was_in_progress = app.operation_in_progress();
         // Pass success to the handler since app.modal is taken during dispatch
         let should_stop =
-            super::common::handle_preflight_exec(ke, app, verbose, *abortable, items, *success);
+            super::common::handle_preflight_exec(ke, app, verbose, items, *action, *success);
         let current = Modal::PreflightExec {
             verbose: *verbose,
             log_lines: log_lines.clone(),
@@ -154,16 +169,12 @@ pub(super) fn handle_preflight_exec_modal(
 /// - Delegates to common handler and restores modal if needed
 /// - Returns `true` when modal is closed to stop key propagation
 pub(super) fn handle_post_summary_modal(ke: KeyEvent, app: &mut AppState, modal: &Modal) -> bool {
-    if let Modal::PostSummary {
-        success,
-        changed_files,
-        pacnew_count,
-        pacsave_count,
-        services_pending,
-        snapshot_label,
-    } = modal
-    {
-        let should_stop = super::common::handle_post_summary(ke, app, services_pending);
+    if let Modal::PostSummary { services, .. } = modal {
+        if matches!(ke.code, KeyCode::Char('s')) {
+            super::service_restart::open_from_summary(app, services, modal.clone());
+            return true;
+        }
+        let should_stop = super::common::handle_post_summary(ke, app);
         if should_stop {
             return true; // Modal was closed, stop propagation
         }
@@ -177,14 +188,7 @@ pub(super) fn handle_post_summary_modal(ke: KeyEvent, app: &mut AppState, modal:
                 KeyCode::Char('\n'),
                 KeyCode::Char('\r'),
             ],
-            Modal::PostSummary {
-                success: *success,
-                changed_files: *changed_files,
-                pacnew_count: *pacnew_count,
-                pacsave_count: *pacsave_count,
-                services_pending: services_pending.clone(),
-                snapshot_label: snapshot_label.clone(),
-            },
+            modal.clone(),
         );
     }
     false
@@ -405,8 +409,9 @@ pub(super) fn handle_confirm_aur_update_modal(
     if let Modal::ConfirmAurUpdate { .. } = modal {
         match ke.code {
             KeyCode::Esc | KeyCode::Char('q' | 'Q' | 'n' | 'N') => {
-                // Cancel AUR update
+                // Cancel AUR update; no leg follows, so the run's log window closes (A.16).
                 app.pending_aur_update_command = None;
+                app.close_transaction_window();
                 app.modal = crate::state::Modal::None;
                 return true;
             }
@@ -433,6 +438,7 @@ pub(super) fn handle_confirm_aur_update_modal(
                         commands: vec![aur_command],
                         password,
                         dry_run,
+                        continues_window: true,
                     });
                 } else {
                     app.modal = crate::state::Modal::None;
@@ -1563,6 +1569,10 @@ pub(super) fn handle_password_prompt_modal(
                 crate::state::modal::PasswordPurpose::Update => {
                     app.pending_update_commands = None;
                 }
+                crate::state::modal::PasswordPurpose::RestartServices => {
+                    super::service_restart::return_to_summary(app);
+                    return true;
+                }
                 crate::state::modal::PasswordPurpose::Install
                 | crate::state::modal::PasswordPurpose::Remove
                 | crate::state::modal::PasswordPurpose::Downgrade
@@ -1744,6 +1754,14 @@ pub(super) fn handle_password_prompt_modal(
                 return true;
             }
 
+            if matches!(
+                purpose,
+                crate::state::modal::PasswordPurpose::RestartServices
+            ) {
+                super::service_restart::resume_after_password(app, password);
+                return true;
+            }
+
             let header_chips = app.pending_exec_header_chips.take().unwrap_or_default();
 
             // Check if this is a custom command (for special packages like paru/yay/semgrep-bin)
@@ -1799,6 +1817,7 @@ pub(super) fn handle_password_prompt_modal(
                         commands,
                         password,
                         dry_run: app.dry_run,
+                        continues_window: false,
                     });
 
                     return true;
@@ -1833,6 +1852,7 @@ pub(super) fn handle_password_prompt_modal(
                         commands,
                         password,
                         dry_run: app.dry_run,
+                        continues_window: false,
                     });
                     return true;
                 }
@@ -1871,6 +1891,7 @@ pub(super) fn handle_password_prompt_modal(
                         commands,
                         password,
                         dry_run: app.dry_run,
+                        continues_window: false,
                     });
                     return true;
                 }
@@ -1902,10 +1923,11 @@ pub(super) fn handle_password_prompt_modal(
                 crate::state::modal::PasswordPurpose::Install
                 | crate::state::modal::PasswordPurpose::Update
                 | crate::state::modal::PasswordPurpose::RepoApply
-                | crate::state::modal::PasswordPurpose::RepoForeignMigrate => {
+                | crate::state::modal::PasswordPurpose::RepoForeignMigrate
+                | crate::state::modal::PasswordPurpose::RestartServices => {
                     // This should never be reached due to the check above
                     unreachable!(
-                        "Install/Update/RepoApply/RepoForeignMigrate should be handled above"
+                        "Install/Update/RepoApply/RepoForeignMigrate/RestartServices should be handled above"
                     )
                 }
                 crate::state::modal::PasswordPurpose::Remove => {
@@ -1936,10 +1958,11 @@ pub(super) fn handle_password_prompt_modal(
                 crate::state::modal::PasswordPurpose::Install
                 | crate::state::modal::PasswordPurpose::Update
                 | crate::state::modal::PasswordPurpose::RepoApply
-                | crate::state::modal::PasswordPurpose::RepoForeignMigrate => {
+                | crate::state::modal::PasswordPurpose::RepoForeignMigrate
+                | crate::state::modal::PasswordPurpose::RestartServices => {
                     // This should never be reached due to the check above
                     unreachable!(
-                        "Install/Update/RepoApply/RepoForeignMigrate should be handled above"
+                        "Install/Update/RepoApply/RepoForeignMigrate/RestartServices should be handled above"
                     )
                 }
                 crate::state::modal::PasswordPurpose::Remove => {

@@ -21,6 +21,8 @@ const PREFLIGHT_REMOVE_BORDER_RGB: Color = Color::Rgb(178, 88, 22);
 pub fn preflight_modal_border_color(action: PreflightAction, th: &Theme) -> Color {
     match action {
         PreflightAction::Remove => PREFLIGHT_REMOVE_BORDER_RGB,
-        PreflightAction::Install | PreflightAction::Downgrade => th.lavender,
+        PreflightAction::Install
+        | PreflightAction::Downgrade
+        | PreflightAction::RestartServices => th.lavender,
     }
 }

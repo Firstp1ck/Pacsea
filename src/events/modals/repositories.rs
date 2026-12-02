@@ -765,6 +765,7 @@ fn queue_repo_apply_execution(
                     commands: cmds,
                     password: None,
                     dry_run: app.dry_run,
+                    continues_window: false,
                 });
             }
             Ok(false) => {
@@ -807,6 +808,7 @@ fn queue_repo_apply_execution(
             commands: cmds,
             password: None,
             dry_run: app.dry_run,
+            continues_window: false,
         });
         return;
     }

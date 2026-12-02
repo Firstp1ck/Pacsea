@@ -115,8 +115,12 @@ pub(super) fn create_test_modals() -> Vec<(crate::state::Modal, &'static str)> {
                 changed_files: 0,
                 pacnew_count: 0,
                 pacsave_count: 0,
-                services_pending: vec![],
+                services: Ok(crate::logic::services::restart::ServiceDiscovery {
+                    candidates: Vec::new(),
+                    coverage: crate::logic::summary::Coverage::Full,
+                }),
                 snapshot_label: None,
+                coverage: crate::logic::summary::Coverage::Full,
             },
             "PostSummary",
         ),

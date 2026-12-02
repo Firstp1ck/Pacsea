@@ -322,6 +322,7 @@ fn calculate_install_delta(
             let current_i64 = i64::try_from(current).ok()?;
             Some(target_i64 - current_i64)
         }),
+        PreflightAction::RestartServices => None,
     }
 }
 

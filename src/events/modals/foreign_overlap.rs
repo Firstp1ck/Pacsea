@@ -85,6 +85,7 @@ fn queue_foreign_migrate_execution(
                     commands: cmds,
                     password: None,
                     dry_run: app.dry_run,
+                    continues_window: false,
                 });
             }
             Ok(false) => {
@@ -121,6 +122,7 @@ fn queue_foreign_migrate_execution(
             commands: cmds,
             password: None,
             dry_run: app.dry_run,
+            continues_window: false,
         });
         return;
     }

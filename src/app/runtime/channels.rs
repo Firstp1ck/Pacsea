@@ -192,7 +192,7 @@ pub struct Channels {
     /// Receiver for AUR vote-state responses in the main event loop.
     pub aur_vote_state_res_rx: mpsc::UnboundedReceiver<AurVoteStateResponse>,
     /// Sender for post-summary computation requests (packages, success flag).
-    pub post_summary_req_tx: mpsc::UnboundedSender<(Vec<PackageItem>, Option<bool>)>,
+    pub post_summary_req_tx: mpsc::UnboundedSender<crate::logic::summary::PostSummaryRequest>,
     /// Receiver for post-summary computation results in the main event loop.
     pub post_summary_res_rx: mpsc::UnboundedReceiver<crate::logic::summary::PostSummaryData>,
     /// Sender for search queries to the search worker.
@@ -419,9 +419,9 @@ struct UtilityChannels {
     /// Receiver for AUR vote-state responses.
     aur_vote_state_res_rx: mpsc::UnboundedReceiver<AurVoteStateResponse>,
     /// Sender for post-summary computation requests.
-    post_summary_req_tx: mpsc::UnboundedSender<(Vec<PackageItem>, Option<bool>)>,
+    post_summary_req_tx: mpsc::UnboundedSender<crate::logic::summary::PostSummaryRequest>,
     /// Receiver for post-summary computation requests.
-    post_summary_req_rx: mpsc::UnboundedReceiver<(Vec<PackageItem>, Option<bool>)>,
+    post_summary_req_rx: mpsc::UnboundedReceiver<crate::logic::summary::PostSummaryRequest>,
     /// Sender for post-summary computation results.
     post_summary_res_tx: mpsc::UnboundedSender<crate::logic::summary::PostSummaryData>,
     /// Receiver for post-summary computation results.
@@ -554,7 +554,7 @@ fn create_utility_channels() -> UtilityChannels {
     let (aur_vote_state_res_tx, aur_vote_state_res_rx) =
         mpsc::unbounded_channel::<AurVoteStateResponse>();
     let (post_summary_req_tx, post_summary_req_rx) =
-        mpsc::unbounded_channel::<(Vec<PackageItem>, Option<bool>)>();
+        mpsc::unbounded_channel::<crate::logic::summary::PostSummaryRequest>();
     let (post_summary_res_tx, post_summary_res_rx) =
         mpsc::unbounded_channel::<crate::logic::summary::PostSummaryData>();
     UtilityChannels {
@@ -859,20 +859,20 @@ impl Channels {
 /// What: Spawn background worker for post-summary computation.
 ///
 /// Inputs:
-/// - `req_rx`: Channel receiver for post-summary requests (package items)
+/// - `req_rx`: Channel receiver for post-summary requests (items, result, `pacman.log` delta)
 /// - `res_tx`: Channel sender for post-summary results
 ///
 /// Details:
 /// - Runs `compute_post_summary` in a blocking task to avoid blocking the UI
 fn spawn_post_summary_worker(
-    mut req_rx: mpsc::UnboundedReceiver<(Vec<PackageItem>, Option<bool>)>,
+    mut req_rx: mpsc::UnboundedReceiver<crate::logic::summary::PostSummaryRequest>,
     res_tx: mpsc::UnboundedSender<crate::logic::summary::PostSummaryData>,
 ) {
     tokio::spawn(async move {
-        while let Some((items, success)) = req_rx.recv().await {
+        while let Some(request) = req_rx.recv().await {
             let res_tx = res_tx.clone();
             tokio::task::spawn_blocking(move || {
-                let data = crate::logic::compute_post_summary(&items, success);
+                let data = crate::logic::compute_post_summary(&request);
                 let _ = res_tx.send(data);
             });
         }

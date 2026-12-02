@@ -23,6 +23,7 @@ mod default_impl;
 mod defaults;
 mod defaults_cache;
 mod methods;
+mod transactions;
 
 #[cfg(test)]
 mod tests;
@@ -544,6 +545,25 @@ pub struct AppState {
     /// the first one finished. Drives the success/failure mark on the top-bar indicator for a
     /// hidden finished window.
     pub last_operation_success: Option<bool>,
+    /// Package run whose `pacman.log` window is still open (A.16). Stays open across the
+    /// official and AUR legs of a system update. Memory only.
+    pub active_transaction: Option<crate::logic::transaction_log::OpenTransaction>,
+    /// Record of the last closed package run (A.16). Only Install, Remove, Update and
+    /// Downgrade runs replace it. Memory only.
+    pub last_transaction: Option<crate::logic::transaction_log::TransactionRecord>,
+    /// Id given to the next opened transaction window.
+    pub next_transaction_id: u64,
+    /// Transaction id of the most recently dispatched executor run; `None` when that run
+    /// opened no window (dry run, scan, custom command, restart services). The summary
+    /// uses `last_transaction` only when its id matches, so a stale record is never shown.
+    pub current_run_transaction_id: Option<u64>,
+    /// Units chosen in `Modal::ServiceRestart`, held while the password prompt is open (A.16).
+    pub pending_service_restart_units: Option<Vec<String>>,
+    /// Post-summary shown again when the restart dialog or its progress window closes (A.16).
+    pub service_restart_return: Option<crate::state::Modal>,
+    /// Set by the last render of `Modal::ServiceRestart` when the terminal was too small to
+    /// show a single unit row; Enter is then ignored so nothing unseen is restarted (A.16).
+    pub service_restart_too_small: bool,
     /// Deadline for a second exit chord that quits while an operation is running (A.7).
     pub exit_confirm_deadline: Option<Instant>,
     /// Deadline for a second proceed press that installs despite known package conflicts (B.14).
@@ -921,8 +941,9 @@ pub struct AppState {
     pub pending_aur_vote_state_request: Option<String>,
     /// Pending executor request to be sent when `PreflightExec` modal is ready.
     pub pending_executor_request: Option<crate::install::ExecutorRequest>,
-    /// Pending post-summary computation request (items and success flag to compute summary for).
-    pub pending_post_summary_items: Option<(Vec<PackageItem>, Option<bool>)>,
+    /// Pending post-summary computation request (items, success flag and the run's
+    /// `pacman.log` delta).
+    pub pending_post_summary_items: Option<crate::logic::summary::PostSummaryRequest>,
     /// Header chips to use when transitioning to `PreflightExec` modal.
     pub pending_exec_header_chips: Option<crate::state::modal::PreflightHeaderChips>,
     /// Custom command to execute after password prompt (for special packages like paru/yay/semgrep-bin).

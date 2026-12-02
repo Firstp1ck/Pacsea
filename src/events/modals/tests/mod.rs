@@ -11,6 +11,7 @@ mod other;
 mod post_summary;
 mod preflight;
 mod scan;
+mod service_restart;
 mod system_update;
 
 // Re-export handle_modal_key_test for tests

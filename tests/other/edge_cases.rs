@@ -104,6 +104,7 @@ fn integration_edge_case_update_empty_commands() {
         commands: vec![],
         password: None,
         dry_run: false,
+        continues_window: false,
     };
 
     match request {
