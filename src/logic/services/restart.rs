@@ -181,11 +181,15 @@ pub trait ServiceProbe {
     /// - `packages`: Installed package names.
     ///
     /// Output:
-    /// - `pacman -Ql` style `<pkg> <path>` lines, or `None` on failure.
+    /// - `pacman -Ql` style `<pkg> <path>` lines, or an error description.
     ///
     /// Details:
-    /// - Reads the local package database.
-    fn local_file_lists(&self, packages: &[String]) -> Option<String>;
+    /// - Reads the local package database. Lines for packages that are not installed may
+    ///   be missing; any other failure is an error, never an empty list.
+    ///
+    /// # Errors
+    /// - When the query fails.
+    fn local_file_lists(&self, packages: &[String]) -> Result<String, String>;
 
     /// What: Units in the `running` sub-state.
     ///
@@ -247,7 +251,7 @@ impl ServiceProbe for SystemProbe {
             && Path::new("/run/systemd/system").is_dir()
     }
 
-    fn local_file_lists(&self, packages: &[String]) -> Option<String> {
+    fn local_file_lists(&self, packages: &[String]) -> Result<String, String> {
         super::local_file_lists(packages)
     }
 
@@ -622,7 +626,7 @@ pub fn discover_restart_candidates(
     }
     let file_lists = probe
         .local_file_lists(packages)
-        .ok_or_else(|| DiscoveryError::Failed("pacman -Ql could not be read".to_string()))?;
+        .map_err(DiscoveryError::Failed)?;
     let running = probe.running_units().map_err(DiscoveryError::Failed)?;
     let unit_to_package = match_units_to_packages(probe, packages, &file_lists, &running);
     let units: Vec<String> = unit_to_package
@@ -754,8 +758,10 @@ mod tests {
         fn systemd_available(&self) -> bool {
             self.systemd
         }
-        fn local_file_lists(&self, _packages: &[String]) -> Option<String> {
-            self.file_lists.clone()
+        fn local_file_lists(&self, _packages: &[String]) -> Result<String, String> {
+            self.file_lists
+                .clone()
+                .ok_or_else(|| "pacman -Ql failed".to_string())
         }
         fn running_units(&self) -> Result<BTreeSet<String>, String> {
             self.running.clone()
@@ -1035,10 +1041,10 @@ mod tests {
     /// What: Discovery errors are distinct from "no services".
     ///
     /// Inputs:
-    /// - No systemd; failing `list-units`; failing classification.
+    /// - No systemd; failing `pacman -Ql`; failing `list-units`; failing classification.
     ///
     /// Output:
-    /// - `SystemdMissing`, `Failed`, and all units `Critical(Unknown)` respectively.
+    /// - `SystemdMissing`, `Failed` (twice), and all units `Critical(Unknown)` respectively.
     ///
     /// Details:
     /// - A failed classification must never make a unit look safe.
@@ -1056,6 +1062,12 @@ mod tests {
             Err(DiscoveryError::SystemdMissing)
         );
         probe.systemd = true;
+        let file_lists = probe.file_lists.take();
+        assert_eq!(
+            discover_restart_candidates(&probe, &pkgs, Coverage::Full, &[]),
+            Err(DiscoveryError::Failed("pacman -Ql failed".to_string()))
+        );
+        probe.file_lists = file_lists;
         assert_eq!(
             discover_restart_candidates(&probe, &pkgs, Coverage::Full, &[]),
             Err(DiscoveryError::Failed("boom".to_string()))

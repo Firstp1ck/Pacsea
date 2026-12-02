@@ -16,28 +16,78 @@ use restart::units_using_binaries;
 use systemd::{fetch_active_service_binaries, fetch_active_units};
 use units::collect_service_units_for_package;
 
+/// What: Interpret the result of `pacman -Ql`.
+///
+/// Inputs:
+/// - `exit_ok`: Whether `pacman` exited with status 0.
+/// - `stdout`: Its standard output (`<pkg> <path>` lines).
+/// - `stderr`: Its standard error.
+/// - `queried`: Package names that were passed to `pacman`.
+///
+/// Output:
+/// - `Ok(stdout)` when the output can be trusted, otherwise `Err(reason)`.
+///
+/// Details:
+/// - Pure, so the decision is tested without running `pacman`.
+/// - `pacman -Ql` exits non-zero when a name is not installed (for example a package the
+///   run removed) but still lists the others. That case is partial but valid output, and
+///   is accepted only when every `error:` line on stderr is the expected
+///   `error: package '<name>' was not found` for a queried name.
+/// - Any other failure (database lock, broken config, no error text) is an error, so the
+///   caller reports "discovery failed" instead of "no services".
+///
+/// # Errors
+/// - When `pacman` failed for a reason other than missing queried packages.
+pub fn interpret_file_list_output(
+    exit_ok: bool,
+    stdout: &str,
+    stderr: &str,
+    queried: &[&str],
+) -> Result<String, String> {
+    if exit_ok {
+        return Ok(stdout.to_string());
+    }
+    let error_lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("error:"))
+        .collect();
+    let is_missing_queried = |line: &str| {
+        line.strip_prefix("error: package '")
+            .and_then(|rest| rest.strip_suffix("' was not found"))
+            .is_some_and(|name| queried.contains(&name))
+    };
+    if let Some(unexpected) = error_lines.iter().find(|l| !is_missing_queried(l)) {
+        return Err(format!("pacman -Ql failed: {unexpected}"));
+    }
+    if error_lines.is_empty() {
+        return Err("pacman -Ql exited with an error and gave no reason".to_string());
+    }
+    Ok(stdout.to_string())
+}
+
 /// What: File lists of installed packages from the local package database.
 ///
 /// Inputs:
 /// - `packages`: Package names (validated against the package-name character class).
 ///
 /// Output:
-/// - `pacman -Ql` output (`<pkg> <path>` lines), or `None` when `pacman` cannot be run or
-///   no name is valid.
+/// - `pacman -Ql` output (`<pkg> <path>` lines), or an error description.
 ///
 /// Details:
 /// - Names are passed as separate arguments after `--`, never through a shell.
-/// - `pacman -Ql` exits non-zero when one name is not installed but still lists the
-///   others, so stdout is used regardless of the exit status.
-#[must_use]
-pub fn local_file_lists(packages: &[String]) -> Option<String> {
+/// - The exit status is interpreted by [`interpret_file_list_output`].
+///
+/// # Errors
+/// - When no name is valid, `pacman` cannot be run, or `pacman` failed.
+pub fn local_file_lists(packages: &[String]) -> Result<String, String> {
     let names: Vec<&str> = packages
         .iter()
         .map(String::as_str)
         .filter(|n| crate::logic::transaction_log::is_valid_package_name(n))
         .collect();
     if names.is_empty() {
-        return None;
+        return Err("no valid package names to query".to_string());
     }
     let output = std::process::Command::new("pacman")
         .arg("-Ql")
@@ -46,9 +96,20 @@ pub fn local_file_lists(packages: &[String]) -> Option<String> {
         .env("LC_ALL", "C")
         .env("LANG", "C")
         .output()
-        .map_err(|e| tracing::warn!(error = %e, "pacman -Ql could not be run"))
-        .ok()?;
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+        .map_err(|e| {
+            tracing::warn!(error = %e, "pacman -Ql could not be run");
+            format!("pacman -Ql could not be run: {e}")
+        })?;
+    let result = interpret_file_list_output(
+        output.status.success(),
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+        &names,
+    );
+    if let Err(reason) = &result {
+        tracing::warn!(%reason, "pacman -Ql failed");
+    }
+    result
 }
 
 /// What: Resolve systemd service impacts for the selected transaction items.
@@ -192,6 +253,59 @@ pub fn resolve_service_impacts(
 mod tests {
     use super::*;
     use crate::state::modal::ServiceRestartDecision;
+
+    #[test]
+    /// What: `pacman -Ql` output is trusted only on success or expected missing packages.
+    ///
+    /// Inputs:
+    /// - Success; exit 1 with only `package 'gone' was not found`; exit 1 with a database
+    ///   error; exit 1 with no stderr; exit 1 naming a package that was not queried.
+    ///
+    /// Output:
+    /// - `Ok` for the first two (partial output kept), `Err` for the rest.
+    ///
+    /// Details:
+    /// - Regression: the exit status was ignored, so a failed query looked like a package
+    ///   set without services.
+    fn file_list_exit_status_is_interpreted() {
+        let queried = ["nginx", "gone"];
+        let stdout = "nginx /usr/lib/systemd/system/nginx.service\n";
+        assert_eq!(
+            interpret_file_list_output(true, stdout, "", &queried),
+            Ok(stdout.to_string())
+        );
+        assert_eq!(
+            interpret_file_list_output(
+                false,
+                stdout,
+                "error: package 'gone' was not found\n",
+                &queried
+            ),
+            Ok(stdout.to_string())
+        );
+        let db_error = interpret_file_list_output(
+            false,
+            "",
+            "error: could not open database: /var/lib/pacman/local\n",
+            &queried,
+        );
+        assert!(
+            db_error
+                .as_ref()
+                .is_err_and(|e| e.contains("could not open database")),
+            "{db_error:?}"
+        );
+        assert!(interpret_file_list_output(false, "", "", &queried).is_err());
+        assert!(
+            interpret_file_list_output(
+                false,
+                stdout,
+                "error: package 'other' was not found\n",
+                &queried
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     /// What: Verify the recommended decision logic defaults to defer when inactive.
