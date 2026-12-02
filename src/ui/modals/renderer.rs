@@ -645,22 +645,23 @@ impl ModalRenderer for Modal {
                 selected,
                 cursor,
                 confirm_critical,
+                confirm_scroll,
                 return_to,
             } => {
-                service_restart::render_service_restart(
-                    f,
-                    app,
-                    area,
-                    &candidates,
-                    &selected,
+                let view = service_restart::RestartView {
+                    candidates: &candidates,
+                    selected: &selected,
                     cursor,
                     confirm_critical,
-                );
+                    confirm_scroll,
+                };
+                service_restart::render_service_restart(f, app, area, &view);
                 Self::ServiceRestart {
                     candidates,
                     selected,
                     cursor,
                     confirm_critical,
+                    confirm_scroll,
                     return_to,
                 }
             }

@@ -450,3 +450,47 @@ fn password_esc_returns_to_summary() {
     assert!(app.pending_service_restart_units.is_none());
     assert!(app.pending_executor_request.is_none());
 }
+
+#[test]
+/// What: Up/Down scroll the critical confirmation without moving the list cursor.
+///
+/// Inputs:
+/// - Three selected Critical units; Enter, `j` four times, `k`, Esc.
+///
+/// Output:
+/// - The scroll offset stops at the last unit (2), `k` moves it back to 1, Esc resets it
+///   to 0 and the list cursor is still on the first row.
+///
+/// Details:
+/// - Lets the user read every Critical unit before the second Enter (A.16 review fix).
+fn confirm_screen_scrolls_and_resets() {
+    let mut app = new_app();
+    let critical = ServiceClass::Critical(CriticalReason::Unknown);
+    app.modal = summary(Ok(ServiceDiscovery {
+        candidates: vec![
+            candidate("a.service", "a", critical, true),
+            candidate("b.service", "b", critical, true),
+            candidate("c.service", "c", critical, true),
+        ],
+        coverage: Coverage::Full,
+    }));
+    press(&mut app, KeyCode::Char('s'));
+    press(&mut app, KeyCode::Enter);
+    let scroll = |app: &AppState| match &app.modal {
+        Modal::ServiceRestart {
+            confirm_critical,
+            confirm_scroll,
+            cursor,
+            ..
+        } => Some((*confirm_critical, *confirm_scroll, *cursor)),
+        _ => None,
+    };
+    for _ in 0..4 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    assert_eq!(scroll(&app), Some((true, 2, 0)));
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(scroll(&app), Some((true, 1, 0)));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(scroll(&app), Some((false, 0, 0)));
+}

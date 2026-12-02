@@ -1029,6 +1029,8 @@ pub enum Modal {
         cursor: usize,
         /// Whether the second confirmation for Critical units is shown.
         confirm_critical: bool,
+        /// First Critical unit shown on the confirmation screen (scroll offset).
+        confirm_scroll: usize,
         /// Post-summary to return to on Esc or when the restart window closes.
         return_to: Box<Self>,
     },

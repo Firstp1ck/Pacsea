@@ -33,6 +33,7 @@ pub(super) fn open_from_summary(
                 selected,
                 cursor: 0,
                 confirm_critical: false,
+                confirm_scroll: 0,
                 return_to: Box::new(summary),
             };
         }
@@ -123,6 +124,25 @@ fn selected_units(candidates: &[ServiceCandidate], selected: &[bool]) -> (Vec<St
     )
 }
 
+/// What: Number of selected Critical units (rows on the confirmation screen).
+///
+/// Inputs:
+/// - `candidates`: Rows.
+/// - `selected`: Selection flags.
+///
+/// Output:
+/// - Count of selected rows whose class is Critical.
+///
+/// Details:
+/// - Bounds the confirmation screen's scroll offset.
+fn selected_critical_count(candidates: &[ServiceCandidate], selected: &[bool]) -> usize {
+    candidates
+        .iter()
+        .zip(selected)
+        .filter(|(c, s)| **s && matches!(c.class, ServiceClass::Critical(_)))
+        .count()
+}
+
 /// What: Handle a key in `Modal::ServiceRestart`.
 ///
 /// Inputs:
@@ -137,12 +157,15 @@ fn selected_units(candidates: &[ServiceCandidate], selected: &[bool]) -> (Vec<St
 /// - `j`/`k`/Up/Down move, Space toggles, `a` toggles all Normal units, Enter confirms
 ///   (a second Enter when a Critical unit is selected), Esc goes back (to the list from the
 ///   critical screen, else to the saved summary).
+/// - On the critical confirmation screen `j`/`k`/Up/Down scroll the list of Critical units,
+///   so every unit can be read before the second Enter.
 pub(super) fn handle_service_restart_modal(ke: KeyEvent, app: &mut AppState, modal: Modal) -> bool {
     let Modal::ServiceRestart {
         candidates,
         mut selected,
         mut cursor,
         mut confirm_critical,
+        mut confirm_scroll,
         return_to,
     } = modal
     else {
@@ -150,7 +173,17 @@ pub(super) fn handle_service_restart_modal(ke: KeyEvent, app: &mut AppState, mod
         return false;
     };
     match ke.code {
-        KeyCode::Esc if confirm_critical => confirm_critical = false,
+        KeyCode::Esc if confirm_critical => {
+            confirm_critical = false;
+            confirm_scroll = 0;
+        }
+        KeyCode::Down | KeyCode::Char('j') if confirm_critical => {
+            let critical_count = selected_critical_count(&candidates, &selected);
+            confirm_scroll = (confirm_scroll + 1).min(critical_count.saturating_sub(1));
+        }
+        KeyCode::Up | KeyCode::Char('k') if confirm_critical => {
+            confirm_scroll = confirm_scroll.saturating_sub(1);
+        }
         KeyCode::Esc => {
             app.modal = *return_to;
             return true;
@@ -176,6 +209,7 @@ pub(super) fn handle_service_restart_modal(ke: KeyEvent, app: &mut AppState, mod
                 ));
             } else if any_critical && !confirm_critical {
                 confirm_critical = true;
+                confirm_scroll = 0;
             } else {
                 app.service_restart_return = Some(*return_to);
                 begin_restart_auth(app, units);
@@ -189,6 +223,7 @@ pub(super) fn handle_service_restart_modal(ke: KeyEvent, app: &mut AppState, mod
         selected,
         cursor,
         confirm_critical,
+        confirm_scroll,
         return_to,
     };
     true
