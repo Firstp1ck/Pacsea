@@ -48,10 +48,10 @@ pub enum CriticalReason {
 /// - systemd itself refuses these, or restarting them breaks the running system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ExcludedReason {
-    /// `CanRestart=no`.
+    /// `CanStart=no` or `CanStop=no`: a restart is a stop followed by a start.
     CannotRestart,
-    /// `RefuseManualStop=yes`.
-    RefusesManualStop,
+    /// `RefuseManualStart=yes` or `RefuseManualStop=yes`: systemd rejects a manual restart.
+    RefusesManualRestart,
     /// `user@*`, `systemd-journald`, `systemd-udevd`.
     CoreSystem,
 }
@@ -223,7 +223,7 @@ pub trait ServiceProbe {
     /// - `units`: Units to classify.
     ///
     /// Output:
-    /// - Raw `systemctl show -p Id,Names,CanRestart,RefuseManualStop` output, or an error.
+    /// - Raw `systemctl show -p` output for [`SHOW_PROPERTIES`], or an error.
     ///
     /// Details:
     /// - Units are passed as separate arguments after `--`.
@@ -232,6 +232,12 @@ pub trait ServiceProbe {
     /// - When the query fails.
     fn show_classification(&self, units: &[String]) -> Result<String, String>;
 }
+
+/// Properties read by `systemctl show -p` to classify units.
+///
+/// systemd has no `CanRestart` property (it silently omits unknown names); a restart is
+/// allowed when the unit can start and stop and refuses neither manually.
+const SHOW_PROPERTIES: &str = "Id,Names,CanStart,CanStop,RefuseManualStart,RefuseManualStop";
 
 /// What: [`ServiceProbe`] backed by the real `pacman` and `systemctl`.
 ///
@@ -264,13 +270,9 @@ impl ServiceProbe for SystemProbe {
     }
 
     fn show_classification(&self, units: &[String]) -> Result<String, String> {
-        let mut args = vec!["show", "-p", "Id,Names,CanRestart,RefuseManualStop", "--"];
+        let mut args = vec!["show", "-p", SHOW_PROPERTIES, "--"];
         args.extend(units.iter().map(String::as_str));
-        super::command::run_command(
-            "systemctl",
-            &args,
-            "systemctl show -p Id,Names,CanRestart,RefuseManualStop",
-        )
+        super::command::run_command("systemctl", &args, "systemctl show -p <classification>")
     }
 }
 
@@ -436,42 +438,41 @@ fn is_core_system_name(name: &str) -> bool {
 /// What: Classify one unit from its `systemctl show` properties.
 ///
 /// Inputs:
-/// - `block`: `Id`, `Names`, `CanRestart`, `RefuseManualStop` of one unit, or `None` when
-///   the unit was missing from the output.
+/// - `block`: the [`SHOW_PROPERTIES`] of one unit, or `None` when the unit was missing
+///   from the output.
 ///
 /// Output:
-/// - [`ServiceClass`]; missing data (any of the four properties) is `Critical(Unknown)`.
+/// - [`ServiceClass`]; missing data (any of the six properties) is `Critical(Unknown)`.
 ///
 /// Details:
-/// - Explicit `CanRestart=no` / `RefuseManualStop=yes` exclude the unit even when other
-///   properties are missing; then all four properties are required before the core-system
-///   names and the critical table over `Id` and every alias are applied.
+/// - Explicit `CanStart=no` / `CanStop=no` / `RefuseManualStart=yes` /
+///   `RefuseManualStop=yes` exclude the unit even when other properties are missing; then
+///   all six properties are required before the core-system names and the critical table
+///   over `Id` and every alias are applied.
 #[must_use]
 pub fn classify_block(block: Option<&BTreeMap<String, String>>) -> ServiceClass {
     let Some(block) = block else {
         return ServiceClass::Critical(CriticalReason::Unknown);
     };
-    let can_restart = block.get("CanRestart").map(|v| v.trim());
-    let refuse_stop = block.get("RefuseManualStop").map(|v| v.trim());
+    let prop = |key: &str| block.get(key).map(|v| v.trim());
+    let (can_start, can_stop) = (prop("CanStart"), prop("CanStop"));
+    let (refuse_start, refuse_stop) = (prop("RefuseManualStart"), prop("RefuseManualStop"));
     // An explicit refusal from systemd excludes the unit even when other properties are
     // missing; incomplete data may only make a unit less selectable, never more.
-    if can_restart == Some("no") {
+    if can_start == Some("no") || can_stop == Some("no") {
         return ServiceClass::Excluded(ExcludedReason::CannotRestart);
     }
-    if refuse_stop == Some("yes") {
-        return ServiceClass::Excluded(ExcludedReason::RefusesManualStop);
+    if refuse_start == Some("yes") || refuse_stop == Some("yes") {
+        return ServiceClass::Excluded(ExcludedReason::RefusesManualRestart);
     }
     // `Names` is required too: without the aliases the critical table cannot see that a
     // unit is, for example, `display-manager.service`, so it must not become Normal.
-    let (Some(id), Some(aliases), Some(can_restart), Some(refuse_stop)) = (
-        block.get("Id"),
-        block.get("Names"),
-        can_restart,
-        refuse_stop,
-    ) else {
+    let (Some(id), Some(aliases)) = (block.get("Id"), block.get("Names")) else {
         return ServiceClass::Critical(CriticalReason::Unknown);
     };
-    if can_restart != "yes" || refuse_stop != "no" {
+    let allowed =
+        [can_start, can_stop] == [Some("yes"); 2] && [refuse_start, refuse_stop] == [Some("no"); 2];
+    if !allowed {
         return ServiceClass::Critical(CriticalReason::Unknown);
     }
     let names: Vec<&str> = std::iter::once(id.as_str())
@@ -521,7 +522,7 @@ pub fn finalize_class(unit: &str, queried: Option<ServiceClass>) -> ServiceClass
 /// What: Classify units from batched `systemctl show` output.
 ///
 /// Inputs:
-/// - `show_output`: Output of `systemctl show -p Id,Names,CanRestart,RefuseManualStop -- …`.
+/// - `show_output`: Output of `systemctl show -p <SHOW_PROPERTIES> -- …`.
 /// - `units`: Units that were queried.
 ///
 /// Output:
@@ -783,7 +784,8 @@ mod tests {
     /// What: Build a `systemctl show` block for one unit.
     ///
     /// Inputs:
-    /// - `id`, `names`, `can_restart`, `refuse`: Property values.
+    /// - `id`, `names`: Property values; `can_restart` fills `CanStart` and `CanStop`,
+    ///   `refuse` fills `RefuseManualStop` (`RefuseManualStart` is `no`).
     ///
     /// Output:
     /// - Block text ending in a blank line.
@@ -791,7 +793,10 @@ mod tests {
     /// Details:
     /// - Mirrors systemd's `Key=Value` output.
     fn show_block(id: &str, names: &str, can_restart: &str, refuse: &str) -> String {
-        format!("Id={id}\nNames={names}\nCanRestart={can_restart}\nRefuseManualStop={refuse}\n\n")
+        format!(
+            "Id={id}\nNames={names}\nCanStart={can_restart}\nCanStop={can_restart}\n\
+             RefuseManualStart=no\nRefuseManualStop={refuse}\n\n"
+        )
     }
 
     /// What: Convert string slices to owned strings.
@@ -813,7 +818,7 @@ mod tests {
     ///
     /// Inputs:
     /// - Show blocks for gdm (alias `display-manager.service`), an `sshd@` instance, a
-    ///   `CanRestart=no` unit, a normal unit, `user@1000`, and a unit missing from output.
+    ///   `CanStart=no`/`CanStop=no` unit, a normal unit, `user@1000`, and a unit missing from output.
     ///
     /// Output:
     /// - Critical/Excluded/Normal as in the plan; the missing unit is `Critical(Unknown)`.
@@ -1148,7 +1153,7 @@ mod tests {
     /// What: A block without `Names` is never classified as Normal.
     ///
     /// Inputs:
-    /// - `Id=custom-dm.service`, `CanRestart=yes`, `RefuseManualStop=no`, no `Names` line
+    /// - `Id=custom-dm.service`, start/stop allowed and not refused, no `Names` line
     ///   (the unit could really be `display-manager.service`).
     ///
     /// Output:
@@ -1157,7 +1162,8 @@ mod tests {
     /// Details:
     /// - Regression: missing aliases skipped the critical table and made the unit Normal.
     fn missing_names_is_critical() {
-        let output = "Id=custom-dm.service\nCanRestart=yes\nRefuseManualStop=no\n\n";
+        let output = "Id=custom-dm.service\nCanStart=yes\nCanStop=yes\nRefuseManualStart=no\n\
+                      RefuseManualStop=no\n\n";
         let classes = classify(output, &owned(&["custom-dm.service"]));
         assert_eq!(
             classes["custom-dm.service"],
@@ -1169,11 +1175,11 @@ mod tests {
     /// What: Explicit exclusion properties still apply when `Names` is missing.
     ///
     /// Inputs:
-    /// - `Id=custom.service` without `Names`, once with `CanRestart=no` and once with
+    /// - `Id=custom.service` without `Names`, once with `CanStart=no` and once with
     ///   `RefuseManualStop=yes`.
     ///
     /// Output:
-    /// - `Excluded(CannotRestart)` and `Excluded(RefusesManualStop)`, never a selectable
+    /// - `Excluded(CannotRestart)` and `Excluded(RefusesManualRestart)`, never a selectable
     ///   Critical row.
     ///
     /// Details:
@@ -1182,7 +1188,7 @@ mod tests {
     fn missing_names_keeps_exclusions() {
         let units = owned(&["custom.service"]);
         let cannot = classify(
-            "Id=custom.service\nCanRestart=no\nRefuseManualStop=no\n\n",
+            "Id=custom.service\nCanStart=no\nCanStop=yes\nRefuseManualStop=no\n\n",
             &units,
         );
         assert_eq!(
@@ -1190,17 +1196,92 @@ mod tests {
             ServiceClass::Excluded(ExcludedReason::CannotRestart)
         );
         let refuses = classify(
-            "Id=custom.service\nCanRestart=yes\nRefuseManualStop=yes\n\n",
+            "Id=custom.service\nCanStart=yes\nCanStop=yes\nRefuseManualStop=yes\n\n",
             &units,
         );
         assert_eq!(
             refuses["custom.service"],
-            ServiceClass::Excluded(ExcludedReason::RefusesManualStop)
+            ServiceClass::Excluded(ExcludedReason::RefusesManualRestart)
         );
         let refuses_only = classify("Id=custom.service\nRefuseManualStop=yes\n\n", &units);
         assert_eq!(
             refuses_only["custom.service"],
-            ServiceClass::Excluded(ExcludedReason::RefusesManualStop)
+            ServiceClass::Excluded(ExcludedReason::RefusesManualRestart)
+        );
+    }
+
+    #[test]
+    /// What: Real `systemctl show` output from systemd 262 classifies as expected.
+    ///
+    /// Inputs:
+    /// - Output captured verbatim in the Arch test VM (systemd 262.2-1-arch) for
+    ///   `nginx.service`, `dbus.service` (resolves to `dbus-broker.service`) and
+    ///   `user@1000.service`, queried with the probe's property list.
+    ///
+    /// Output:
+    /// - nginx Normal, dbus Critical (via the `dbus.service` alias), `user@1000` Excluded.
+    ///
+    /// Details:
+    /// - Regression: the probe asked for `CanRestart`, which systemd does not have and
+    ///   silently omits, so every unit fell back to `Critical(Unknown)` (seen in the VM:
+    ///   `nginx.service [critical]`).
+    fn real_systemd_output_classifies() {
+        let output = "Id=nginx.service\nNames=nginx.service\nCanStart=yes\nCanStop=yes\n\
+                      RefuseManualStart=no\nRefuseManualStop=no\n\n\
+                      Id=user@1000.service\nNames=user@1000.service\nCanStart=yes\n\
+                      CanStop=yes\nRefuseManualStart=no\nRefuseManualStop=no\n\n\
+                      Id=dbus-broker.service\nNames=dbus-broker.service dbus.service\n\
+                      CanStart=yes\nCanStop=yes\nRefuseManualStart=no\nRefuseManualStop=no\n";
+        let units = owned(&["nginx.service", "user@1000.service", "dbus.service"]);
+        let classes = classify(output, &units);
+        assert_eq!(classes["nginx.service"], ServiceClass::Normal);
+        assert!(matches!(classes["dbus.service"], ServiceClass::Critical(_)));
+        assert_ne!(
+            classes["dbus.service"],
+            ServiceClass::Critical(CriticalReason::Unknown)
+        );
+        assert_eq!(
+            classes["user@1000.service"],
+            ServiceClass::Excluded(ExcludedReason::CoreSystem)
+        );
+        for property in SHOW_PROPERTIES.split(',') {
+            assert!(
+                output.contains(&format!("{property}=")),
+                "probe asks for `{property}`, which the real output does not contain"
+            );
+        }
+    }
+
+    #[test]
+    /// What: Refusing a manual start, or being unable to start or stop, excludes a unit.
+    ///
+    /// Inputs:
+    /// - Complete blocks with `RefuseManualStart=yes`, `CanStart=no`, `CanStop=no`.
+    ///
+    /// Output:
+    /// - Each is `Excluded`; a restart needs both a stop and a start.
+    ///
+    /// Details:
+    /// - systemd rejects `try-restart` for a unit that refuses manual start or stop.
+    fn start_and_stop_refusals_exclude() {
+        let units = owned(&["custom.service"]);
+        let block = |cs: &str, cp: &str, rs: &str, rp: &str| {
+            format!(
+                "Id=custom.service\nNames=custom.service\nCanStart={cs}\nCanStop={cp}\n\
+                 RefuseManualStart={rs}\nRefuseManualStop={rp}\n"
+            )
+        };
+        assert_eq!(
+            classify(&block("yes", "yes", "yes", "no"), &units)["custom.service"],
+            ServiceClass::Excluded(ExcludedReason::RefusesManualRestart)
+        );
+        assert_eq!(
+            classify(&block("no", "yes", "no", "no"), &units)["custom.service"],
+            ServiceClass::Excluded(ExcludedReason::CannotRestart)
+        );
+        assert_eq!(
+            classify(&block("yes", "no", "no", "no"), &units)["custom.service"],
+            ServiceClass::Excluded(ExcludedReason::CannotRestart)
         );
     }
 
