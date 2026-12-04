@@ -6037,7 +6037,9 @@ mod tests {
         .expect("installed tools");
         let mut adapter = ProductionOrchestrationAdapter::new(config);
         let setup = adapter.probe_setup().expect("isolated no-model setup");
-        assert_eq!(setup.pi_version, "0.84.0");
+        let version = crate::pi_agent::capabilities::parse_pi_version(&setup.pi_version)
+            .expect("installed Pi reports a semantic version");
+        assert!(version >= crate::pi_agent::MINIMUM_PI_VERSION);
         assert_eq!(setup.selected_provider, "openai-codex");
         assert_eq!(setup.selected_model, "gpt-5.6-luna");
         assert!(setup.reservation.cost_microusd <= 1_000_000);
