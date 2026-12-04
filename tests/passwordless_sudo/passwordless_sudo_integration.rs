@@ -24,7 +24,7 @@ use pacsea::state::{
 /// What: Test direct install with passwordless sudo active skips password prompt.
 ///
 /// Inputs:
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=1` (passwordless sudo available)
+/// - Fixture: passwordless sudo succeeds (passwordless sudo available)
 /// - Settings: `use_passwordless_sudo = true` (simulated via test)
 ///
 /// Output:
@@ -75,7 +75,7 @@ fn integration_install_direct_passwordless_sudo_active() {
 /// What: Test direct install with passwordless sudo deactivated shows password prompt.
 ///
 /// Inputs:
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=0` (passwordless sudo not available)
+/// - Fixture: passwordless sudo is unavailable (passwordless sudo not available)
 ///
 /// Output:
 /// - `PasswordPrompt` modal shown with `PasswordPurpose::Install`
@@ -99,7 +99,7 @@ fn integration_install_direct_passwordless_sudo_deactivated() {
 /// What: Test direct install for multiple packages with passwordless sudo active.
 ///
 /// Inputs:
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=1`
+/// - Fixture: passwordless sudo succeeds
 /// - Multiple packages to install
 ///
 /// Output:
@@ -145,7 +145,7 @@ fn integration_install_direct_multiple_packages_passwordless_active() {
 /// What: Test direct install for multiple packages with passwordless sudo deactivated.
 ///
 /// Inputs:
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=0`
+/// - Fixture: passwordless sudo is unavailable
 /// - Multiple packages to install
 ///
 /// Output:
@@ -173,7 +173,7 @@ fn integration_install_direct_multiple_packages_passwordless_deactivated() {
 /// What: Test direct install for AUR package with passwordless sudo active.
 ///
 /// Inputs:
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=1`
+/// - Fixture: passwordless sudo succeeds
 /// - AUR package to install
 ///
 /// Output:
@@ -198,7 +198,7 @@ fn integration_install_direct_aur_package_passwordless_active() {
 /// What: Test direct install for AUR package with passwordless sudo deactivated.
 ///
 /// Inputs:
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=0`
+/// - Fixture: passwordless sudo is unavailable
 /// - AUR package to install
 ///
 /// Output:
@@ -227,7 +227,7 @@ fn integration_install_direct_aur_package_passwordless_deactivated() {
 /// What: Test remove always shows password prompt regardless of passwordless sudo setting.
 ///
 /// Inputs:
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=1` (should be ignored)
+/// - Fixture: passwordless sudo succeeds (should be ignored)
 ///
 /// Output:
 /// - `PasswordPrompt` modal shown with `PasswordPurpose::Remove`
@@ -251,7 +251,7 @@ fn integration_remove_always_requires_password_even_with_passwordless_sudo() {
 /// What: Test remove shows password prompt when passwordless sudo is deactivated.
 ///
 /// Inputs:
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=0`
+/// - Fixture: passwordless sudo is unavailable
 ///
 /// Output:
 /// - `PasswordPrompt` modal shown with `PasswordPurpose::Remove`
@@ -276,7 +276,7 @@ fn integration_remove_shows_password_prompt_passwordless_deactivated() {
 ///
 /// Inputs:
 /// - Multiple package names to remove
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=1` (should be ignored)
+/// - Fixture: passwordless sudo succeeds (should be ignored)
 ///
 /// Output:
 /// - `PasswordPrompt` modal shown with all packages
@@ -308,7 +308,7 @@ fn integration_remove_multiple_packages_requires_password() {
 /// What: Test remove with cascade mode still requires password.
 ///
 /// Inputs:
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=1`
+/// - Fixture: passwordless sudo succeeds
 /// - `CascadeMode::CascadeWithConfigs`
 ///
 /// Output:
@@ -369,17 +369,17 @@ fn integration_install_shows_password_prompt_when_test_var_not_honored() {
 }
 
 #[test]
-/// What: Test that environment variable correctly controls passwordless sudo behavior.
+/// What: Test that settings and probe results control passwordless authentication.
 ///
 /// Inputs:
-/// - Toggle environment variable between enabled and disabled
+/// - Toggle isolated settings and inert probe results between enabled and disabled
 ///
 /// Output:
-/// - Different modal behavior based on environment variable
+/// - Different modal behavior based on configured authentication
 ///
 /// Details:
-/// - Verifies the test environment control mechanism works correctly.
-fn integration_env_var_controls_passwordless_sudo_behavior() {
+/// - Exercises the same settings and command boundary in debug and release builds.
+fn integration_settings_control_passwordless_sudo_behavior() {
     // Test with passwordless sudo enabled
     set_passwordless_sudo_env(true);
     {
@@ -409,7 +409,7 @@ fn integration_env_var_controls_passwordless_sudo_behavior() {
 /// What: Test password prompt modal has correct initial state.
 ///
 /// Inputs:
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=0`
+/// - Fixture: passwordless sudo is unavailable
 ///
 /// Output:
 /// - `PasswordPrompt` modal with empty input, cursor at 0, no error
@@ -446,7 +446,7 @@ fn integration_password_prompt_initial_state() {
 /// What: Test `PreflightExec` modal state when passwordless sudo is active.
 ///
 /// Inputs:
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=1`
+/// - Fixture: passwordless sudo succeeds
 ///
 /// Output:
 /// - `PreflightExec` modal with correct items and action
@@ -556,7 +556,7 @@ fn integration_sequential_operations_no_state_leak() {
 ///
 /// Inputs:
 /// - Mix of official and AUR packages
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=1`
+/// - Fixture: passwordless sudo succeeds
 ///
 /// Output:
 /// - No password prompt for mixed packages
@@ -581,7 +581,7 @@ fn integration_mixed_package_sources_passwordless_active() {
 ///
 /// Inputs:
 /// - Mix of official and AUR packages
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=0`
+/// - Fixture: passwordless sudo is unavailable
 ///
 /// Output:
 /// - Password prompt shown for mixed packages
@@ -997,7 +997,7 @@ fn integration_filesync_custom_command_passwordless() {
 ///
 /// Inputs:
 /// - Preflight modal with items
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=1`
+/// - Fixture: passwordless sudo succeeds
 ///
 /// Output:
 /// - `ExecutorRequest` created with `password=None`
@@ -1040,7 +1040,7 @@ fn integration_preflight_install_passwordless_sudo_creates_request() {
 ///
 /// Inputs:
 /// - Preflight modal with items
-/// - Environment: `PACSEA_TEST_SUDO_PASSWORDLESS=0`
+/// - Fixture: passwordless sudo is unavailable
 ///
 /// Output:
 /// - Password prompt shown or password required in request

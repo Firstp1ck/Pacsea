@@ -4,9 +4,9 @@
 //! - Install workflow (direct) skips password prompt in interactive mode
 //! - Install workflow (direct, multiple) skips password prompt in interactive mode
 //! - Remove workflow skips password prompt in interactive mode
-//! - `resolve_auth_mode` returns Interactive when `PACSEA_TEST_AUTH_MODE=interactive`
-//! - `resolve_auth_mode` falls back to `PasswordlessOnly` via legacy env var
-//! - `PACSEA_TEST_AUTH_MODE` takes precedence over `PACSEA_TEST_SUDO_PASSWORDLESS`
+//! - `resolve_auth_mode` returns Interactive when `auth_mode=interactive`
+//! - `resolve_auth_mode` falls back to `PasswordlessOnly` via legacy settings var
+//! - `auth_mode` takes precedence over `use_passwordless_sudo`
 
 #![cfg(test)]
 
@@ -16,41 +16,32 @@ use pacsea::logic::password::resolve_auth_mode;
 use pacsea::logic::privilege::AuthMode;
 use pacsea::state::Modal;
 
-/// What: Set `PACSEA_TEST_AUTH_MODE=interactive` for test context.
+/// What: Configure interactive authentication using real settings and inert commands.
 ///
 /// Inputs:
 /// - None.
 ///
 /// Output:
-/// - Sets integration test marker and `auth_mode` override.
+/// - An isolated interactive-auth fixture.
 ///
 /// Details:
-/// - Enables interactive auth mode in all resolve paths via the test override.
+/// - No production authentication bypass is required in optimized builds.
 fn set_interactive_auth_env() {
-    unsafe {
-        std::env::set_var("PACSEA_INTEGRATION_TEST", "1");
-        std::env::set_var("PACSEA_TEST_AUTH_MODE", "interactive");
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
+    set_auth_fixture(AuthMode::Interactive, false);
 }
 
-/// What: Clear interactive auth test environment variables.
+/// What: Restore process state after the interactive-auth fixture.
 ///
 /// Inputs:
 /// - None.
 ///
 /// Output:
-/// - Removes `PACSEA_INTEGRATION_TEST`, `PACSEA_TEST_AUTH_MODE`, and `PACSEA_TEST_HEADLESS`.
+/// - Config directory and PATH restored.
 ///
 /// Details:
-/// - Should be called after each test to ensure clean state.
+/// - Safe even when fixture setup did not complete.
 fn clear_interactive_auth_env() {
-    unsafe {
-        std::env::remove_var("PACSEA_INTEGRATION_TEST");
-        std::env::remove_var("PACSEA_TEST_AUTH_MODE");
-        std::env::remove_var("PACSEA_TEST_HEADLESS");
-        std::env::remove_var("PACSEA_TEST_SUDO_PASSWORDLESS");
-    }
+    clear_passwordless_sudo_env();
 }
 
 /// What: Execute a closure with interactive auth mode environment.
@@ -78,42 +69,46 @@ fn with_interactive_auth_env<T, F: FnOnce() -> T>(f: F) -> T {
 // =============================================================================
 
 #[test]
-/// What: Verify `resolve_auth_mode` returns `Interactive` via test override.
-fn integration_resolve_auth_mode_interactive_env() {
+/// What: Verify `resolve_auth_mode` returns `Interactive` via settings.
+fn integration_resolve_auth_mode_interactive_settings() {
     with_interactive_auth_env(|| {
-        let settings = pacsea::theme::Settings::default();
+        let settings = pacsea::theme::settings();
         let mode = resolve_auth_mode(&settings);
         assert_eq!(mode, AuthMode::Interactive);
     });
 }
 
 #[test]
-/// What: Verify `PACSEA_TEST_AUTH_MODE` takes precedence over `PACSEA_TEST_SUDO_PASSWORDLESS`.
-fn integration_auth_mode_env_takes_precedence() {
+/// What: Verify `auth_mode` takes precedence over `use_passwordless_sudo`.
+fn integration_auth_mode_takes_precedence_over_legacy_setting() {
     with_interactive_auth_env(|| {
-        unsafe {
-            std::env::set_var("PACSEA_TEST_SUDO_PASSWORDLESS", "1");
-        }
-        let settings = pacsea::theme::Settings::default();
+        let settings = pacsea::theme::Settings {
+            use_passwordless_sudo: true,
+            ..pacsea::theme::settings()
+        };
         let mode = resolve_auth_mode(&settings);
         assert_eq!(
             mode,
             AuthMode::Interactive,
-            "PACSEA_TEST_AUTH_MODE=interactive should win over PACSEA_TEST_SUDO_PASSWORDLESS=1"
+            "Interactive auth should win over legacy passwordless settings"
         );
     });
 }
 
 #[test]
-/// What: Verify `resolve_auth_mode` falls back to `PasswordlessOnly` via legacy env.
-fn integration_resolve_auth_mode_legacy_passwordless_env() {
+/// What: Verify `resolve_auth_mode` falls back to `PasswordlessOnly` via legacy settings.
+fn integration_resolve_auth_mode_legacy_passwordless_setting() {
     with_sudo_env(true, || {
-        let settings = pacsea::theme::Settings::default();
+        let settings = pacsea::theme::Settings {
+            auth_mode: AuthMode::Prompt,
+            use_passwordless_sudo: true,
+            ..pacsea::theme::settings()
+        };
         let mode = resolve_auth_mode(&settings);
         assert_eq!(
             mode,
             AuthMode::PasswordlessOnly,
-            "PACSEA_TEST_SUDO_PASSWORDLESS=1 should map to PasswordlessOnly"
+            "use_passwordless_sudo=true should map to PasswordlessOnly"
         );
     });
 }
@@ -127,7 +122,7 @@ fn integration_resolve_auth_mode_legacy_passwordless_env() {
 ///
 /// Details:
 /// - In interactive mode, Pacsea does a terminal handoff for auth instead of showing a modal.
-/// - In test context with `PACSEA_TEST_HEADLESS=1`, the auth is simulated as successful.
+/// - Inert privilege commands simulate successful authentication.
 /// - After handoff, `PreflightExec` modal or executor request should be set with `password: None`.
 fn integration_install_direct_interactive_auth() {
     with_interactive_auth_env(|| {

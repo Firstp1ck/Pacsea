@@ -2,113 +2,14 @@
 
 #![cfg(test)]
 
-use std::ffi::OsString;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+/// Inert executable and settings fixtures shared across authentication suites.
+#[path = "../common/privilege.rs"]
+mod privilege_fixture;
 
 use pacsea::install::{build_install_command_for_executor, build_remove_command_for_executor};
+use pacsea::logic::privilege::AuthMode;
 use pacsea::state::{PackageItem, Source, modal::CascadeMode};
-
-/// What: Override privilege-tool test hooks and restore them on drop.
-///
-/// Inputs:
-/// - No explicit inputs; captures the current integration-test override variables.
-///
-/// Output:
-/// - A guard exposing both sudo and doas to debug-only test resolution.
-///
-/// Details:
-/// - A module-local mutex serializes this override; the full suite also runs with one test thread.
-struct PrivilegeOverride {
-    /// Original integration-test context marker.
-    original_integration_test: Option<OsString>,
-    /// Original privilege availability override.
-    original_available: Option<OsString>,
-    /// Module-local lock serializing privilege environment overrides.
-    _env_lock: MutexGuard<'static, ()>,
-}
-
-/// What: Serialize process-wide privilege environment overrides in this test binary.
-///
-/// Inputs: None.
-///
-/// Output:
-/// - Lazily initialized mutex.
-///
-/// Details:
-/// - No other install integration module mutates these variables.
-static PRIVILEGE_ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-
-impl PrivilegeOverride {
-    /// What: Enable deterministic privilege-tool availability for one test.
-    ///
-    /// Inputs: None.
-    ///
-    /// Output:
-    /// - Guard that restores prior variables on drop.
-    ///
-    /// Details:
-    /// - Both supported tools are exposed so any cached valid privilege mode can resolve.
-    fn new() -> Self {
-        let env_lock = PRIVILEGE_ENV_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let original_integration_test = std::env::var_os("PACSEA_INTEGRATION_TEST");
-        let original_available = std::env::var_os("PACSEA_TEST_PRIVILEGE_AVAILABLE");
-        unsafe {
-            std::env::set_var("PACSEA_INTEGRATION_TEST", "1");
-            std::env::set_var("PACSEA_TEST_PRIVILEGE_AVAILABLE", "sudo,doas");
-        }
-        Self {
-            original_integration_test,
-            original_available,
-            _env_lock: env_lock,
-        }
-    }
-}
-
-impl Drop for PrivilegeOverride {
-    /// What: Restore privilege-tool test override variables.
-    ///
-    /// Inputs: None.
-    ///
-    /// Output:
-    /// - Process environment side effects only.
-    ///
-    /// Details:
-    /// - Restoration is panic-safe while this guard still owns the module-local mutex.
-    fn drop(&mut self) {
-        unsafe {
-            restore_env_var(
-                "PACSEA_INTEGRATION_TEST",
-                self.original_integration_test.as_ref(),
-            );
-            restore_env_var(
-                "PACSEA_TEST_PRIVILEGE_AVAILABLE",
-                self.original_available.as_ref(),
-            );
-        }
-    }
-}
-
-/// What: Restore one process environment variable from a captured value.
-///
-/// Inputs:
-/// - `key`: Environment variable name.
-/// - `value`: Original value, or `None` when the variable was absent.
-///
-/// Output:
-/// - Process environment side effect only.
-///
-/// Details:
-/// - Centralizes the unsafe Rust 2024 environment mutation required by the test guard.
-unsafe fn restore_env_var(key: &str, value: Option<&OsString>) {
-    if let Some(value) = value {
-        unsafe { std::env::set_var(key, value) };
-    } else {
-        unsafe { std::env::remove_var(key) };
-    }
-}
+use privilege_fixture::PrivilegeFixture;
 
 /// What: Create a deterministic package fixture for executor command tests.
 ///
@@ -175,7 +76,7 @@ fn executor_install_rejects_unsafe_package_name() {
 /// - Exercises validation, cascade conversion, privilege wrapping, and dry-run rendering together.
 #[test]
 fn executor_remove_dry_run_wraps_exact_toolkit_plan() {
-    let _privilege_override = PrivilegeOverride::new();
+    let _privilege_override = PrivilegeFixture::new(AuthMode::Prompt, false);
     let command = build_remove_command_for_executor(
         &["ripgrep".to_string()],
         None,
