@@ -100,10 +100,35 @@ fn install_aur_packages(packages: &[String], helper: &str) {
     }
 }
 
+/// What: Print the install preview for `--dry-run` and exit successfully.
+///
+/// Inputs:
+/// - `package_names`: Parsed, non-empty package names the user asked to install.
+///
+/// Output:
+/// - Never returns; exits the process with code 0.
+///
+/// Details:
+/// - Runs no guardrails, repository/AUR lookups, helper detection, prompts, or install
+///   commands, so it works on hosts without pacman, an AUR helper, or a privilege tool.
+/// - Shows the commands a real run would use; official/AUR categorization needs the
+///   lookups a dry run skips, so both forms are listed.
+fn exit_with_install_preview(package_names: &[String]) -> ! {
+    tracing::info!(packages = ?package_names, "Dry run: skipping CLI install");
+    let tool = crate::args::definition::dry_run_privilege_label();
+    println!("[DRY RUN] No packages will be installed and no commands will be executed.");
+    println!("[DRY RUN] Packages: {}", package_names.join(" "));
+    println!("[DRY RUN] Would look up each package in the sync repositories, then the AUR.");
+    println!("[DRY RUN] Would install official packages with: {tool} pacman -S <packages>");
+    println!("[DRY RUN] Would install AUR packages with: <paru|yay> -S <packages>");
+    std::process::exit(0);
+}
+
 /// What: Handle command-line install from file mode by installing packages via pacman or AUR helper.
 ///
 /// Inputs:
 /// - `file_path`: Path to file containing package names (one per line).
+/// - `dry_run`: When true, print a preview and exit without running any command.
 ///
 /// Output:
 /// - Exits the process with the command's exit code or 1 on error.
@@ -112,13 +137,14 @@ fn install_aur_packages(packages: &[String], helper: &str) {
 /// - Reads package names from file (one per line).
 /// - Ignores empty lines and lines starting with "#".
 /// - Ignores text after "#" in any line.
+/// - In dry-run mode, stops after parsing the file (see [`exit_with_install_preview`]).
 /// - Checks each package using `sudo pacman -Ss`, then `yay/paru -Ss` if not found.
 /// - Warns user if any packages don't exist and asks for confirmation (Yes default).
 /// - Determines if packages are official or AUR.
 /// - Installs official packages via `sudo pacman -S`.
 /// - Installs AUR packages via `paru -S` or `yay -S` (prefers paru).
 /// - Exits immediately after installation (doesn't launch TUI).
-pub fn handle_install_from_file(file_path: &str) -> ! {
+pub fn handle_install_from_file(file_path: &str, dry_run: bool) -> ! {
     tracing::info!(file = %file_path, "Install from file requested from CLI");
 
     // Read packages from file
@@ -137,6 +163,10 @@ pub fn handle_install_from_file(file_path: &str) -> ! {
         package_count = package_names.len(),
         "Read packages from file"
     );
+
+    if dry_run {
+        exit_with_install_preview(&package_names);
+    }
 
     // Guardrails: db lock aborts, disk space / stale db warn
     guardrails::enforce(GuardrailOperation::Install);
@@ -205,19 +235,21 @@ pub fn handle_install_from_file(file_path: &str) -> ! {
 ///
 /// Inputs:
 /// - `packages`: Vector of package names (comma-separated or space-separated).
+/// - `dry_run`: When true, print a preview and exit without running any command.
 ///
 /// Output:
 /// - Exits the process with the command's exit code or 1 on error.
 ///
 /// Details:
 /// - Parses package names (handles comma-separated and space-separated).
+/// - In dry-run mode, stops after parsing (see [`exit_with_install_preview`]).
 /// - Checks each package to verify it exists before installation.
 /// - Warns user if any packages don't exist and asks for confirmation.
 /// - Determines if packages are official or AUR.
 /// - Installs official packages via `sudo pacman -S`.
 /// - Installs AUR packages via `paru -S` or `yay -S` (prefers paru).
 /// - Exits immediately after installation (doesn't launch TUI).
-pub fn handle_install(packages: &[String]) -> ! {
+pub fn handle_install(packages: &[String], dry_run: bool) -> ! {
     tracing::info!(packages = ?packages, "Install mode requested from CLI");
 
     let package_names = utils::parse_package_names(packages);
@@ -225,6 +257,10 @@ pub fn handle_install(packages: &[String]) -> ! {
         eprintln!("{}", i18n::t("app.cli.install.no_packages_specified"));
         tracing::error!("No packages specified for installation");
         std::process::exit(1);
+    }
+
+    if dry_run {
+        exit_with_install_preview(&package_names);
     }
 
     // Guardrails: db lock aborts, disk space / stale db warn
