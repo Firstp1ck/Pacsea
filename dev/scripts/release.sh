@@ -17,11 +17,20 @@
 #                If omitted and stdin is a TTY, you are prompted; else defaults to reset.
 #   version      New version (e.g., 0.6.2). If not provided, will prompt.
 #
+# Unattended mode (opt-in; see --help):
+#   --yes | -y | --non-interactive   never read stdin; abort on any failure
+#   Requires an explicit version. A full release also needs --docs-prepared
+#   or --skip-docs. Example AUR-only update after CI published the release:
+#     ./release.sh --yes --from-phase 5 --skip-wiki 0.8.4
+#
 # Layout (optional env overrides; if unset, defaults below are used and
-# missing paths trigger interactive prompts):
+# missing paths trigger interactive prompts, or abort in unattended mode):
 #   PACSEA_AUR_BIN_DIR   Directory of the pacsea-bin AUR git clone (must contain PKGBUILD)
 #   PACSEA_AUR_GIT_DIR   Directory of the pacsea-git AUR git clone (must contain PKGBUILD)
 #   PACSEA_WIKI_DIR      Pacsea wiki git clone (optional; empty skip disables wiki push)
+#   PACSEA_RELEASE_REPO  GitHub OWNER/REPO that hosts release assets (default Firstp1ck/Pacsea)
+#   PACSEA_RELEASE_ASSET_TIMEOUT        Seconds to wait for release assets (default 1800)
+#   PACSEA_RELEASE_ASSET_POLL_INTERVAL  Seconds between asset checks (default 20)
 
 set -euo pipefail
 
@@ -49,6 +58,15 @@ SKIP_AUR_GIT_PROCESS=false
 SKIP_WIKI_PROCESS=false
 # 0 = full release; 5 = run phase 5 only (AUR/wiki after CI uploaded assets).
 START_FROM_PHASE=0
+# Unattended mode never reads stdin or accepts a failed release gate.
+UNATTENDED=false
+# Operator asserts README/wiki/release notes were prepared (and committed) beforehand.
+DOCS_PREPARED=false
+SKIP_DOCS=false
+SKIP_CRATES=false
+RELEASE_REPO="${PACSEA_RELEASE_REPO:-Firstp1ck/Pacsea}"
+ASSET_TIMEOUT_SECONDS="${PACSEA_RELEASE_ASSET_TIMEOUT:-1800}"
+ASSET_POLL_INTERVAL_SECONDS="${PACSEA_RELEASE_ASSET_POLL_INTERVAL:-20}"
 RELEASE_REPORT_FILE=""
 RELEASE_REPORT_MIRRORING_ENABLED=false
 declare -a DONE_STEPS=()
@@ -182,6 +200,10 @@ dry_run_cmd() {
 confirm_continue() {
   local msg="${1:-Continue?}"
   local response
+  if [[ "${UNATTENDED}" == true ]]; then
+    log_error "Unattended release stopped: ${msg}"
+    return 1
+  fi
   while true; do
     printf "%b%s [Y/n]: %b" "${CYAN}" "${msg}" "${RESET}"
     read -r response
@@ -195,6 +217,10 @@ confirm_continue() {
 
 wait_for_user() {
   local msg="${1:-Press Enter to continue...}"
+  if [[ "${UNATTENDED}" == true ]]; then
+    log_error "Manual work required: ${msg}"
+    return 1
+  fi
   printf "%b%s%b" "${CYAN}" "${msg}" "${RESET}"
   read -r
 }
@@ -1150,6 +1176,26 @@ main() {
         log_warn "DRY RUN MODE - No changes will be made"
         shift
         ;;
+      -y|--yes|--non-interactive)
+        UNATTENDED=true
+        shift
+        ;;
+      --docs-prepared)
+        DOCS_PREPARED=true
+        shift
+        ;;
+      --skip-docs)
+        SKIP_DOCS=true
+        shift
+        ;;
+      --skip-wiki)
+        SKIP_WIKI_PROCESS=true
+        shift
+        ;;
+      --skip-crates)
+        SKIP_CRATES=true
+        shift
+        ;;
       --from-phase)
         if [[ $# -lt 2 ]]; then
           log_error "--from-phase requires a phase number (only 5 is supported)"
@@ -1176,6 +1222,12 @@ main() {
 Usage: release.sh [--dry-run] [--from-phase 5] [--pkgrel MODE] [version]
 
 Options:
+  -y, --yes, --non-interactive
+                   Run unattended; require version and stop on any failure
+  --docs-prepared  Full unattended release: use already prepared, committed documentation
+  --skip-docs      Full unattended release: explicitly skip documentation/announcement changes
+  --skip-wiki      Skip wiki publishing
+  --skip-crates    Skip crates.io verification and publishing
   --dry-run        Preview all changes without executing them
   --from-phase 5   Run only phase 5 (AUR SHA sums, AUR pushes, PKGBUILD sync, wiki); skips phases 1–4
   --pkgrel MODE    AUR pkgrel after pkgver update: reset, keep, or bump (omit = prompt if TTY); ignored with --from-phase 5
@@ -1200,6 +1252,18 @@ EOF
         ;;
     esac
   done
+
+  if [[ "${UNATTENDED}" == true ]]; then
+    # shellcheck source=dev/scripts/release-unattended.sh
+    source "${SCRIPT_DIR}/release-unattended.sh"
+    run_unattended_release "${new_version}"
+    return $?
+  fi
+
+  if [[ "${SKIP_DOCS}" == true || "${DOCS_PREPARED}" == true || "${SKIP_CRATES}" == true || "${SKIP_WIKI_PROCESS}" == true ]]; then
+    log_error "--skip-docs, --docs-prepared, --skip-wiki and --skip-crates require --yes"
+    return 1
+  fi
 
   if [[ "${PKGREL_CLI_SET}" == true && "${START_FROM_PHASE}" != "5" ]]; then
     case "${PKGREL_MODE}" in
