@@ -27,6 +27,7 @@ validate_unattended_release() {
       log_error "Set PACSEA_${variable} to a clone containing PKGBUILD: ${directory}"
       return 1
     }
+    directory="$(realpath "${directory}")" || return 1
     printf -v "${variable}" '%s' "${directory}"
   done
   [[ "${DRY_RUN}" == true ]] && return 0
@@ -36,6 +37,7 @@ validate_unattended_release() {
       log_error "Set PACSEA_WIKI_DIR to a clean wiki clone or use --skip-wiki."
       return 1
     }
+    WIKI_DIR="$(realpath "${WIKI_DIR}")" || return 1
     repositories+=("${WIKI_DIR}")
   fi
   for directory in "${repositories[@]}"; do

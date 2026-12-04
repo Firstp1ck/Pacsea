@@ -59,7 +59,7 @@ exit "${MAKEPKG_EXIT:-0}"
         updater = scripts / "update-sha256sums.sh"
         updater.write_text('''#!/bin/bash
 printf 'checksum %s\\n' "$*" >> "$TRACE"
-[[ "$PWD" == "$PACSEA_AUR_BIN_DIR" ]] || exit 94
+[[ -f "$2" && "$PWD" == "$(dirname "$(realpath "$2")")" ]] || exit 94
 exit "${CHECKSUM_EXIT:-0}"
 ''')
         updater.chmod(0o755)
@@ -73,7 +73,7 @@ exit "${CHECKSUM_EXIT:-0}"
         return subprocess.run(["bash", str(self.project / "dev/scripts/release.sh"),
                                *args], stdin=subprocess.DEVNULL, text=True,
                               capture_output=True, timeout=10,
-                              env=dict(self.env, **env))
+                              env=dict(self.env, **env), cwd=self.root)
 
     def commands(self):
         return self.trace.read_text() if self.trace.exists() else ""
@@ -167,6 +167,13 @@ exit "${CHECKSUM_EXIT:-0}"
         self.assertIn("tag", (result.stdout + result.stderr).lower())
         self.assertNotIn("tag -d", self.commands())
         self.assert_no_publish()
+
+    def test_relative_aur_clone_paths_are_resolved_before_changing_directory(self):
+        result = self.run_release("--yes", "--from-phase", "5", "--skip-wiki",
+                                  "0.8.3", PACSEA_AUR_BIN_DIR="aur-bin",
+                                  PACSEA_AUR_GIT_DIR="aur-git")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("--pkgbuild " + str(self.root / "aur-bin/PKGBUILD"), self.commands())
 
     def test_enclosing_repository_is_not_accepted_as_an_aur_clone(self):
         result = self.run_release("--yes", "--from-phase", "5", "--skip-wiki",
