@@ -651,6 +651,57 @@ mod tests {
         assert_eq!(converted.repository, "AUR");
     }
 
+    /// What: Verify populated AUR details and status survive conversion.
+    ///
+    /// Inputs:
+    /// - Typed toolkit records for maintained and orphaned packages.
+    ///
+    /// Output:
+    /// - Pacsea details retain metadata and status.
+    ///
+    /// Details:
+    /// - Exercises the production converter for both ownership states.
+    #[test]
+    fn converts_aur_details_and_status() {
+        let fallback = PackageItem {
+            name: "fallback".into(),
+            version: "old".into(),
+            description: "old".into(),
+            source: Source::Aur,
+            popularity: None,
+            out_of_date: None,
+            orphaned: false,
+        };
+        let mut details = arch_toolkit::AurPackageDetails::default();
+        details.name = "ripgrep-git".into();
+        details.version = "1.2.3".into();
+        details.description = "cool".into();
+        details.url = "https://aur.example/ripgrep".into();
+        details.popularity = Some(std::f64::consts::PI);
+        details.maintainer = Some("someuser".into());
+        details.out_of_date = Some(1_704_067_200);
+        let converted = super::package_details(details, &fallback);
+        assert_eq!(converted.repository, "AUR");
+        assert_eq!(converted.name, "ripgrep-git");
+        assert_eq!(converted.version, "1.2.3");
+        assert_eq!(converted.description, "cool");
+        assert_eq!(converted.architecture, "any");
+        assert_eq!(converted.url, "https://aur.example/ripgrep");
+        assert_eq!(converted.popularity, Some(std::f64::consts::PI));
+        assert_eq!(converted.owner, "someuser");
+        assert_eq!(converted.out_of_date, Some(1_704_067_200));
+        assert!(!converted.orphaned);
+        let orphan = arch_toolkit::AurPackageDetails {
+            orphaned: true,
+            out_of_date: Some(1_704_067_200),
+            ..Default::default()
+        };
+        let converted = super::package_details(orphan, &fallback);
+        assert!(converted.orphaned);
+        assert_eq!(converted.out_of_date, Some(1_704_067_200));
+        assert_eq!(converted.owner, "");
+    }
+
     /// Fixed AUR names for [`aur_selection_latency_probe`], so runs on `main` and on the branch
     /// request the same packages. Taken from the AUR RPC `python-django` name search on
     /// 2026-11-30 (`python-` alone is rejected with "Too many package results.").

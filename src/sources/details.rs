@@ -527,31 +527,12 @@ pub async fn fetch_official_details_with_context(
 
     if let Some(v) = v {
         let obj = v.get("pkg").unwrap_or(&v);
-        let d = PackageDetails {
-            repository: repo_selected,
-            name: item.name.clone(),
-            version: ss(obj, &["pkgver", "Version"]).unwrap_or(item.version),
-            description: ss(obj, &["pkgdesc", "Description"]).unwrap_or(item.description),
-            architecture: ss(obj, &["arch", "Architecture"]).unwrap_or(arch_selected),
-            url: ss(obj, &["url", "URL"]).unwrap_or_default(),
-            licenses: arrs(obj, &["licenses", "Licenses"]),
-            groups: arrs(obj, &["groups", "Groups"]),
-            provides: arrs(obj, &["provides", "Provides"]),
-            depends: arrs(obj, &["depends", "Depends"]),
-            opt_depends: arrs(obj, &["optdepends", "OptDepends"]),
-            required_by: arrs(obj, &["requiredby", "RequiredBy"]),
-            optional_for: vec![],
-            conflicts: arrs(obj, &["conflicts", "Conflicts"]),
-            replaces: arrs(obj, &["replaces", "Replaces"]),
-            download_size: u64_of(obj, &["compressed_size", "CompressedSize"]),
-            install_size: u64_of(obj, &["installed_size", "InstalledSize"]),
-            owner: ss(obj, &["packager", "Packager"]).unwrap_or_default(),
-            build_date: ss(obj, &["build_date", "BuildDate"]).unwrap_or_default(),
-            popularity: None,
-            out_of_date: None,
-            orphaned: false,
-        };
-        return Ok(d);
+        return Ok(official_details_from_json(
+            obj,
+            repo_selected,
+            arch_selected,
+            &item,
+        ));
     }
 
     let selector = arch_toolkit::OfficialPackage::new(item.name.clone())
@@ -580,6 +561,50 @@ pub async fn fetch_official_details_with_context(
     Err("official details unavailable; verify pacman repositories and network access".into())
 }
 
+/// What: Convert official repository JSON into package details.
+///
+/// Inputs:
+/// - `obj`: Package metadata; `repo_selected` and `arch_selected`: selected source.
+/// - `item`: Search result providing fallback fields.
+///
+/// Output:
+/// - Package details populated from metadata and fallbacks.
+///
+/// Details:
+/// - Missing version and description retain the search result values.
+fn official_details_from_json(
+    obj: &serde_json::Value,
+    repo_selected: String,
+    arch_selected: String,
+    item: &PackageItem,
+) -> PackageDetails {
+    PackageDetails {
+        repository: repo_selected,
+        name: item.name.clone(),
+        version: ss(obj, &["pkgver", "Version"]).unwrap_or_else(|| item.version.clone()),
+        description: ss(obj, &["pkgdesc", "Description"])
+            .unwrap_or_else(|| item.description.clone()),
+        architecture: ss(obj, &["arch", "Architecture"]).unwrap_or(arch_selected),
+        url: ss(obj, &["url", "URL"]).unwrap_or_default(),
+        licenses: arrs(obj, &["licenses", "Licenses"]),
+        groups: arrs(obj, &["groups", "Groups"]),
+        provides: arrs(obj, &["provides", "Provides"]),
+        depends: arrs(obj, &["depends", "Depends"]),
+        opt_depends: arrs(obj, &["optdepends", "OptDepends"]),
+        required_by: arrs(obj, &["requiredby", "RequiredBy"]),
+        optional_for: vec![],
+        conflicts: arrs(obj, &["conflicts", "Conflicts"]),
+        replaces: arrs(obj, &["replaces", "Replaces"]),
+        download_size: u64_of(obj, &["compressed_size", "CompressedSize"]),
+        install_size: u64_of(obj, &["installed_size", "InstalledSize"]),
+        owner: ss(obj, &["packager", "Packager"]).unwrap_or_default(),
+        build_date: ss(obj, &["build_date", "BuildDate"]).unwrap_or_default(),
+        popularity: None,
+        out_of_date: None,
+        orphaned: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     // use super::*;
@@ -597,39 +622,6 @@ mod tests {
     /// Details:
     /// - Exercises helper extraction functions (`ss`, `arrs`, `u64_of`) and fallback behaviour when fields are missing.
     fn sources_details_parse_official_json_defaults_and_fields() {
-        fn parse_official_from_json(
-            obj: &serde_json::Value,
-            repo_selected: String,
-            arch_selected: String,
-            item: &crate::state::PackageItem,
-        ) -> crate::state::PackageDetails {
-            use crate::util::{arrs, ss, u64_of};
-            crate::state::PackageDetails {
-                repository: repo_selected,
-                name: item.name.clone(),
-                version: ss(obj, &["pkgver", "Version"]).unwrap_or_else(|| item.version.clone()),
-                description: ss(obj, &["pkgdesc", "Description"])
-                    .unwrap_or_else(|| item.description.clone()),
-                architecture: ss(obj, &["arch", "Architecture"]).unwrap_or(arch_selected),
-                url: ss(obj, &["url", "URL"]).unwrap_or_default(),
-                licenses: arrs(obj, &["licenses", "Licenses"]),
-                groups: arrs(obj, &["groups", "Groups"]),
-                provides: arrs(obj, &["provides", "Provides"]),
-                depends: arrs(obj, &["depends", "Depends"]),
-                opt_depends: arrs(obj, &["optdepends", "OptDepends"]),
-                required_by: arrs(obj, &["requiredby", "RequiredBy"]),
-                optional_for: vec![],
-                conflicts: arrs(obj, &["conflicts", "Conflicts"]),
-                replaces: arrs(obj, &["replaces", "Replaces"]),
-                download_size: u64_of(obj, &["compressed_size", "CompressedSize"]),
-                install_size: u64_of(obj, &["installed_size", "InstalledSize"]),
-                owner: ss(obj, &["packager", "Packager"]).unwrap_or_default(),
-                build_date: ss(obj, &["build_date", "BuildDate"]).unwrap_or_default(),
-                popularity: None,
-                out_of_date: None,
-                orphaned: false,
-            }
-        }
         let v: serde_json::Value = serde_json::json!({
             "pkg": {
                 "pkgver": "14",
@@ -652,8 +644,8 @@ mod tests {
         });
         let item = crate::state::PackageItem {
             name: "ripgrep".into(),
-            version: String::new(),
-            description: String::new(),
+            version: "original".into(),
+            description: "original description".into(),
             source: crate::state::Source::Official {
                 repo: "extra".into(),
                 arch: "x86_64".into(),
@@ -662,7 +654,8 @@ mod tests {
             out_of_date: None,
             orphaned: false,
         };
-        let d = parse_official_from_json(&v["pkg"], "extra".into(), "x86_64".into(), &item);
+        let d =
+            super::official_details_from_json(&v["pkg"], "extra".into(), "x86_64".into(), &item);
         assert_eq!(d.repository, "extra");
         assert_eq!(d.name, "ripgrep");
         assert_eq!(d.version, "14");
@@ -673,153 +666,14 @@ mod tests {
         assert_eq!(d.install_size, Some(2048));
         assert_eq!(d.owner, "Arch Dev");
         assert_eq!(d.build_date, "2024-01-01");
-    }
-
-    #[test]
-    /// What: Parse AUR RPC JSON into `PackageDetails`, handling optional fields and popularity.
-    ///
-    /// Inputs:
-    /// - Minimal AUR JSON document providing version, description, popularity, and URL.
-    /// - Seed `PackageItem` used to supply fallback values.
-    ///
-    /// Output:
-    /// - Resulting `PackageDetails` retains `AUR` repository label, uses JSON data when present, and sets popularity.
-    ///
-    /// Details:
-    /// - Validates interplay between helper functions and fallback assignments for missing fields.
-    fn sources_details_parse_aur_json_defaults_and_popularity() {
-        fn parse_aur_from_json(
-            obj: &serde_json::Value,
-            item: &crate::state::PackageItem,
-        ) -> crate::state::PackageDetails {
-            use crate::util::{arrs, s};
-            let version0 = s(obj, "Version");
-            let description0 = s(obj, "Description");
-            let popularity0 = obj.get("Popularity").and_then(serde_json::Value::as_f64);
-            crate::state::PackageDetails {
-                repository: "AUR".into(),
-                name: item.name.clone(),
-                version: if version0.is_empty() {
-                    item.version.clone()
-                } else {
-                    version0
-                },
-                description: if description0.is_empty() {
-                    item.description.clone()
-                } else {
-                    description0
-                },
-                architecture: "any".into(),
-                url: s(obj, "URL"),
-                licenses: arrs(obj, &["License", "Licenses"]),
-                groups: arrs(obj, &["Groups"]),
-                provides: arrs(obj, &["Provides"]),
-                depends: arrs(obj, &["Depends"]),
-                opt_depends: arrs(obj, &["OptDepends"]),
-                required_by: vec![],
-                optional_for: vec![],
-                conflicts: arrs(obj, &["Conflicts"]),
-                replaces: arrs(obj, &["Replaces"]),
-                download_size: None,
-                install_size: None,
-                owner: s(obj, "Maintainer"),
-                build_date: crate::util::ts_to_date(
-                    obj.get("LastModified").and_then(serde_json::Value::as_i64),
-                ),
-                popularity: popularity0,
-                out_of_date: None,
-                orphaned: false,
-            }
-        }
-        let obj: serde_json::Value = serde_json::json!({
-            "Version": "1.2.3",
-            "Description": "cool",
-            "Popularity": std::f64::consts::PI,
-            "URL": "https://aur.example/ripgrep"
-        });
-        let item = crate::state::PackageItem {
-            name: "ripgrep-git".into(),
-            version: String::new(),
-            description: String::new(),
-            source: crate::state::Source::Aur,
-            popularity: None,
-            out_of_date: None,
-            orphaned: false,
-        };
-        let d = parse_aur_from_json(&obj, &item);
-        assert_eq!(d.repository, "AUR");
-        assert_eq!(d.name, "ripgrep-git");
-        assert_eq!(d.version, "1.2.3");
-        assert_eq!(d.description, "cool");
-        assert_eq!(d.architecture, "any");
-        assert_eq!(d.url, "https://aur.example/ripgrep");
-        assert_eq!(d.popularity, Some(std::f64::consts::PI));
-    }
-
-    #[test]
-    /// What: Parse AUR RPC JSON with `OutOfDate` and orphaned status fields.
-    ///
-    /// Inputs:
-    /// - AUR JSON document with `OutOfDate` timestamp and empty Maintainer (orphaned).
-    ///
-    /// Output:
-    /// - Resulting `PackageDetails` correctly sets `out_of_date` and orphaned flags.
-    ///
-    /// Details:
-    /// - Validates that `OutOfDate` timestamp is extracted and orphaned status is determined from empty Maintainer.
-    fn sources_details_parse_aur_status_fields() {
-        use crate::util::s;
-        let obj: serde_json::Value = serde_json::json!({
-            "Version": "1.0.0",
-            "Description": "test package",
-            "OutOfDate": 1_704_067_200_i64, // 2024-01-01 timestamp
-            "Maintainer": "" // Empty means orphaned
-        });
-        let _item = crate::state::PackageItem {
-            name: "test-pkg".into(),
-            version: String::new(),
-            description: String::new(),
-            source: crate::state::Source::Aur,
-            popularity: None,
-            out_of_date: None,
-            orphaned: false,
-        };
-        // Extract OutOfDate timestamp (i64 or null)
-        let out_of_date = obj
-            .get("OutOfDate")
-            .and_then(serde_json::Value::as_i64)
-            .and_then(|ts| u64::try_from(ts).ok())
-            .filter(|&ts| ts > 0);
-        // Extract Maintainer and determine if orphaned (empty or null means orphaned)
-        let maintainer = s(&obj, "Maintainer");
-        let orphaned = maintainer.is_empty();
-
-        assert_eq!(out_of_date, Some(1_704_067_200));
-        assert!(orphaned);
-    }
-
-    #[test]
-    /// What: Parse AUR RPC JSON with non-orphaned package (has maintainer).
-    ///
-    /// Inputs:
-    /// - AUR JSON document with Maintainer field set to a username.
-    ///
-    /// Output:
-    /// - Resulting package is not marked as orphaned.
-    ///
-    /// Details:
-    /// - Validates that packages with a maintainer are not marked as orphaned.
-    fn sources_details_parse_aur_with_maintainer() {
-        use crate::util::s;
-        let obj: serde_json::Value = serde_json::json!({
-            "Version": "1.0.0",
-            "Description": "test package",
-            "Maintainer": "someuser"
-        });
-        let maintainer = s(&obj, "Maintainer");
-        let orphaned = maintainer.is_empty();
-
-        assert!(!orphaned);
-        assert_eq!(maintainer, "someuser");
+        let fallback = super::official_details_from_json(
+            &serde_json::json!({}),
+            "extra".into(),
+            "fallback-arch".into(),
+            &item,
+        );
+        assert_eq!(fallback.version, "original");
+        assert_eq!(fallback.description, "original description");
+        assert_eq!(fallback.architecture, "fallback-arch");
     }
 }
