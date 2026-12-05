@@ -860,25 +860,23 @@ fn verify_all_conflicts_after_both_packages(app: &mut crate_root::state::AppStat
         "Should have 3 total conflicts (2 from pacsea-bin, 1 from jujutsu-git)"
     );
 
-    // Verify that common-dep is not a conflict (it's a regular dependency)
-    let common_dep = dependency_info
+    // Incremental cache input has two rows; rendering must preserve both relationships.
+    let shared: Vec<_> = dependency_info
         .iter()
-        .find(|d| d.name == "common-dep")
-        .expect("common-dep should be present");
-    assert!(
-        matches!(
-            common_dep.status,
-            crate_root::state::modal::DependencyStatus::ToInstall
-        ),
-        "common-dep should be ToInstall, not Conflict"
-    );
-    assert!(
-        common_dep.required_by.contains(&"pacsea-bin".to_string()),
-        "common-dep should be required by pacsea-bin"
-    );
-    assert!(
-        common_dep.required_by.contains(&"jujutsu-git".to_string()),
-        "common-dep should be required by jujutsu-git"
+        .filter(|dep| dep.name == "common-dep")
+        .collect();
+    assert_eq!(shared.len(), 2);
+    assert!(shared.iter().all(|dep| matches!(
+        dep.status,
+        crate_root::state::modal::DependencyStatus::ToInstall
+    )));
+    let required_by: std::collections::BTreeSet<_> = shared
+        .iter()
+        .flat_map(|dep| dep.required_by.iter().map(String::as_str))
+        .collect();
+    assert_eq!(
+        required_by,
+        ["jujutsu-git", "pacsea-bin"].into_iter().collect()
     );
 }
 

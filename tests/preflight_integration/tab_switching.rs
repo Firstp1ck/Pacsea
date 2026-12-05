@@ -171,7 +171,18 @@ fn test_switch_to_files_tab(app: &mut crate_root::state::AppState) {
         "Should be on Files tab"
     );
     assert!(!file_info.is_empty(), "Files should be loaded");
-    assert_eq!(file_info.len(), 1, "Should have 1 file entry");
+    assert_eq!(file_info.len(), 2, "One cached and one unresolved package");
+    let cached = file_info
+        .iter()
+        .find(|row| row.name == "test-package-1")
+        .expect("cached package");
+    assert_eq!(cached.total_count, 1);
+    let unresolved = file_info
+        .iter()
+        .find(|row| row.name == "test-aur-package")
+        .expect("unresolved AUR package");
+    assert!(unresolved.files.is_empty());
+    assert_eq!(unresolved.total_count, 0);
 }
 
 /// What: Test switching to Services tab while still resolving.

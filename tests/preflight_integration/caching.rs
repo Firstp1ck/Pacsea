@@ -332,7 +332,17 @@ fn test_files_tab(app: &mut crate_root::state::AppState) {
         "Should be on Files tab"
     );
     assert!(!file_info.is_empty(), "Files should be loaded");
-    assert_eq!(file_info.len(), 2, "Should have 2 file entries");
+    assert_eq!(
+        file_info.len(),
+        3,
+        "Cached rows and an unresolved package are visible"
+    );
+    let unresolved = file_info
+        .iter()
+        .find(|row| row.name == "test-aur-package")
+        .expect("unresolved AUR package");
+    assert!(unresolved.files.is_empty());
+    assert_eq!(unresolved.total_count, 0);
 
     // Verify file data
     let pkg1_files = file_info

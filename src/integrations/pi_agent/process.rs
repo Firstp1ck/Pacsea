@@ -1190,7 +1190,7 @@ mod tests {
         let shell = which::which("sh").expect("POSIX shell required by process fixture");
         let mut command = Command::new(shell);
         command.arg("-c")
-            .arg("trap '' TERM; (trap '' TERM; printf 'READY\\n'; while :; do sleep 1; done) & while :; do sleep 1; done")
+            .arg("trap '' TERM; (trap '' TERM; printf 'READY\\n'; n=0; while [ \"$n\" -lt 15 ]; do sleep 1; n=$((n + 1)); done) & while :; do sleep 1; done")
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
         command.process_group(0);
         let mut child = command.spawn().expect("stubborn child must start");

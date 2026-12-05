@@ -227,3 +227,23 @@ fn removal_result_reaches_dependency_view() {
         .collect();
     assert!(text.contains("dependent"));
 }
+
+/// Empty service results complete analysis, unlike an unresolved empty cache.
+#[test]
+fn empty_service_result_completes_stage() {
+    let mut app = app(PreflightAction::Install);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    super::handle_service_result(&mut app, &[], &tx);
+    let crate::state::Modal::Preflight {
+        service_info,
+        services_loaded,
+        ..
+    } = &app.modal
+    else {
+        panic!("preflight missing");
+    };
+    assert!(service_info.is_empty());
+    assert!(*services_loaded);
+    assert!(!app.services_resolving && !app.preflight_services_resolving);
+    assert!(app.services_cache_dirty);
+}

@@ -141,7 +141,10 @@ fn verify_services_tab_empty(app: &crate_root::state::AppState) {
         "Should be on Services tab"
     );
     assert!(service_info.is_empty(), "Services should be empty");
-    assert!(*services_loaded, "Services should be marked as loaded");
+    assert!(
+        !*services_loaded,
+        "An empty cache does not prove service analysis completed"
+    );
     assert!(
         services_error.is_none(),
         "Should not have error for empty results"
@@ -234,7 +237,10 @@ fn verify_all_tabs_empty(app: &crate_root::state::AppState) {
     assert_eq!(file_info[0].total_count, 0);
     assert!(files_error.is_none(), "Files should not have error");
     assert!(service_info.is_empty(), "Services should be empty");
-    assert!(*services_loaded, "Services should be marked as loaded");
+    assert!(
+        !*services_loaded,
+        "An empty cache does not prove service analysis completed"
+    );
     assert!(services_error.is_none(), "Services should not have error");
     assert!(sandbox_info.is_empty(), "Sandbox should be empty");
     assert!(*sandbox_loaded, "Sandbox should be marked as loaded");
@@ -242,7 +248,7 @@ fn verify_all_tabs_empty(app: &crate_root::state::AppState) {
 }
 
 #[test]
-/// What: Verify that preflight modal handles empty results gracefully across all tabs.
+/// What: Verify that empty caches remain unresolved without fabricating errors.
 ///
 /// Inputs:
 /// - Packages in `install_list`
@@ -258,7 +264,7 @@ fn verify_all_tabs_empty(app: &crate_root::state::AppState) {
 /// - Tests edge case where packages have no dependencies, files, services, or sandbox data
 /// - Verifies graceful handling of empty results
 /// - Ensures UI doesn't break with empty data
-fn preflight_handles_empty_results_gracefully() {
+fn preflight_empty_cache_keeps_unresolved_stages() {
     let mut app = crate_root::state::AppState::default();
 
     let test_packages = vec![crate_root::state::PackageItem {
