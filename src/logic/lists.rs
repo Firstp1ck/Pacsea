@@ -168,13 +168,13 @@ mod tests {
     }
 
     #[test]
-    /// What: Verify `HashSet` synchronization after adding and removing items from install list.
+    /// What: Verify install insertion keeps the membership index synchronized.
     ///
     /// Inputs:
-    /// - Add items to install list, then remove them.
+    /// - Add two distinct items through the production list operation.
     ///
     /// Output:
-    /// - `HashSet` contains names only when items are in the list.
+    /// - Both inserted names are indexed exactly once.
     ///
     /// Details:
     /// - Ensures `HashSet` stays synchronized with the `Vec` for O(1) membership checking.
@@ -185,37 +185,5 @@ mod tests {
         assert!(app.install_list_names.contains("pkg1"));
         assert!(app.install_list_names.contains("pkg2"));
         assert_eq!(app.install_list_names.len(), 2);
-
-        // Remove first item (pkg2 is at index 0 since it was added last)
-        // Items are inserted at index 0, so order is: [pkg2, pkg1]
-        let removed_name = app.install_list[0].name.to_lowercase();
-        app.install_list_names.remove(&removed_name);
-        app.install_list.remove(0);
-        // After removing pkg2, pkg1 should remain
-        assert!(app.install_list_names.contains("pkg1"));
-        assert!(!app.install_list_names.contains("pkg2"));
-        assert_eq!(app.install_list_names.len(), 1);
-    }
-
-    #[test]
-    /// What: Verify `HashSet` synchronization after clearing install list.
-    ///
-    /// Inputs:
-    /// - Add items to install list, then clear it.
-    ///
-    /// Output:
-    /// - `HashSet` is empty after clearing.
-    ///
-    /// Details:
-    /// - Ensures `HashSet` is cleared when list is cleared.
-    fn install_list_hashset_clear_synchronization() {
-        let mut app = AppState::default();
-        add_to_install_list(&mut app, item_official("pkg1", "core"));
-        add_to_install_list(&mut app, item_official("pkg2", "extra"));
-        assert_eq!(app.install_list_names.len(), 2);
-
-        app.install_list.clear();
-        app.install_list_names.clear();
-        assert!(app.install_list_names.is_empty());
     }
 }

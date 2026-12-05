@@ -153,6 +153,14 @@ fn preflight_tab_switching_order_variations() {
     // Order 3: Sandbox → Deps (back to first tab)
     switch_preflight_tab(&mut app, crate_root::state::PreflightTab::Deps);
 
+    verify_cached_data(&app);
+}
+
+/// What: Verify data synchronized by the real preflight renderer.
+/// Inputs: The application after two tab traversal orders.
+/// Output: Exact fixture identities and placeholder rows survive synchronization.
+/// Details: Independent fixture expectations detect missing or cross-package data.
+fn verify_cached_data(app: &crate_root::state::AppState) {
     // Final verification: All data persists regardless of switching order
     let (
         _,
@@ -164,9 +172,23 @@ fn preflight_tab_switching_order_variations() {
         sandbox_info,
         services_loaded,
         sandbox_loaded,
-    ) = assert_preflight_modal(&app);
+    ) = assert_preflight_modal(app);
     assert_eq!(dependency_info.len(), 1, "Deps should have 1 dependency");
-    assert_eq!(file_info.len(), 1, "Files should have 1 file entry");
+    assert_eq!(
+        file_info.len(),
+        2,
+        "One row per reviewed package, including unresolved AUR files"
+    );
+    assert!(
+        file_info
+            .iter()
+            .any(|info| info.name == "test-package-1" && info.total_count == 1)
+    );
+    assert!(
+        file_info
+            .iter()
+            .any(|info| info.name == "test-aur-package" && info.files.is_empty())
+    );
     assert_eq!(service_info.len(), 1, "Services should have 1 service");
     assert_eq!(sandbox_info.len(), 1, "Sandbox should have 1 entry");
     assert!(*services_loaded, "Services should be loaded");

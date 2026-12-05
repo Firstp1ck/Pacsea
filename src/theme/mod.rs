@@ -41,6 +41,8 @@ pub use config::{
     save_startup_news_show_pkg_updates, save_virustotal_api_key, settings_for,
     try_load_theme_from_content, write_full_content,
 };
+#[cfg(test)]
+pub(crate) use paths::config_dir_override;
 pub use paths::{
     config_dir, home_config_enabled, lists_dir, logs_dir, resolve_repos_config_path,
     set_config_dir_override, set_home_config_enabled,

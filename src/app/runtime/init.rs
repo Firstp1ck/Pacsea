@@ -1271,16 +1271,44 @@ mod tests {
     /// - Tests that settings are properly applied to app state
     fn initialize_app_state_loads_settings() {
         let mut app = new_app();
-        let prefs = crate::theme::settings();
-        let _flags = initialize_app_state(&mut app, false, false, &prefs);
-
-        // Settings should be loaded (values depend on config, but should be set)
-        assert!(app.layout_left_pct > 0);
-        assert!(app.layout_center_pct > 0);
-        assert!(app.layout_right_pct > 0);
-        // Keymap should be initialized (it's a struct, not a string)
-        // Just verify it's not the default empty state by checking a field
-        // (KeyMap has many fields, we just verify it's been set)
+        app.layout_left_pct = 1;
+        app.layout_center_pct = 98;
+        app.layout_right_pct = 1;
+        app.keymap.help_overlay.clear();
+        app.sort_mode = crate::state::SortMode::RepoThenName;
+        let prefs = crate::theme::Settings {
+            layout_left_pct: 25,
+            layout_center_pct: 45,
+            layout_right_pct: 30,
+            sort_mode: crate::state::SortMode::BestMatches,
+            keymap: crate::theme::KeyMap {
+                help_overlay: vec![crate::theme::KeyChord {
+                    code: crossterm::event::KeyCode::F(9),
+                    mods: crossterm::event::KeyModifiers::CONTROL,
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let _flags = initialize_app_state(&mut app, false, true, &prefs);
+        assert_eq!(
+            (
+                app.layout_left_pct,
+                app.layout_center_pct,
+                app.layout_right_pct
+            ),
+            (25, 45, 30)
+        );
+        assert_eq!(app.sort_mode, crate::state::SortMode::BestMatches);
+        assert_eq!(app.keymap.help_overlay.len(), 1);
+        assert_eq!(
+            app.keymap.help_overlay[0].code,
+            crossterm::event::KeyCode::F(9)
+        );
+        assert_eq!(
+            app.keymap.help_overlay[0].mods,
+            crossterm::event::KeyModifiers::CONTROL
+        );
     }
 
     #[test]

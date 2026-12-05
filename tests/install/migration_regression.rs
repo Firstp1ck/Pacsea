@@ -2,14 +2,10 @@
 
 #![cfg(test)]
 
-/// Inert executable and settings fixtures shared across authentication suites.
-#[path = "../common/privilege.rs"]
-mod privilege_fixture;
-
+use crate::privilege_fixture::PrivilegeFixture;
 use pacsea::install::{build_install_command_for_executor, build_remove_command_for_executor};
 use pacsea::logic::privilege::AuthMode;
 use pacsea::state::{PackageItem, Source, modal::CascadeMode};
-use privilege_fixture::PrivilegeFixture;
 
 /// What: Create a deterministic package fixture for executor command tests.
 ///

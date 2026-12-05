@@ -94,7 +94,7 @@ fn news_extract_between_and_strip_time_tz() {
 /// - Returns exactly 2 items, stopping at limit.
 ///
 /// Details:
-/// - Verifies that `fetch_arch_news` respects the limit parameter.
+/// - Exercises the production RSS parser used by `fetch_arch_news`.
 fn test_fetch_arch_news_respects_limit() {
     let rss = r#"<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
@@ -117,31 +117,7 @@ fn test_fetch_arch_news_respects_limit() {
 </channel>
 </rss>"#;
 
-    let mut items = Vec::new();
-    let mut pos = 0;
-    let limit = 2;
-    while items.len() < limit {
-        if let Some(start) = rss[pos..].find("<item>") {
-            let s = pos + start;
-            let end = rss[s..].find("</item>").map_or(rss.len(), |e| s + e + 7);
-            let chunk = &rss[s..end];
-            let title = extract_between(chunk, "<title>", "</title>").unwrap_or_default();
-            let link = extract_between(chunk, "<link>", "</link>").unwrap_or_default();
-            let raw_date = extract_between(chunk, "<pubDate>", "</pubDate>")
-                .map(|d| d.trim().to_string())
-                .unwrap_or_default();
-            let date = strip_time_and_tz(&raw_date);
-            items.push(crate::state::NewsItem {
-                date,
-                title,
-                url: link,
-            });
-            pos = end;
-        } else {
-            break;
-        }
-    }
-
+    let items = arch_toolkit::news::parse_arch_news_rss(rss, 2, None);
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].title, "Item 1");
     assert_eq!(items[1].title, "Item 2");
@@ -177,31 +153,7 @@ fn test_fetch_arch_news_handles_missing_tags() {
 </channel>
 </rss>"#;
 
-    let mut items = Vec::new();
-    let mut pos = 0;
-    let limit = 10;
-    while items.len() < limit {
-        if let Some(start) = rss[pos..].find("<item>") {
-            let s = pos + start;
-            let end = rss[s..].find("</item>").map_or(rss.len(), |e| s + e + 7);
-            let chunk = &rss[s..end];
-            let title = extract_between(chunk, "<title>", "</title>").unwrap_or_default();
-            let link = extract_between(chunk, "<link>", "</link>").unwrap_or_default();
-            let raw_date = extract_between(chunk, "<pubDate>", "</pubDate>")
-                .map(|d| d.trim().to_string())
-                .unwrap_or_default();
-            let date = strip_time_and_tz(&raw_date);
-            items.push(crate::state::NewsItem {
-                date,
-                title,
-                url: link,
-            });
-            pos = end;
-        } else {
-            break;
-        }
-    }
-
+    let items = arch_toolkit::news::parse_arch_news_rss(rss, 10, None);
     assert_eq!(items.len(), 3);
     assert_eq!(items[0].title, "Item with missing link");
     assert_eq!(items[0].url, "");
@@ -228,9 +180,9 @@ fn test_fetch_arch_news_respects_cutoff_date() {
 <rss version="2.0">
 <channel>
 <item>
-<title>Item 1</title>
-<link>https://archlinux.org/news/item-1/</link>
-<pubDate>Mon, 01 Jan 2025 12:00:00 +0000</pubDate>
+<title>Item 3</title>
+<link>https://archlinux.org/news/item-3/</link>
+<pubDate>Mon, 03 Jan 2025 12:00:00 +0000</pubDate>
 </item>
 <item>
 <title>Item 2</title>
@@ -238,54 +190,28 @@ fn test_fetch_arch_news_respects_cutoff_date() {
 <pubDate>Mon, 02 Jan 2025 12:00:00 +0000</pubDate>
 </item>
 <item>
-<title>Item 3</title>
-<link>https://archlinux.org/news/item-3/</link>
-<pubDate>Mon, 03 Jan 2025 12:00:00 +0000</pubDate>
+<title>Item 1</title>
+<link>https://archlinux.org/news/item-1/</link>
+<pubDate>Mon, 01 Jan 2025 12:00:00 +0000</pubDate>
 </item>
 </channel>
 </rss>"#;
 
-    let cutoff_date = Some("2025-01-02");
-    let mut items = Vec::new();
-    let mut pos = 0;
-    let limit = 10;
-    while items.len() < limit {
-        if let Some(start) = rss[pos..].find("<item>") {
-            let s = pos + start;
-            let end = rss[s..].find("</item>").map_or(rss.len(), |e| s + e + 7);
-            let chunk = &rss[s..end];
-            let title = extract_between(chunk, "<title>", "</title>").unwrap_or_default();
-            let link = extract_between(chunk, "<link>", "</link>").unwrap_or_default();
-            let raw_date = extract_between(chunk, "<pubDate>", "</pubDate>")
-                .map(|d| d.trim().to_string())
-                .unwrap_or_default();
-            let date = strip_time_and_tz(&raw_date);
-            // Early date filtering: stop if item is older than cutoff_date
-            if let Some(cutoff) = cutoff_date
-                && date.as_str() < cutoff
-            {
-                break;
-            }
-            items.push(crate::state::NewsItem {
-                date,
-                title,
-                url: link,
-            });
-            pos = end;
-        } else {
-            break;
-        }
-    }
-
-    // The cutoff logic stops when date < cutoff, so "Mon, 01 Jan 2025" < "2025-01-02" stops early
-    // This test verifies the cutoff logic is applied (may return 0 items if all dates are < cutoff)
-    assert!(items.len() <= 3, "Should not exceed total items");
-    // Verify cutoff logic is working - if any items returned, they should be processed before cutoff
-    if !items.is_empty() {
-        // The first item's date comparison determines if we stop early
-        // String comparison "Mon, 01 Jan 2025" < "2025-01-02" is true, so we stop
-        // This test verifies the logic path exists
-    }
+    let items = arch_toolkit::news::parse_arch_news_rss(rss, 10, Some("2025-01-02"));
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Item 3", "Item 2"]
+    );
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item.date.as_str())
+            .collect::<Vec<_>>(),
+        ["2025-01-03", "2025-01-02"]
+    );
 }
 
 #[test]

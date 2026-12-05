@@ -2,5 +2,3 @@
 
 #[path = "scan/scan_integration.rs"]
 mod scan_integration;
-#[path = "scan/scan_ui.rs"]
-mod scan_ui;

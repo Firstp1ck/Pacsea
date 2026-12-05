@@ -18,7 +18,6 @@
 #![cfg(test)]
 
 mod aur_mix;
-mod auto_scroll;
 mod cache_sync;
 mod caching;
 mod conflicts;

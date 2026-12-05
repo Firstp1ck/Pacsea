@@ -22,7 +22,9 @@ use pacsea::logic::privilege::AuthMode;
 /// - The PATH contains only fixture programs, preventing real package/privilege commands.
 pub struct PrivilegeFixture {
     /// Owns tool scripts and settings until after restoration.
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
+    /// Result of the inert noninteractive authentication probe.
+    passwordless: bool,
     /// Previous executable search path.
     original_path: Option<OsString>,
     /// Previous terminal setup mode.
@@ -34,6 +36,27 @@ pub struct PrivilegeFixture {
 }
 
 impl PrivilegeFixture {
+    /// What: Configure a password accepted by the inert sudo validator.
+    ///
+    /// Inputs: A fixture password, never a host credential.
+    ///
+    /// Output: Only sudo's validation and cache-invalidation calls can succeed.
+    ///
+    /// Details: Reads stdin literally and refuses every mutating command.
+    pub fn accept_password(&self, password: &str) {
+        let password = pacsea::install::shell_single_quote(password);
+        let status = u8::from(!self.passwordless);
+        std::fs::write(
+            self.root.path().join("sudo"),
+            format!(
+                "#!/bin/sh\ncase \"$*\" in '-n true') exit {status};; '-k'|'-v'|'true') exit 0;; esac\n\
+                 if [ \"$#\" -eq 4 ] && [ \"$1\" = '-S' ] && [ \"$2\" = '-p' ] && [ \"$4\" = '-v' ]; then\n\
+                 IFS= read -r supplied\n[ \"$supplied\" = {password} ]\nexit $?\nfi\nexit 91\n"
+            ),
+        )
+        .expect("fixture password validator");
+    }
+
     /// What: Create real settings and inert sudo/doas programs for one integration scenario.
     ///
     /// Inputs:
@@ -80,13 +103,16 @@ impl PrivilegeFixture {
             std::env::set_var("PACSEA_TEST_HEADLESS", "1");
         }
         pacsea::theme::set_config_dir_override(Some(config));
-        Self {
-            _root: root,
+        let fixture = Self {
+            root,
+            passwordless,
             original_path,
             original_config,
             original_headless,
             _lock: lock,
-        }
+        };
+        fixture.accept_password("fixture-password");
+        fixture
     }
 }
 

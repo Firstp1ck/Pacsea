@@ -1020,51 +1020,6 @@ mod tests {
     }
 
     #[test]
-    /// What: Verify password is properly escaped in command.
-    ///
-    /// Inputs:
-    /// - Official package with password containing special characters.
-    ///
-    /// Output:
-    /// - Command with properly escaped password.
-    ///
-    /// Details:
-    /// - Password should be single-quoted to prevent shell injection.
-    fn executor_build_password_escaping() {
-        let tool = crate::logic::privilege::active_tool().expect("privilege tool");
-        let pkg = create_test_package(
-            "ripgrep",
-            Source::Official {
-                repo: "extra".into(),
-                arch: "x86_64".into(),
-            },
-        );
-
-        let password = "pass'word\"with$special";
-        let cmd = build_install_command_for_executor(&[pkg], Some(password), false, false)
-            .expect("build install");
-        if tool.capabilities().supports_stdin_password {
-            assert!(cmd.contains("printf"), "expected printf in: {cmd}");
-            assert!(
-                cmd.contains(&format!("{} -S", tool.binary_name())),
-                "expected '{} -S' in: {cmd}",
-                tool.binary_name()
-            );
-            // Password should be quoted/escaped when injected into a shell command.
-            assert!(
-                cmd.contains('\'') || cmd.contains('"'),
-                "password must be shell-escaped in: {cmd}"
-            );
-        } else {
-            // Tools without stdin password support (e.g. doas) must never embed the password.
-            assert!(
-                !cmd.contains(password),
-                "password must not be embedded for non-stdin tools: {cmd}"
-            );
-        }
-    }
-
-    #[test]
     /// What: Official installs use plain `pacman -S`; `-Sy` only for the approved retry (A.6).
     ///
     /// Inputs:

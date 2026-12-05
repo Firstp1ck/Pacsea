@@ -32,13 +32,7 @@ pub fn handle_news(unread: bool, read: bool, all_news: bool, json_output: bool) 
         "News mode requested from CLI"
     );
 
-    // Default to all if no option is specified
-    let show_all = if !unread && !read && !all_news {
-        tracing::info!("No news option specified, defaulting to --all");
-        true
-    } else {
-        all_news
-    };
+    let show_all = news_filter_is_all(unread, read, all_news);
 
     // Load read news URLs from persisted file
     let news_read_path = theme::lists_dir().join("news_read_urls.json");
@@ -77,22 +71,7 @@ pub fn handle_news(unread: bool, read: bool, all_news: bool, json_output: bool) 
         }
     };
 
-    // Filter news based on option
-    let filtered_items: Vec<&pacsea::state::NewsItem> = if show_all {
-        news_items.iter().collect()
-    } else if unread {
-        news_items
-            .iter()
-            .filter(|item| !read_urls.contains(&item.url))
-            .collect()
-    } else if read {
-        news_items
-            .iter()
-            .filter(|item| read_urls.contains(&item.url))
-            .collect()
-    } else {
-        news_items.iter().collect()
-    };
+    let filtered_items = filter_news_items(&news_items, &read_urls, unread, show_all);
 
     if json_output {
         let items: Vec<serde_json::Value> = filtered_items
@@ -141,8 +120,33 @@ pub fn handle_news(unread: bool, read: bool, all_news: bool, json_output: bool) 
     std::process::exit(0);
 }
 
+/// What: Resolve CLI news flags, including the default-to-all behavior.
+/// Inputs: Unread, read and all flags.
+/// Output: Whether all items should be shown.
+/// Details: Explicit all takes precedence over either read-state filter.
+const fn news_filter_is_all(unread: bool, read: bool, all: bool) -> bool {
+    all || (!unread && !read)
+}
+
+/// What: Select news by its persisted read state.
+/// Inputs: Fetched items, read URLs, unread mode and the resolved all mode.
+/// Output: References to matching items in their original order.
+/// Details: When neither all nor unread is selected, read items are selected.
+fn filter_news_items<'a>(
+    items: &'a [pacsea::state::NewsItem],
+    read_urls: &std::collections::HashSet<String>,
+    unread: bool,
+    show_all: bool,
+) -> Vec<&'a pacsea::state::NewsItem> {
+    items
+        .iter()
+        .filter(|item| show_all || read_urls.contains(&item.url) != unread)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{filter_news_items, news_filter_is_all};
     use std::collections::HashSet;
 
     #[test]
@@ -157,17 +161,10 @@ mod tests {
     /// Details:
     /// - Verifies default behavior when no option is specified.
     fn test_news_filtering_defaults_to_all() {
-        let unread = false;
-        let read = false;
-        let all_news = false;
-
-        let show_all = if !unread && !read && !all_news {
-            true
-        } else {
-            all_news
-        };
-
-        assert!(show_all, "Should default to all when no flags specified");
+        assert!(news_filter_is_all(false, false, false));
+        assert!(news_filter_is_all(true, true, true));
+        assert!(!news_filter_is_all(true, false, false));
+        assert!(!news_filter_is_all(false, true, false));
     }
 
     #[test]
@@ -198,10 +195,8 @@ mod tests {
             },
         ];
 
-        let filtered: Vec<&pacsea::state::NewsItem> = news_items
-            .iter()
-            .filter(|item| !read_urls.contains(&item.url))
-            .collect();
+        let filtered: Vec<&pacsea::state::NewsItem> =
+            filter_news_items(&news_items, &read_urls, true, false);
 
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].title, "Item 2");
@@ -235,10 +230,8 @@ mod tests {
             },
         ];
 
-        let filtered: Vec<&pacsea::state::NewsItem> = news_items
-            .iter()
-            .filter(|item| read_urls.contains(&item.url))
-            .collect();
+        let filtered: Vec<&pacsea::state::NewsItem> =
+            filter_news_items(&news_items, &read_urls, false, false);
 
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].title, "Item 1");

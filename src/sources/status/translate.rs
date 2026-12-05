@@ -253,11 +253,17 @@ mod tests {
     /// Details:
     /// - Verifies basic status message translation
     fn test_translate_simple_status() {
-        let app = AppState::default();
-        let text = "Arch systems nominal";
-        let translated = translate_status_text(&app, text);
-        // Should return translation or fallback to English
-        assert_ne!(translated, "");
+        let app = AppState {
+            translations: std::collections::HashMap::from([(
+                "app.arch_status.systems_nominal".into(),
+                "Systeme bereit".into(),
+            )]),
+            ..AppState::default()
+        };
+        assert_eq!(
+            translate_status_text(&app, "Arch systems nominal"),
+            "Systeme bereit"
+        );
     }
 
     #[test]
@@ -273,13 +279,23 @@ mod tests {
     /// Details:
     /// - Verifies status message translation with dynamic percentage
     fn test_translate_status_with_aur_pct() {
-        let app = AppState::default();
-        let text = "Arch systems nominal — AUR today: 97%";
-        let translated = translate_status_text(&app, text);
-        // Should return translation or fallback to English
-        assert_ne!(translated, "");
-        // The translation should contain the percentage or be a valid translation
-        assert!(translated.contains("97") || translated.contains("AUR") || translated.len() > 10);
+        let app = AppState {
+            translations: std::collections::HashMap::from([
+                (
+                    "app.arch_status.systems_nominal".into(),
+                    "Systeme bereit".into(),
+                ),
+                (
+                    "app.arch_status.aur_today_suffix".into(),
+                    " | AUR heute: {}%".into(),
+                ),
+            ]),
+            ..AppState::default()
+        };
+        assert_eq!(
+            translate_status_text(&app, "Arch systems nominal — AUR today: 97%"),
+            "Systeme bereit | AUR heute: 97%"
+        );
     }
 
     #[test]
@@ -295,20 +311,19 @@ mod tests {
     /// Details:
     /// - Verifies that percentage is formatted with .1 precision and not showing format specifier
     fn test_translate_service_degraded_with_percentage() {
-        let app = AppState::default();
-        let text = "Website degraded (see status) — Website today: 91.275%";
-        let translated = translate_status_text(&app, text);
-        // Should return translation or fallback to English
-        assert_ne!(translated, "");
-        // The main bug fix: should not contain the format specifier literal {:.1}
-        // This was the bug where {:.1}% was showing up instead of the actual percentage
-        // We need to check for the literal string "{:.1}" which clippy flags as a format specifier,
-        // but this is intentional - we're testing that translations don't contain this literal.
-        #[allow(clippy::literal_string_with_formatting_args)]
-        let format_spec = "{:.1}";
-        assert!(
-            !translated.contains(format_spec),
-            "Translation should not contain format specifier {format_spec}, got: {translated}"
+        let app = AppState {
+            translations: std::collections::HashMap::from([(
+                "app.arch_status.service_degraded".into(),
+                "Dienst {} gestört; {} heute: {}%".into(),
+            )]),
+            ..AppState::default()
+        };
+        assert_eq!(
+            translate_status_text(
+                &app,
+                "Website degraded (see status) — Website today: 91.275%"
+            ),
+            "Dienst Website gestört; Website heute: 91.3%"
         );
     }
 }
