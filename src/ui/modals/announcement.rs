@@ -1203,7 +1203,7 @@ mod tests {
         let content = "测试中文";
         let result = calculate_wrapped_lines(content, 4);
         // Each Chinese character is typically 2 display width units
-        assert!(result >= 1);
+        assert_eq!(result, 2);
     }
 
     #[test]

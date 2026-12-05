@@ -171,15 +171,21 @@ mod tests {
     #[test]
     /// What: Ensure `compute_signature` normalizes package name ordering.
     /// Inputs:
-    /// - Install list cloned from the sample data but iterated in reverse.
+    /// - Unsorted AUR and official packages.
     ///
     /// Output:
-    /// - Signature equals `["yay"]`.
+    /// - Signature equals `["bash", "yay"]`.
     fn compute_signature_orders_package_names() {
         let mut packages = sample_packages();
-        packages.reverse();
+        let mut official = packages[0].clone();
+        official.name = "bash".into();
+        official.source = Source::Official {
+            repo: "core".into(),
+            arch: "x86_64".into(),
+        };
+        packages.push(official);
         let signature = compute_signature(&packages);
-        assert_eq!(signature, vec![String::from("yay")]);
+        assert_eq!(signature, vec![String::from("bash"), String::from("yay")]);
     }
 
     #[test]

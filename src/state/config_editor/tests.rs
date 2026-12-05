@@ -189,13 +189,9 @@ fn chord_to_canonical_string_round_trips_through_parser() {
     ];
     for chord in cases {
         let s = chord_to_canonical_string(&chord);
-        let parsed = crate::theme::settings_for(crate::theme::ConfigFile::Keybinds);
-        // Sanity: schema returns at least one keybind row in Phase 2.
-        assert!(!parsed.is_empty(), "schema must expose keybind rows");
-        assert!(
-            !s.is_empty(),
-            "serialization must not be empty for {chord:?}"
-        );
+        let parsed =
+            super::validate::parse_validated_key_chord(&s).expect("serialized chord must parse");
+        assert_eq!(parsed, chord);
     }
     // Spot-check exact strings to lock down the canonical format.
     assert_eq!(

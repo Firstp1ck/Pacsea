@@ -216,16 +216,33 @@ mod tests {
             .expect("Failed to write test keybinds file");
 
         let s = super::settings();
-        // Invalid layout sum -> defaults
         assert_eq!(
-            s.layout_left_pct + s.layout_center_pct + s.layout_right_pct,
-            100
+            (s.layout_left_pct, s.layout_center_pct, s.layout_right_pct),
+            (20, 60, 20)
         );
-        // Keybinds parsed
-        assert_ne!(s.keymap.exit, [] as [crate::theme::types::KeyChord; 0]);
-        assert_ne!(
+        assert_eq!(
+            s.sort_mode,
+            crate::state::SortMode::AurPopularityThenOfficial
+        );
+        assert_eq!(s.clipboard_suffix, "OK");
+        assert!(s.show_recent_pane);
+        assert!(!s.show_install_pane);
+        assert!(s.show_keybinds_footer);
+        use crate::theme::types::KeyChord;
+        use crossterm::event::{KeyCode, KeyModifiers};
+        assert_eq!(
+            s.keymap.exit,
+            vec![KeyChord {
+                code: KeyCode::Char('q'),
+                mods: KeyModifiers::CONTROL
+            }]
+        );
+        assert_eq!(
             s.keymap.help_overlay,
-            [] as [crate::theme::types::KeyChord; 0]
+            vec![KeyChord {
+                code: KeyCode::F(1),
+                mods: KeyModifiers::empty()
+            }]
         );
 
         crate::theme::set_home_config_enabled(false);

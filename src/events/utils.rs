@@ -688,7 +688,11 @@ mod tests {
         app.pane_find = Some("a".into());
         app.history_state.select(Some(0));
         find_in_recent(&mut app, true);
-        assert!(app.history_state.selected().is_some());
+        assert_eq!(app.history_state.selected(), Some(1));
+        assert_eq!(app.pane_find.as_deref(), Some("a"));
+        app.history_state.select(Some(2));
+        find_in_recent(&mut app, true);
+        assert_eq!(app.history_state.selected(), Some(0));
     }
 
     #[test]
