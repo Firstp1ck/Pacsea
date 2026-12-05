@@ -188,57 +188,32 @@ mod tests {
     fn settings_parse_values_and_keybinds_with_defaults_on_invalid_sum() {
         use crate::theme::types::KeyChord;
         use crossterm::event::{KeyCode, KeyModifiers};
-        /// Restores the prior root even when settings assertions fail.
+        /// Restore the previous config root on normal exit or assertion failure.
         struct RestoreConfig(Option<std::path::PathBuf>);
         impl Drop for RestoreConfig {
             fn drop(&mut self) {
                 crate::theme::set_config_dir_override(self.0.take());
             }
         }
-        let _guard = crate::theme::test_mutex()
-            .lock()
-            .expect("Test mutex poisoned");
+        let _guard = crate::theme::test_mutex().lock().expect("theme mutex");
         let _restore = RestoreConfig(crate::theme::config_dir_override());
-        let orig_home = std::env::var_os("HOME");
-        let base = std::env::temp_dir().join(format!(
-            "pacsea_test_settings_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("System time is before UNIX epoch")
-                .as_nanos()
-        ));
-        let cfg = base.join(".config").join("pacsea");
-        let _ = std::fs::create_dir_all(&cfg);
-        unsafe { std::env::set_var("HOME", base.display().to_string()) };
-        crate::theme::set_home_config_enabled(true);
-        crate::theme::set_config_dir_override(Some(cfg.clone()));
-
-        // Write settings.conf with values and bad sum (should reset to defaults)
-        let settings_path = cfg.join("settings.conf");
+        let root = tempfile::tempdir().expect("private settings");
+        crate::theme::set_config_dir_override(Some(root.path().to_path_buf()));
+        let settings_path = root.path().join("settings.conf");
+        let invalid = "layout_left_pct=10\nlayout_center_pct=10\nlayout_right_pct=10\nsort_mode=aur_popularity\nclipboard_suffix=OK\nshow_search_history_pane=true\nshow_install_pane=false\nshow_keybinds_footer=true\n";
+        std::fs::write(&settings_path, invalid).expect("invalid layout fixture");
         std::fs::write(
-            &settings_path,
-            "layout_left_pct=10\nlayout_center_pct=10\nlayout_right_pct=10\nsort_mode=aur_popularity\nclipboard_suffix=OK\nshow_search_history_pane=true\nshow_install_pane=false\nshow_keybinds_footer=true\n",
+            root.path().join("keybinds.conf"),
+            "keybind_exit = Ctrl+Q\nkeybind_help = F1\n",
         )
-        .expect("failed to write test settings file");
-        // Write keybinds.conf
-        let keybinds_path = cfg.join("keybinds.conf");
-        std::fs::write(&keybinds_path, "keybind_exit = Ctrl+Q\nkeybind_help = F1\n")
-            .expect("Failed to write test keybinds file");
-
+        .expect("keybindings fixture");
         let s = super::settings();
         assert_eq!(
             (s.layout_left_pct, s.layout_center_pct, s.layout_right_pct),
             (20, 60, 20)
         );
-        assert_eq!(
-            s.sort_mode,
-            crate::state::SortMode::AurPopularityThenOfficial
-        );
-        assert_eq!(s.clipboard_suffix, "OK");
-        assert!(s.show_recent_pane);
-        assert!(!s.show_install_pane);
-        assert!(s.show_keybinds_footer);
+        // Invalid layout resets the settings block; dedicated keybinds survive it.
+        assert_eq!(s.sort_mode, crate::state::SortMode::RepoThenName);
         assert_eq!(
             s.keymap.exit,
             vec![KeyChord {
@@ -253,15 +228,27 @@ mod tests {
                 mods: KeyModifiers::empty()
             }]
         );
-
-        crate::theme::set_home_config_enabled(false);
-        unsafe {
-            if let Some(v) = orig_home {
-                std::env::set_var("HOME", v);
-            } else {
-                std::env::remove_var("HOME");
-            }
-        }
-        let _ = std::fs::remove_dir_all(&base);
+        let valid = format!(
+            "{}# distinct cache size\n",
+            invalid.replace("layout_center_pct=10", "layout_center_pct=80")
+        );
+        std::fs::write(&settings_path, valid).expect("valid layout fixture");
+        let loaded = super::settings();
+        assert_eq!(
+            (
+                loaded.layout_left_pct,
+                loaded.layout_center_pct,
+                loaded.layout_right_pct
+            ),
+            (10, 80, 10)
+        );
+        assert_eq!(
+            loaded.sort_mode,
+            crate::state::SortMode::AurPopularityThenOfficial
+        );
+        assert_eq!(loaded.clipboard_suffix, "OK");
+        assert!(loaded.show_recent_pane && loaded.show_keybinds_footer);
+        assert!(!loaded.show_install_pane);
+        assert_eq!(loaded.keymap.exit, s.keymap.exit);
     }
 }
