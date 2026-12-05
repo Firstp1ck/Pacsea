@@ -1,0 +1,23 @@
+{
+  "base_sha": "8690d45b5596f35b1fd0b52aa579e9af8e4b6e4c",
+  "changed_functions": [
+    "conflicts::verify_deps_tab",
+    "conflicts::verify_conflicts_persist",
+    "package_operations::test_deps_tab_independent_loading",
+    "package_operations::test_files_tab_independent_loading",
+    "package_operations::test_services_tab_independent_loading",
+    "persistence::switch_tab_and_verify_persistence",
+    "edge_cases::verify_files_tab_empty",
+    "edge_cases::verify_all_tabs_empty",
+    "tab_variations::preflight_tab_switching_order_variations"
+  ],
+  "coverage": "Existing conflict, independent loading, persistence and empty-cache assertions now use production renderer synchronization. Missing file cache produces a placeholder for test-package-empty with no files and zero total count.",
+  "omissions": [
+    "large_datasets::test_navigation remains a manual selection arithmetic self-check; public key handler exists but visible row semantics differ by tab and require a deliberate test redesign.",
+    "Cargo compilation and tests reserved for parent."
+  ],
+  "checks": [
+    "t3-build cargo fmt --all",
+    "git diff --check"
+  ]
+}

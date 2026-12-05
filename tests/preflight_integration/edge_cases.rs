@@ -89,7 +89,10 @@ fn verify_files_tab_empty(app: &crate_root::state::AppState) {
         crate_root::state::PreflightTab::Files,
         "Should be on Files tab"
     );
-    assert!(file_info.is_empty(), "Files should be empty");
+    assert_eq!(file_info.len(), 1, "Expected one unresolved package");
+    assert_eq!(file_info[0].name, "test-package-empty");
+    assert!(file_info[0].files.is_empty(), "Files should be unresolved");
+    assert_eq!(file_info[0].total_count, 0);
     assert!(
         files_error.is_none(),
         "Should not have error for empty results"
@@ -225,7 +228,10 @@ fn verify_all_tabs_empty(app: &crate_root::state::AppState) {
 
     assert!(dependency_info.is_empty(), "Deps should be empty");
     assert!(deps_error.is_none(), "Deps should not have error");
-    assert!(file_info.is_empty(), "Files should be empty");
+    assert_eq!(file_info.len(), 1, "Expected one unresolved package");
+    assert_eq!(file_info[0].name, "test-package-empty");
+    assert!(file_info[0].files.is_empty(), "Files should be unresolved");
+    assert_eq!(file_info[0].total_count, 0);
     assert!(files_error.is_none(), "Files should not have error");
     assert!(service_info.is_empty(), "Services should be empty");
     assert!(*services_loaded, "Services should be marked as loaded");

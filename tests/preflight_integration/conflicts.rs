@@ -334,38 +334,7 @@ fn setup_test_data_with_conflicts(
 /// - Verifies non-conflicting dependencies are present
 /// - Verifies package-specific dependencies
 fn verify_deps_tab(app: &mut crate_root::state::AppState) {
-    // Manually sync dependencies without merging (like original test)
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        dependency_info,
-        dep_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Deps;
-
-        // Simulate sync_dependencies logic without merging
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let filtered: Vec<_> = app
-                .install_list_deps
-                .iter()
-                .filter(|dep| {
-                    dep.required_by
-                        .iter()
-                        .any(|req_by| item_names.contains(req_by))
-                })
-                .cloned()
-                .collect();
-            if !filtered.is_empty() {
-                *dependency_info = filtered;
-                *dep_selected = 0;
-            }
-        }
-    }
+    switch_preflight_tab(app, crate_root::state::PreflightTab::Deps);
 
     let (_, _, tab, dependency_info, _, _, _, _, _) = assert_preflight_modal(app);
 
@@ -971,38 +940,7 @@ fn verify_conflicts_persist_through_tab_switches(app: &mut crate_root::state::Ap
 /// Details:
 /// - Verifies conflicts are still present after switching back to Deps tab
 fn verify_conflicts_persist(app: &mut crate_root::state::AppState) {
-    // Manually sync dependencies without merging (like original test)
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        dependency_info,
-        dep_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Deps;
-
-        // Re-sync to ensure data persists
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let filtered: Vec<_> = app
-                .install_list_deps
-                .iter()
-                .filter(|dep| {
-                    dep.required_by
-                        .iter()
-                        .any(|req_by| item_names.contains(req_by))
-                })
-                .cloned()
-                .collect();
-            if !filtered.is_empty() {
-                *dependency_info = filtered;
-                *dep_selected = 0;
-            }
-        }
-    }
+    switch_preflight_tab(app, crate_root::state::PreflightTab::Deps);
 
     let (_, _, _, dependency_info, _, _, _, _, _) = assert_preflight_modal(app);
 

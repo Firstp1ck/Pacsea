@@ -20,10 +20,6 @@ use pacsea as crate_root;
 /// - Verifies data persistence across tab switches
 /// - Ensures no race conditions or data loss
 fn preflight_tab_switching_order_variations() {
-    unsafe {
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
-
     let mut app = crate_root::state::AppState::default();
 
     let test_packages = vec![
