@@ -77,7 +77,22 @@ pub fn list_foreign_packages() -> Result<Vec<(String, String)>, String> {
             out.status
         ));
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    Ok(parse_foreign_packages(&String::from_utf8_lossy(
+        &out.stdout,
+    )))
+}
+
+/// What: Parse pacman output into package rows.
+///
+/// Inputs:
+/// - `text`: Command standard output.
+///
+/// Output:
+/// - Parsed package rows.
+///
+/// Details:
+/// - Skips malformed or empty lines.
+fn parse_foreign_packages(text: &str) -> Vec<(String, String)> {
     let mut rows = Vec::new();
     for line in text.lines() {
         let line = line.trim();
@@ -91,7 +106,7 @@ pub fn list_foreign_packages() -> Result<Vec<(String, String)>, String> {
         let version = parts.collect::<Vec<_>>().join(" ");
         rows.push((name, version));
     }
-    Ok(rows)
+    rows
 }
 
 /// What: Collect `pkgname` values from `pacman -Sl <repo>`.
@@ -123,7 +138,22 @@ pub fn sync_repo_pkgnames(repo: &str) -> Result<HashSet<String>, String> {
             "pacman -Sl {repo} failed (sync database missing or invalid?): {stderr}"
         ));
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    Ok(parse_sync_repo_pkgnames(&String::from_utf8_lossy(
+        &out.stdout,
+    )))
+}
+
+/// What: Parse pacman output into package names.
+///
+/// Inputs:
+/// - `text`: Command standard output.
+///
+/// Output:
+/// - Parsed package names.
+///
+/// Details:
+/// - Skips malformed or empty lines.
+fn parse_sync_repo_pkgnames(text: &str) -> HashSet<String> {
     let mut set = HashSet::new();
     for line in text.lines() {
         let line = line.trim();
@@ -137,7 +167,7 @@ pub fn sync_repo_pkgnames(repo: &str) -> Result<HashSet<String>, String> {
         };
         set.insert(pkg.to_string());
     }
-    Ok(set)
+    set
 }
 
 /// What: Detect pacman stderr/English/German messages meaning the repository is not configured.
@@ -333,17 +363,7 @@ mod tests {
     #[test]
     fn parse_qm_lines_include_name_only_rows() {
         let text = "foo 1.0-1\n\nbar\n";
-        let mut rows = Vec::new();
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            let mut parts = line.split_whitespace();
-            let name = parts.next().expect("test line has name").to_string();
-            let version = parts.collect::<Vec<_>>().join(" ");
-            rows.push((name, version));
-        }
+        let rows = super::parse_foreign_packages(text);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].0, "foo");
         assert_eq!(rows[0].1, "1.0-1");
@@ -354,10 +374,11 @@ mod tests {
     #[test]
     fn sl_parsing_collects_second_column() {
         let line = "chaotic-aur discord 0.0.45-1.1";
-        let mut parts = line.split_whitespace();
-        let _r = parts.next();
-        let pkg = parts.next().expect("test sl line has pkg");
-        assert_eq!(pkg, "discord");
+        let names = super::parse_sync_repo_pkgnames(line);
+        assert_eq!(
+            names,
+            std::collections::HashSet::from(["discord".to_string()])
+        );
     }
 
     #[test]

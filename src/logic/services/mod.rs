@@ -214,26 +214,9 @@ pub fn resolve_service_impacts(
 
     let results: Vec<ServiceImpact> = unit_to_providers
         .into_iter()
-        .map(|(unit_name, mut providers)| {
-            providers.sort();
+        .map(|(unit_name, providers)| {
             let is_active = active_units.contains(&unit_name);
-            // For Install: services need restart after installing new packages
-            // For Remove: services will break if active (warn user, but no restart decision needed)
-            let needs_restart = matches!(action, PreflightAction::Install) && is_active;
-            let recommended_decision = if needs_restart {
-                ServiceRestartDecision::Restart
-            } else {
-                ServiceRestartDecision::Defer
-            };
-
-            ServiceImpact {
-                unit_name,
-                providers,
-                is_active,
-                needs_restart,
-                recommended_decision,
-                restart_decision: recommended_decision,
-            }
+            service_impact(unit_name, providers, is_active, action)
         })
         .collect();
 
@@ -247,6 +230,42 @@ pub fn resolve_service_impacts(
         "Service resolution complete"
     );
     results
+}
+
+/// What: Build a service impact and its default restart decision.
+///
+/// Inputs:
+/// - `unit_name`: Systemd unit name.
+/// - `providers`: Packages providing the unit.
+/// - `is_active`: Whether the unit is active.
+/// - `action`: Requested package action.
+///
+/// Output:
+/// - The service impact with sorted providers.
+///
+/// Details:
+/// - Active services require a restart only for installs.
+fn service_impact(
+    unit_name: String,
+    mut providers: Vec<String>,
+    is_active: bool,
+    action: PreflightAction,
+) -> ServiceImpact {
+    providers.sort();
+    let needs_restart = matches!(action, PreflightAction::Install) && is_active;
+    let recommended_decision = if needs_restart {
+        ServiceRestartDecision::Restart
+    } else {
+        ServiceRestartDecision::Defer
+    };
+    ServiceImpact {
+        unit_name,
+        providers,
+        is_active,
+        needs_restart,
+        recommended_decision,
+        restart_decision: recommended_decision,
+    }
 }
 
 #[cfg(test)]
@@ -308,25 +327,49 @@ mod tests {
     }
 
     #[test]
-    /// What: Verify the recommended decision logic defaults to defer when inactive.
+    /// What: Check defaults for active and inactive service impacts.
     ///
     /// Inputs:
-    /// - Crafted service impacts simulating inactive units.
+    /// - Install and remove actions with active and inactive units.
     ///
     /// Output:
-    /// - Ensures `resolve_service_impacts` would compute `Defer` when `needs_restart` is false.
+    /// - Expected decisions, activity, name, and sorted providers.
     ///
     /// Details:
-    /// - Uses direct struct construction to avoid spawning commands in the test.
+    /// - Exercises the production mapping without invoking system commands.
     fn recommended_decision_default_is_defer_when_inactive() {
-        let impact = ServiceImpact {
-            unit_name: "example.service".into(),
-            providers: vec!["pkg".into()],
-            is_active: false,
-            needs_restart: false,
-            recommended_decision: ServiceRestartDecision::Defer,
-            restart_decision: ServiceRestartDecision::Defer,
-        };
-        assert_eq!(impact.recommended_decision, ServiceRestartDecision::Defer);
+        for (active, action, decision, restart) in [
+            (
+                false,
+                PreflightAction::Install,
+                ServiceRestartDecision::Defer,
+                false,
+            ),
+            (
+                true,
+                PreflightAction::Install,
+                ServiceRestartDecision::Restart,
+                true,
+            ),
+            (
+                true,
+                PreflightAction::Remove,
+                ServiceRestartDecision::Defer,
+                false,
+            ),
+        ] {
+            let impact = service_impact(
+                "example.service".into(),
+                vec!["z".into(), "a".into()],
+                active,
+                action,
+            );
+            assert_eq!(impact.unit_name, "example.service");
+            assert_eq!(impact.providers, ["a", "z"]);
+            assert_eq!(impact.is_active, active);
+            assert_eq!(impact.needs_restart, restart);
+            assert_eq!(impact.recommended_decision, decision);
+            assert_eq!(impact.restart_decision, decision);
+        }
     }
 }
