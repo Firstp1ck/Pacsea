@@ -10,6 +10,12 @@ struct CommandGuard(PiProcess);
 
 impl Drop for CommandGuard {
     fn drop(&mut self) {
+        #[cfg(not(unix))]
+        {
+            let _ = self.0.child.kill();
+            let _ = self.0.child.wait();
+        }
+
         let _ = self
             .0
             .terminate_group(Duration::ZERO, Duration::from_secs(1));
