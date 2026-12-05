@@ -179,7 +179,7 @@ pub fn global_test_mutex_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 extern crate self as pacsea;
 /// Deterministic privilege and package-query fixtures shared by unit tests.
 #[cfg(all(test, unix))]

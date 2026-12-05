@@ -476,7 +476,7 @@ mod tests {
             .map(ratatui::buffer::Cell::symbol)
             .collect();
         assert!(
-            text.starts_with("Pop: 1.50 aur test-pkg  1.0  - Test description"),
+            text.starts_with("Pop: 1.50 AUR test-pkg  1.0  - Test description"),
             "{text:?}"
         );
         assert_eq!(buffer[(10, 0)].fg, theme.yellow);

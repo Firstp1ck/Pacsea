@@ -1172,14 +1172,9 @@ mod tests {
     #[cfg(unix)]
     impl Drop for ProcessFixture {
         fn drop(&mut self) {
-            if let Ok(pid) = i32::try_from(self.0.child.id()) {
-                let _ = nix::sys::signal::killpg(
-                    nix::unistd::Pid::from_raw(pid),
-                    nix::sys::signal::Signal::SIGKILL,
-                );
-            }
-            let _ = self.0.child.kill();
-            let _ = self.0.child.wait();
+            let _ = self
+                .0
+                .terminate_group(std::time::Duration::ZERO, std::time::Duration::from_secs(1));
         }
     }
 

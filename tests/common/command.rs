@@ -1,23 +1,18 @@
 //! Bounded subprocess execution for fixtures using real executable boundaries.
 
+use pacsea::pi_agent::process::{PiProcess, TerminationOutcome};
 use std::io::{Read, Seek, Write};
-use std::process::{Child, Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
 /// Reaps a fixture command and its Unix process group even when an assertion unwinds.
-struct CommandGuard(Child);
+struct CommandGuard(PiProcess);
 
 impl Drop for CommandGuard {
     fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Ok(pid) = i32::try_from(self.0.id()) {
-            let _ = nix::sys::signal::killpg(
-                nix::unistd::Pid::from_raw(pid),
-                nix::sys::signal::Signal::SIGKILL,
-            );
-        }
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self
+            .0
+            .terminate_group(Duration::ZERO, Duration::from_secs(1));
     }
 }
 
@@ -31,7 +26,7 @@ impl Drop for CommandGuard {
 /// - Exit status, stdout and stderr, or an assertion on launch failure or a ten-second timeout.
 ///
 /// Details:
-/// - File-backed streams avoid pipe deadlocks; the guard kills descendants during cleanup.
+/// - File-backed streams avoid pipe deadlocks; the production process-group teardown kills descendants before reaping.
 /// - Each command owns a new process group on Unix.
 pub fn run(command: &mut Command, input: &[u8]) -> Output {
     let mut stdin = tempfile::tempfile().expect("fixture stdin");
@@ -48,17 +43,17 @@ pub fn run(command: &mut Command, input: &[u8]) -> Output {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = CommandGuard(command.spawn().expect("fixture command must start"));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        if let Some(status) = child.0.try_wait().expect("fixture command status") {
-            break status;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "fixture command timed out: {command:?}"
-        );
-        std::thread::sleep(Duration::from_millis(5));
+    let mut child = CommandGuard(PiProcess {
+        child: command.spawn().expect("fixture command must start"),
+        extension_sha256: pacsea::pi_agent::process::embedded_extension_sha256(),
+        tool_contract_version: pacsea::pi_agent::TOOL_CONTRACT_VERSION,
+    });
+    let outcome = child
+        .0
+        .terminate_group(Duration::from_secs(10), Duration::from_secs(11))
+        .expect("bounded fixture command teardown");
+    let TerminationOutcome::Exited(status) = outcome else {
+        panic!("fixture command timed out: {command:?}");
     };
     drop(child);
     stdout.rewind().expect("rewind stdout");

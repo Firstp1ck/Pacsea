@@ -1028,6 +1028,7 @@ mod tests {
     /// Verify locale initialization produces a nonempty locale.
     fn initialize_locale_system_smoke() {
         let mut app = new_app();
+        app.locale.clear();
         let prefs = crate::theme::Settings::default();
         initialize_locale_system(&mut app, "", &prefs);
         assert_ne!(app.locale, "");

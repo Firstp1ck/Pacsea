@@ -188,9 +188,17 @@ mod tests {
     fn settings_parse_values_and_keybinds_with_defaults_on_invalid_sum() {
         use crate::theme::types::KeyChord;
         use crossterm::event::{KeyCode, KeyModifiers};
+        /// Restores the prior root even when settings assertions fail.
+        struct RestoreConfig(Option<std::path::PathBuf>);
+        impl Drop for RestoreConfig {
+            fn drop(&mut self) {
+                crate::theme::set_config_dir_override(self.0.take());
+            }
+        }
         let _guard = crate::theme::test_mutex()
             .lock()
             .expect("Test mutex poisoned");
+        let _restore = RestoreConfig(crate::theme::config_dir_override());
         let orig_home = std::env::var_os("HOME");
         let base = std::env::temp_dir().join(format!(
             "pacsea_test_settings_{}_{}",
@@ -204,6 +212,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&cfg);
         unsafe { std::env::set_var("HOME", base.display().to_string()) };
         crate::theme::set_home_config_enabled(true);
+        crate::theme::set_config_dir_override(Some(cfg.clone()));
 
         // Write settings.conf with values and bad sum (should reset to defaults)
         let settings_path = cfg.join("settings.conf");
