@@ -1025,30 +1025,12 @@ mod tests {
     }
 
     #[test]
-    /// What: Verify that `initialize_locale_system` sets default locale when config file is missing.
-    ///
-    /// Inputs:
-    /// - App state with default locale
-    /// - Empty locale preference
-    ///
-    /// Output:
-    /// - Locale is set to "en-US" when config file is missing
-    /// - Translations maps are initialized (may be empty)
-    ///
-    /// Details:
-    /// - Tests graceful fallback when i18n config is not found
-    fn initialize_locale_system_fallback_when_config_missing() {
+    /// Verify locale initialization produces a nonempty locale.
+    fn initialize_locale_system_smoke() {
         let mut app = new_app();
         let prefs = crate::theme::Settings::default();
-
-        // This will fall back to en-US if config file is missing
         initialize_locale_system(&mut app, "", &prefs);
-
-        // Locale should be set (either resolved or default)
-        assert_ne!(app.locale, "");
-        // Translations maps should be initialized
-        assert!(app.translations.is_empty() || !app.translations.is_empty());
-        assert!(app.translations_fallback.is_empty() || !app.translations_fallback.is_empty());
+        assert!(!app.locale.is_empty());
     }
 
     #[cfg(unix)]
@@ -1370,32 +1352,16 @@ mod tests {
     /// - Validates that startup eagerly materializes cache files instead of delaying until first use.
     fn initialize_cache_files_creates_empty_placeholders() {
         let mut app = new_app();
-        let mut deps_path = std::env::temp_dir();
-        deps_path.push(format!(
-            "pacsea_init_deps_cache_{}_{}.json",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("System time is before UNIX epoch")
-                .as_nanos()
-        ));
-        let mut files_path = deps_path.clone();
-        files_path.set_file_name("pacsea_init_files_cache.json");
-        let mut services_path = deps_path.clone();
-        services_path.set_file_name("pacsea_init_services_cache.json");
-        let mut sandbox_path = deps_path.clone();
-        sandbox_path.set_file_name("pacsea_init_sandbox_cache.json");
+        let dir = tempfile::tempdir().expect("temporary cache directory");
+        let deps_path = dir.path().join("deps.json");
+        let files_path = dir.path().join("files.json");
+        let services_path = dir.path().join("services.json");
+        let sandbox_path = dir.path().join("sandbox.json");
 
         app.deps_cache_path = deps_path.clone();
         app.files_cache_path = files_path.clone();
         app.services_cache_path = services_path.clone();
         app.sandbox_cache_path = sandbox_path.clone();
-
-        // Ensure paths are clean
-        let _ = std::fs::remove_file(&app.deps_cache_path);
-        let _ = std::fs::remove_file(&app.files_cache_path);
-        let _ = std::fs::remove_file(&app.services_cache_path);
-        let _ = std::fs::remove_file(&app.sandbox_cache_path);
 
         initialize_cache_files(&app);
 
@@ -1426,11 +1392,6 @@ mod tests {
             serde_json::from_str(&sandbox_body).expect("Sandbox cache should parse");
         assert_eq!(sandbox_cache.install_list_signature, [] as [String; 0]);
         assert!(sandbox_cache.sandbox_info.is_empty());
-
-        let _ = std::fs::remove_file(&app.deps_cache_path);
-        let _ = std::fs::remove_file(&app.files_cache_path);
-        let _ = std::fs::remove_file(&app.services_cache_path);
-        let _ = std::fs::remove_file(&app.sandbox_cache_path);
     }
 
     #[tokio::test]

@@ -3648,6 +3648,32 @@ fn offer_sync_retry(app: &mut AppState) {
     };
 }
 
+/// What: Remove news items already read by ID or URL.
+///
+/// Inputs:
+/// - `items`: Candidate news items.
+/// - `read_ids`: Read item IDs.
+/// - `read_urls`: Read item URLs.
+///
+/// Output:
+/// - Unread items in their original order.
+///
+/// Details:
+/// - Either a matching ID or URL marks an item as read.
+fn filter_unread_news(
+    items: Vec<crate::state::types::NewsFeedItem>,
+    read_ids: &std::collections::HashSet<String>,
+    read_urls: &std::collections::HashSet<String>,
+) -> Vec<crate::state::types::NewsFeedItem> {
+    items
+        .into_iter()
+        .filter(|item| {
+            !read_ids.contains(&item.id)
+                && item.url.as_ref().is_none_or(|url| !read_urls.contains(url))
+        })
+        .collect()
+}
+
 /// What: Trigger startup news fetch using current startup news settings.
 ///
 /// Inputs:
@@ -3771,15 +3797,7 @@ fn trigger_startup_news_fetch(channels: &Channels, app: &mut AppState) {
                     } else {
                         source_filtered
                     };
-                // Filter out already-read items
-                #[allow(clippy::unnecessary_map_or)]
-                let unread: Vec<crate::state::types::NewsFeedItem> = filtered
-                    .into_iter()
-                    .filter(|item| {
-                        !read_ids.contains(&item.id)
-                            && item.url.as_ref().is_none_or(|url| !read_urls.contains(url))
-                    })
-                    .collect();
+                let unread = filter_unread_news(filtered, &read_ids, &read_urls);
                 tracing::info!(
                     unread_count = unread.len(),
                     "sending on-demand startup news items to channel"
@@ -3859,13 +3877,7 @@ mod startup_news_tests {
             },
         ];
 
-        let unread: Vec<NewsFeedItem> = items
-            .into_iter()
-            .filter(|item| {
-                !read_ids.contains(&item.id)
-                    && item.url.as_ref().is_none_or(|url| !read_urls.contains(url))
-            })
-            .collect();
+        let unread = super::filter_unread_news(items, &read_ids, &read_urls);
 
         assert_eq!(unread.len(), 1);
         assert_eq!(unread[0].id, "id-3");

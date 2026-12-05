@@ -539,14 +539,14 @@ mod tests {
         let index_path = std::env::temp_dir().join("pacsea_b13_missing_index.json");
         send_search_results(&query, &index_path, aur, &tx, &err_tx).await;
 
-        let first = rx.recv().await.expect("official results");
+        let first = rx.try_recv().expect("official results");
         assert_eq!(first.aur_status, AurSearchStatus::NotQueried);
-        let second = rx.recv().await.expect("merged results");
+        let second = rx.try_recv().expect("merged results");
         assert_eq!(second.id, 9);
         assert_eq!(second.aur_status, AurSearchStatus::Unreachable);
         assert_eq!(
-            err_rx.recv().await.as_deref(),
-            Some("AUR search unavailable: offline")
+            err_rx.try_recv().expect("AUR error"),
+            "AUR search unavailable: offline"
         );
     }
 }

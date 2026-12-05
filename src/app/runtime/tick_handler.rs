@@ -1298,20 +1298,14 @@ mod tests {
     }
 
     #[test]
-    /// What: Verify that `handle_tick` flushes caches when called.
-    ///
-    /// Inputs:
-    /// - `AppState` with `cache_dirty` = true
-    /// - Channel senders
-    ///
-    /// Output:
-    /// - Cache dirty flags may be checked (actual flushing depends on debounce logic)
-    ///
-    /// Details:
-    /// - Tests that tick handler processes cache flushing
+    /// Verify a tick persists dirty caches and clears their flags.
     fn handle_tick_processes_cache_flushing() {
         let mut app = new_app();
-        app.cache_dirty = true;
+        let dir = tempfile::tempdir().expect("temporary cache directory");
+        app.deps_cache_path = dir.path().join("deps.json");
+        app.files_cache_path = dir.path().join("files.json");
+        app.services_cache_path = dir.path().join("services.json");
+        app.sandbox_cache_path = dir.path().join("sandbox.json");
         app.deps_cache_dirty = true;
         app.files_cache_dirty = true;
         app.services_cache_dirty = true;
@@ -1332,7 +1326,6 @@ mod tests {
         let (post_summary_req_tx, _post_summary_req_rx) = mpsc::unbounded_channel();
         let (news_content_req_tx, _news_content_req_rx) = mpsc::unbounded_channel();
 
-        // Should not panic
         handle_tick(
             &mut app,
             &query_tx,
@@ -1349,6 +1342,29 @@ mod tests {
             &executor_req_tx,
             &post_summary_req_tx,
             &news_content_req_tx,
+        );
+        let deps: crate::app::deps_cache::DependencyCache =
+            serde_json::from_slice(&std::fs::read(&app.deps_cache_path).expect("deps cache"))
+                .expect("valid deps cache");
+        let files: crate::app::files_cache::FileCache =
+            serde_json::from_slice(&std::fs::read(&app.files_cache_path).expect("files cache"))
+                .expect("valid files cache");
+        let services: crate::app::services_cache::ServiceCache = serde_json::from_slice(
+            &std::fs::read(&app.services_cache_path).expect("services cache"),
+        )
+        .expect("valid services cache");
+        let sandbox: crate::app::sandbox_cache::SandboxCache =
+            serde_json::from_slice(&std::fs::read(&app.sandbox_cache_path).expect("sandbox cache"))
+                .expect("valid sandbox cache");
+        assert!(deps.dependencies.is_empty());
+        assert!(files.files.is_empty());
+        assert!(services.services.is_empty());
+        assert!(sandbox.sandbox_info.is_empty());
+        assert!(
+            !app.deps_cache_dirty
+                && !app.files_cache_dirty
+                && !app.services_cache_dirty
+                && !app.sandbox_cache_dirty
         );
     }
 
