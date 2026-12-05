@@ -178,3 +178,15 @@ pub fn global_test_mutex_lock() -> std::sync::MutexGuard<'static, ()> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
+
+#[cfg(test)]
+extern crate self as pacsea;
+/// Deterministic privilege and package-query fixtures shared by unit tests.
+#[cfg(all(test, unix))]
+#[path = "../tests/common/privilege.rs"]
+pub(crate) mod privilege_fixture;
+
+/// Bounded commands for real-executable unit fixtures.
+#[cfg(test)]
+#[path = "../tests/common/command.rs"]
+pub(crate) mod command_fixture;

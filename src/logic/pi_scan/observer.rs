@@ -1546,24 +1546,17 @@ mod tests {
     }
 
     /// Run one isolated real Git command in `dir`, returning stdout on success.
-    fn real_git(dir: &std::path::Path, args: &[&str], stdin: Option<&[u8]>) -> Option<Vec<u8>> {
-        use std::io::Write as _;
+    fn real_git(dir: &std::path::Path, args: &[&str], stdin: Option<&[u8]>) -> Vec<u8> {
         let mut command = std::process::Command::new("git");
         command
             .current_dir(dir)
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("HOME", dir)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null());
-        let mut child = command.spawn().ok()?;
-        if let Some(bytes) = stdin {
-            child.stdin.take()?.write_all(bytes).ok()?;
-        }
-        let output = child.wait_with_output().ok()?;
-        output.status.success().then_some(output.stdout)
+            .env("HOME", dir);
+        let output = crate::command_fixture::run(&mut command, stdin.unwrap_or_default());
+        assert!(output.status.success(), "Git command failed: {args:?}");
+        output.stdout
     }
 
     /// What: Verify a capped history walk returns the oldest unseen commits, not the newest.
@@ -1578,15 +1571,12 @@ mod tests {
     /// Details:
     /// - Regression: `--max-count` applied before `--reverse`, so Git returned the newest 500
     ///   and the cursor jumped to HEAD, skipping the oldest 99 forever.
-    /// - Skips when `git` is not installed.
+    /// - Requires Git on PATH.
     #[test]
     fn unseen_history_cap_keeps_the_oldest_commits() {
         let temp = tempfile::tempdir().expect("temp repo");
         let dir = temp.path();
-        if real_git(dir, &["init", "--quiet", "--bare"], None).is_none() {
-            eprintln!("skipping: git is not available");
-            return;
-        }
+        real_git(dir, &["init", "--quiet", "--bare"], None);
         let mut stream = String::new();
         for index in 1..=600 {
             use std::fmt::Write as _;
@@ -1603,10 +1593,8 @@ mod tests {
                 index.to_string().len()
             );
         }
-        real_git(dir, &["fast-import", "--quiet"], Some(stream.as_bytes()))
-            .expect("fast-import builds the repository");
-        let listing = real_git(dir, &["rev-list", "--reverse", "refs/heads/main"], None)
-            .expect("list commits");
+        real_git(dir, &["fast-import", "--quiet"], Some(stream.as_bytes()));
+        let listing = real_git(dir, &["rev-list", "--reverse", "refs/heads/main"], None);
         let all: Vec<CommitOid> = String::from_utf8_lossy(&listing)
             .lines()
             .map(|line| CommitOid::new(line.trim()).expect("oid"))

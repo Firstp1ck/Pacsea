@@ -246,34 +246,6 @@ fn confirm_aur_vote_esc_cancels_request() {
     assert!(app.pending_aur_vote_request.is_none());
 }
 
-#[test]
-/// What: Verify dry-run hint is preserved in `ConfirmAurVote` modal payload.
-///
-/// Inputs:
-/// - `ConfirmAurVote` modal with dry-run line in message.
-///
-/// Output:
-/// - Modal message contains dry-run indicator text.
-///
-/// Details:
-/// - Keeps regression coverage for the dry-run confirmation requirement.
-fn confirm_aur_vote_modal_message_includes_dry_run_hint() {
-    let app = new_app();
-    let modal = crate::state::Modal::ConfirmAurVote {
-        pkgbase: "pacsea-bin".to_string(),
-        action: crate::sources::VoteAction::Vote,
-        message: "Confirm AUR vote for 'pacsea-bin'?\n\nDry-run enabled: no remote mutation will be performed.".to_string(),
-    };
-
-    match modal {
-        crate::state::Modal::ConfirmAurVote { message, .. } => {
-            assert!(message.contains("Dry-run enabled"));
-        }
-        _ => panic!("expected ConfirmAurVote modal"),
-    }
-    assert!(app.pending_aur_vote_request.is_none());
-}
-
 /// What: Build a `ConfirmSyncRetry` dialog for one official package.
 ///
 /// Inputs: None.

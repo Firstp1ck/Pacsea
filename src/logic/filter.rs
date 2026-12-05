@@ -139,7 +139,19 @@ mod tests {
             results_filter_show_multilib: false,
             ..Default::default()
         };
+        app.results.clone_from(&app.all_results);
+        app.selected = 1;
+        app.list_state.select(Some(1));
         apply_filters_and_sort_preserve_selection(&mut app);
+        assert_eq!(
+            app.results
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            ["core1"]
+        );
+        assert_eq!(app.selected, 0);
+        assert_eq!(app.results[app.selected].name, "core1");
         assert!(app.results.iter().all(
             |p| matches!(&p.source, Source::Official{repo, ..} if repo.eq_ignore_ascii_case("core"))
         ));

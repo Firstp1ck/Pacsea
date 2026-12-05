@@ -4,6 +4,23 @@ use super::render_header_chips;
 use crate::state::AppState;
 use crate::state::modal::{PreflightHeaderChips, RiskLevel};
 
+/// What: Load the shipped English translations for header assertions.
+///
+/// Inputs:
+/// - None.
+///
+/// Output:
+/// - An application state with English translations.
+///
+/// Details:
+/// - Uses the same locale files shipped with the application.
+fn english_app() -> AppState {
+    let mut app = AppState::default();
+    let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+    app.translations = crate::i18n::load_locale_file("en-US", &locales).expect("English locale");
+    app
+}
+
 /// What: Test `render_header_chips` with minimal data.
 ///
 /// Inputs:
@@ -43,7 +60,7 @@ fn test_render_header_chips_minimal() {
 /// - Verifies that AUR count is included in the package count chip when > 0.
 #[test]
 fn test_render_header_chips_with_aur() {
-    let app = AppState::default();
+    let app = english_app();
     let chips = PreflightHeaderChips {
         package_count: 5,
         aur_count: 2,
@@ -61,7 +78,7 @@ fn test_render_header_chips_with_aur() {
         .map(|s| s.content.as_ref())
         .collect::<String>();
     // The AUR count should be included in the package count chip
-    assert!(line_text.contains('5') || line_text.contains('2'));
+    assert!(line_text.contains("[5 (2 AUR)]"));
 }
 
 /// What: Test `render_header_chips` with positive install delta.
@@ -77,7 +94,7 @@ fn test_render_header_chips_with_aur() {
 /// - Verifies that positive install delta uses green color.
 #[test]
 fn test_render_header_chips_positive_delta() {
-    let app = AppState::default();
+    let app = english_app();
     let chips = PreflightHeaderChips {
         package_count: 1,
         aur_count: 0,
@@ -88,6 +105,11 @@ fn test_render_header_chips_positive_delta() {
     };
     let line = render_header_chips(&app, &chips, crate::state::PreflightAction::Install);
     assert_ne!(line.spans, [] as [ratatui::prelude::Span<'_>; 0]);
+    assert!(
+        line.spans
+            .iter()
+            .any(|s| s.content == "[Size: +1.0 MiB]" && s.style.fg == Some(super::theme().green))
+    );
 }
 
 /// What: Test `render_header_chips` with negative install delta.
@@ -103,7 +125,7 @@ fn test_render_header_chips_positive_delta() {
 /// - Verifies that negative install delta uses red color.
 #[test]
 fn test_render_header_chips_negative_delta() {
-    let app = AppState::default();
+    let app = english_app();
     let chips = PreflightHeaderChips {
         package_count: 1,
         aur_count: 0,
@@ -114,6 +136,11 @@ fn test_render_header_chips_negative_delta() {
     };
     let line = render_header_chips(&app, &chips, crate::state::PreflightAction::Install);
     assert_ne!(line.spans, [] as [ratatui::prelude::Span<'_>; 0]);
+    assert!(
+        line.spans
+            .iter()
+            .any(|s| s.content == "[Size: -1.0 MiB]" && s.style.fg == Some(super::theme().red))
+    );
 }
 
 /// What: Test `render_header_chips` with zero install delta.
@@ -129,7 +156,7 @@ fn test_render_header_chips_negative_delta() {
 /// - Verifies that zero install delta uses neutral color.
 #[test]
 fn test_render_header_chips_zero_delta() {
-    let app = AppState::default();
+    let app = english_app();
     let chips = PreflightHeaderChips {
         package_count: 1,
         aur_count: 0,
@@ -140,6 +167,11 @@ fn test_render_header_chips_zero_delta() {
     };
     let line = render_header_chips(&app, &chips, crate::state::PreflightAction::Install);
     assert_ne!(line.spans, [] as [ratatui::prelude::Span<'_>; 0]);
+    assert!(
+        line.spans
+            .iter()
+            .any(|s| s.content == "[Size: 0 B]" && s.style.fg == Some(super::theme().overlay1))
+    );
 }
 
 /// What: Test `render_header_chips` with different risk levels.
@@ -155,7 +187,7 @@ fn test_render_header_chips_zero_delta() {
 /// - Verifies that different risk levels render with correct color coding.
 #[test]
 fn test_render_header_chips_risk_levels() {
-    let app = AppState::default();
+    let app = english_app();
 
     // Test Low risk
     let chips_low = PreflightHeaderChips {
@@ -168,6 +200,12 @@ fn test_render_header_chips_risk_levels() {
     };
     let line_low = render_header_chips(&app, &chips_low, crate::state::PreflightAction::Install);
     assert_ne!(line_low.spans, [] as [ratatui::prelude::Span<'_>; 0]);
+    assert!(
+        line_low
+            .spans
+            .iter()
+            .any(|s| s.content == "[Risk: Low (1)]" && s.style.fg == Some(super::theme().green))
+    );
 
     // Test Medium risk
     let chips_medium = PreflightHeaderChips {
@@ -181,6 +219,7 @@ fn test_render_header_chips_risk_levels() {
     let line_medium =
         render_header_chips(&app, &chips_medium, crate::state::PreflightAction::Install);
     assert_ne!(line_medium.spans, [] as [ratatui::prelude::Span<'_>; 0]);
+    assert!(line_medium.spans.iter().any(|s| s.content == "[Risk: Medium (5)]" && s.style.fg == Some(super::theme().yellow)));
 
     // Test High risk
     let chips_high = PreflightHeaderChips {
@@ -193,6 +232,12 @@ fn test_render_header_chips_risk_levels() {
     };
     let line_high = render_header_chips(&app, &chips_high, crate::state::PreflightAction::Install);
     assert_ne!(line_high.spans, [] as [ratatui::prelude::Span<'_>; 0]);
+    assert!(
+        line_high
+            .spans
+            .iter()
+            .any(|s| s.content == "[Risk: High (10)]" && s.style.fg == Some(super::theme().red))
+    );
 }
 
 /// What: A removal shows no download chip; an install does.

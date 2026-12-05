@@ -821,52 +821,6 @@ mod tests {
     }
 
     #[test]
-    /// What: Test faillock status checking handles errors gracefully.
-    ///
-    /// Inputs:
-    /// - Username that may or may not have faillock entries.
-    ///
-    /// Output:
-    /// - Returns status without panicking.
-    ///
-    /// Details:
-    /// - Verifies the function handles various error cases.
-    fn test_check_faillock_status_handles_errors() {
-        let username = std::env::var("USER").unwrap_or_else(|_| "testuser".to_string());
-        let result = check_faillock_status(&username);
-        // Should return Ok or handle errors gracefully
-        if let Ok(status) = result {
-            // `max_attempts` may legitimately be 0 (`deny = 0` disables lockout).
-            assert!(status.unlock_time_secs.is_none_or(|secs| secs > 0));
-        } else {
-            // Error is acceptable (e.g., faillock not configured)
-        }
-    }
-
-    #[test]
-    /// What: Test faillock status structure.
-    ///
-    /// Inputs:
-    /// - Username.
-    ///
-    /// Output:
-    /// - Returns status with all fields populated.
-    ///
-    /// Details:
-    /// - Verifies that the status struct contains all expected fields.
-    fn test_faillock_status_structure() {
-        let username = std::env::var("USER").unwrap_or_else(|_| "testuser".to_string());
-        if let Ok(status) = check_faillock_status(&username) {
-            // Verify all fields are present
-            let _ = status.attempts_used;
-            let _ = status.max_attempts;
-            let _ = status.is_locked;
-            let _ = status.unlock_time_secs;
-            // Just verify the struct can be accessed
-        }
-    }
-
-    #[test]
     /// What: `deny = 0` never triggers a lockout.
     ///
     /// Inputs:

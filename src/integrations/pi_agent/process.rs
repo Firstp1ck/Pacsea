@@ -1165,40 +1165,63 @@ mod tests {
         assert_eq!(default_shutdown_deadline().as_secs(), 10);
     }
 
+    /// Owns teardown of a fixture process group on success and assertion failure.
+    #[cfg(unix)]
+    struct ProcessFixture(super::PiProcess);
+
+    #[cfg(unix)]
+    impl Drop for ProcessFixture {
+        fn drop(&mut self) {
+            let _ = self
+                .0
+                .terminate_group(std::time::Duration::ZERO, std::time::Duration::from_secs(1));
+        }
+    }
+
     /// Verify a forked child that ignores SIGTERM is still group-killed and reaped.
     #[test]
     #[cfg(unix)]
     fn stubborn_process_group_is_killed_and_reaped() {
-        use super::{PiProcess, TerminationOutcome};
+        use std::io::{BufRead as _, Read as _};
         use std::os::unix::process::CommandExt as _;
         use std::process::Stdio;
         use std::time::{Duration, Instant};
 
-        let Ok(shell) = which::which("sh") else {
-            eprintln!("skipping: no POSIX shell available");
-            return;
-        };
-        // Leader ignores TERM and forks a grandchild that also ignores TERM. Only a
-        // process-group KILL can stop the pair.
+        let shell = which::which("sh").expect("POSIX shell required by process fixture");
         let mut command = Command::new(shell);
-        command
-            .arg("-c")
-            .arg("trap '' TERM; (trap '' TERM; while :; do sleep 1; done) & while :; do sleep 1; done")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        command.arg("-c")
+            .arg("trap '' TERM; (trap '' TERM; printf 'READY\\n'; n=0; while [ \"$n\" -lt 15 ]; do sleep 1; n=$((n + 1)); done) & while :; do sleep 1; done")
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
         command.process_group(0);
-        let child = command.spawn().expect("stubborn child must start");
-        let mut process = PiProcess {
+        let mut child = command.spawn().expect("stubborn child must start");
+        let stdout = child.stdout.take().expect("descendant output pipe");
+        let mut fixture = ProcessFixture(super::PiProcess {
             child,
             extension_sha256: embedded_extension_sha256(),
             tool_contract_version: super::TOOL_CONTRACT_VERSION,
-        };
+        });
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (eof_tx, eof_rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut reader = std::io::BufReader::new(stdout);
+            let mut line = String::new();
+            let ready = reader.read_line(&mut line).is_ok() && line == "READY\n";
+            let _ = ready_tx.send(ready);
+            let mut sink = Vec::new();
+            let ended = reader.read_to_end(&mut sink).is_ok();
+            let _ = eof_tx.send(ended);
+        });
+        assert!(
+            ready_rx
+                .recv_timeout(Duration::from_secs(3))
+                .expect("descendant ready")
+        );
         let mut rpc = Vec::new();
         let mut correlator = crate::pi_agent::protocol::CommandCorrelator::new();
         correlator.issue("prompt").expect("pending prompt");
         let started = Instant::now();
-        let outcome = process
+        let outcome = fixture
+            .0
             .abort_and_terminate(
                 &mut rpc,
                 &mut correlator,
@@ -1206,7 +1229,16 @@ mod tests {
                 Duration::from_secs(5),
             )
             .expect("RPC abort and group teardown must succeed");
-        assert_eq!(outcome, TerminationOutcome::Killed);
+        let reached_eof = eof_rx.recv_timeout(Duration::from_secs(3)).unwrap_or(false);
+        let reaped = fixture.0.child.try_wait().expect("reaped").is_some();
+        drop(fixture);
+        reader.join().expect("descendant pipe reader");
+        assert!(
+            reached_eof,
+            "live descendant kept stdout open after teardown"
+        );
+        assert!(reaped, "the child must already be reaped");
+        assert_eq!(outcome, super::TerminationOutcome::Killed);
         assert_eq!(correlator.pending_len(), 0);
         let records: Vec<_> = rpc
             .split(|byte| *byte == b'\n')
@@ -1219,10 +1251,6 @@ mod tests {
         assert_eq!(records[0]["type"], "abort_retry");
         assert_eq!(records[1]["type"], "abort");
         assert!(started.elapsed() < Duration::from_secs(5));
-        assert!(
-            process.child.try_wait().expect("reaped").is_some(),
-            "the child must already be reaped"
-        );
     }
 
     /// What: Verify a group member outliving its leader is killed so pipe readers finish.
@@ -1245,10 +1273,7 @@ mod tests {
         use std::process::Stdio;
         use std::time::Duration;
 
-        let Ok(shell) = which::which("sh") else {
-            eprintln!("skipping: no POSIX shell available");
-            return;
-        };
+        let shell = which::which("sh").expect("POSIX shell required by process fixture");
         let mut command = Command::new(shell);
         command
             .arg("-c")
@@ -1295,10 +1320,7 @@ mod tests {
         use std::process::Stdio;
         use std::time::Duration;
 
-        let Ok(shell) = which::which("sh") else {
-            eprintln!("skipping: no POSIX shell available");
-            return;
-        };
+        let shell = which::which("sh").expect("POSIX shell required by process fixture");
         let mut command = Command::new(shell);
         command
             .arg("-c")

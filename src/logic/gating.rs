@@ -134,9 +134,14 @@ mod tests {
         };
         set_allowed_only_selected(&app);
         assert!(is_allowed("b"));
-        assert!(!is_allowed("a") || !is_allowed("c") || !is_allowed("d"));
+        assert!(!is_allowed("a"));
+        assert!(!is_allowed("c"));
+        assert!(!is_allowed("d"));
 
         set_allowed_ring(&app, 1);
-        assert!(is_allowed("a") || is_allowed("c"));
+        assert!(is_allowed("a"));
+        assert!(is_allowed("b"));
+        assert!(is_allowed("c"));
+        assert!(!is_allowed("d"));
     }
 }

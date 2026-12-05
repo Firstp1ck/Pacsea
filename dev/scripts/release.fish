@@ -25,6 +25,13 @@
 #   4. Build; tag push triggers the GitHub Release workflow (no local gh release create)
 #   5. AUR publishing
 
+# Use one implementation for unattended release decisions in both shells.
+for argument in $argv
+    if contains -- $argument --yes -y --non-interactive
+        exec bash (dirname (status filename))/release.sh $argv
+    end
+end
+
 # ============================================================================
 # Configuration
 # ============================================================================

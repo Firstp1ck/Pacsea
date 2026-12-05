@@ -332,8 +332,11 @@ mod tests {
         })
         .expect("Failed to render recent pane with pane find");
 
-        // Should render without panic with pane find in title
         assert!(app.recent_rect.is_some());
+        let title: String = (0..100)
+            .map(|x| term.backend().buffer()[(x, 0)].symbol())
+            .collect();
+        assert!(title.contains("/test"), "title: {title}");
     }
 
     /// What: Verify recent pane does not display pane find when unfocused.
@@ -362,7 +365,10 @@ mod tests {
         })
         .expect("Failed to render unfocused recent pane");
 
-        // Should render without pane find in title
         assert!(app.recent_rect.is_some());
+        let title: String = (0..100)
+            .map(|x| term.backend().buffer()[(x, 0)].symbol())
+            .collect();
+        assert!(!title.contains("/test"), "title: {title}");
     }
 }

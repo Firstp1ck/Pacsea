@@ -456,16 +456,21 @@ fn install_clear_list() {
     ];
     app.install_state.select(Some(1));
 
-    // Simulate clear key (using 'c' as example, actual key depends on keymap)
-    // For this test, we'll directly test the clear functionality
-    app.install_list.clear();
-    app.install_state.select(None);
-    app.install_dirty = true;
-    app.install_list_deps.clear();
-    app.install_list_files.clear();
-    app.deps_resolving = false;
-    app.files_resolving = false;
-
+    app.install_list_names = ["rg", "fd", "bat"].into_iter().map(str::to_owned).collect();
+    app.deps_resolving = true;
+    let chord = app.keymap.install_clear[0];
+    let (dtx, _) = mpsc::unbounded_channel();
+    let (ptx, _) = mpsc::unbounded_channel();
+    let (atx, _) = mpsc::unbounded_channel();
+    handle_install_key(
+        KeyEvent::new(chord.code, chord.mods),
+        &mut app,
+        &dtx,
+        &ptx,
+        &atx,
+    );
+    assert!(app.install_list_names.is_empty());
+    assert!(!app.deps_resolving);
     assert!(app.install_list.is_empty());
     assert_eq!(app.install_state.selected(), None);
     assert!(app.install_dirty);

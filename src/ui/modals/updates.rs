@@ -1093,7 +1093,7 @@ mod tests {
                     &mut app,
                     area,
                     &entries,
-                    &[99],
+                    &[],
                     0,
                     0,
                     true,
@@ -1113,10 +1113,8 @@ mod tests {
             all_text.push('\n');
         }
 
-        assert!(
-            all_text.contains("No updates match filter")
-                || all_text.contains("No updates available")
-        );
+        assert!(all_text.contains("No updates match filter"));
+        assert!(!all_text.contains("No updates available"));
     }
 
     #[test]
@@ -1163,12 +1161,31 @@ mod tests {
     #[test]
     /// What: Ensure official packages render with yay-like `extra/` prefix when present.
     fn updates_source_prefix_uses_extra_for_known_official_packages() {
-        if crate::index::find_package_by_name("ripgrep").is_none() {
-            return;
+        /// Restores the process-wide index even when an assertion fails.
+        struct RestoreIndex(crate::index::OfficialIndex);
+        impl Drop for RestoreIndex {
+            fn drop(&mut self) {
+                *crate::index::idx().write().expect("restore index") = std::mem::take(&mut self.0);
+            }
+        }
+        let _lock = crate::global_test_mutex_lock();
+        let _restore = RestoreIndex(std::mem::take(
+            &mut *crate::index::idx().write().expect("index"),
+        ));
+        {
+            let mut index = crate::index::idx().write().expect("index fixture");
+            index.pkgs.push(crate::index::OfficialPkg {
+                name: "fixture-official".into(),
+                repo: "extra".into(),
+                arch: "x86_64".into(),
+                version: "1.0".into(),
+                description: "Fixture".into(),
+            });
+            index.rebuild_name_index();
         }
         let app = AppState::default();
         let th = theme();
-        let (label, color) = determine_updates_repo_label_and_color("ripgrep", &app, &th);
+        let (label, color) = determine_updates_repo_label_and_color("fixture-official", &app, &th);
         assert_eq!(label, "extra");
         assert_eq!(color, th.green);
     }

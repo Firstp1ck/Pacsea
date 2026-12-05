@@ -415,6 +415,7 @@ mod tests {
             orphaned: false,
         });
         app.install_state.select(Some(0));
+        app.focus = crate::state::Focus::Install;
 
         term.draw(|f| {
             let area = f.area();
@@ -422,8 +423,13 @@ mod tests {
         })
         .expect("Failed to render install pane with selection");
 
-        // Should render without panic with selection
         assert!(app.install_rect.is_some());
+        let th = theme();
+        let buffer = term.backend().buffer();
+        assert_eq!(buffer[(1, 1)].symbol(), "▶");
+        assert_eq!(buffer[(1, 1)].fg, th.text);
+        assert_eq!(buffer[(1, 1)].bg, th.surface2);
+        assert_eq!(buffer[(1, 2)].bg, th.base);
     }
 
     /// What: Verify install list renders differently when focused vs unfocused.
@@ -451,6 +457,7 @@ mod tests {
         })
         .expect("Failed to render unfocused install pane");
         let unfocused_import_rect = app.install_import_rect;
+        assert_eq!(term.backend().buffer()[(0, 0)].fg, theme().surface1);
 
         // Render focused
         app.focus = crate::state::Focus::Install;
@@ -460,6 +467,7 @@ mod tests {
         })
         .expect("Failed to render focused install pane");
         let focused_import_rect = app.install_import_rect;
+        assert_eq!(term.backend().buffer()[(0, 0)].fg, theme().mauve);
 
         // Rects should be the same position, but styling differs
         assert_eq!(unfocused_import_rect, focused_import_rect);

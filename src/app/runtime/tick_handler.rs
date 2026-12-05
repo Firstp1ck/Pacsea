@@ -1297,21 +1297,66 @@ mod tests {
         AppState::default()
     }
 
+    /// Populate all persisted cache types with distinguishable nondefault metadata.
+    fn seed_cache_payloads(app: &mut AppState) {
+        use crate::state::modal::{
+            DependencyInfo, DependencySource, DependencyStatus, PackageFileInfo, ServiceImpact,
+            ServiceRestartDecision,
+        };
+        app.install_list = vec![pkg("cache-target")];
+        app.install_list_deps = vec![DependencyInfo {
+            name: "cache-dependency".into(),
+            version: "2.0".into(),
+            status: DependencyStatus::ToInstall,
+            source: DependencySource::Aur,
+            required_by: vec!["cache-target".into()],
+            depends_on: Vec::new(),
+            is_core: false,
+            is_system: false,
+        }];
+        app.install_list_files = vec![PackageFileInfo {
+            name: "cache-target".into(),
+            files: Vec::new(),
+            total_count: 7,
+            new_count: 4,
+            changed_count: 3,
+            removed_count: 0,
+            config_count: 2,
+            pacnew_candidates: 1,
+            pacsave_candidates: 0,
+        }];
+        app.install_list_services = vec![ServiceImpact {
+            unit_name: "cache.service".into(),
+            providers: vec!["cache-target".into()],
+            is_active: true,
+            needs_restart: true,
+            recommended_decision: ServiceRestartDecision::Restart,
+            restart_decision: ServiceRestartDecision::Restart,
+        }];
+        app.install_list_sandbox = vec![crate::logic::sandbox::SandboxInfo {
+            package_name: "cache-target".into(),
+            depends: vec![crate::logic::sandbox::DependencyDelta {
+                name: "cache-dependency>=2".into(),
+                is_installed: true,
+                installed_version: Some("2.0".into()),
+                version_satisfied: true,
+            }],
+            makedepends: Vec::new(),
+            checkdepends: Vec::new(),
+            optdepends: Vec::new(),
+        }];
+    }
+
     #[test]
-    /// What: Verify that `handle_tick` flushes caches when called.
-    ///
-    /// Inputs:
-    /// - `AppState` with `cache_dirty` = true
-    /// - Channel senders
-    ///
-    /// Output:
-    /// - Cache dirty flags may be checked (actual flushing depends on debounce logic)
-    ///
-    /// Details:
-    /// - Tests that tick handler processes cache flushing
+    /// Verify a tick persists dirty caches and clears their flags.
     fn handle_tick_processes_cache_flushing() {
         let mut app = new_app();
-        app.cache_dirty = true;
+        seed_cache_payloads(&mut app);
+        let dir = tempfile::tempdir().expect("temporary cache directory");
+        app.deps_cache_path = dir.path().join("deps.json");
+        app.files_cache_path = dir.path().join("files.json");
+        app.services_cache_path = dir.path().join("services.json");
+        app.sandbox_cache_path = dir.path().join("sandbox.json");
         app.deps_cache_dirty = true;
         app.files_cache_dirty = true;
         app.services_cache_dirty = true;
@@ -1332,7 +1377,6 @@ mod tests {
         let (post_summary_req_tx, _post_summary_req_rx) = mpsc::unbounded_channel();
         let (news_content_req_tx, _news_content_req_rx) = mpsc::unbounded_channel();
 
-        // Should not panic
         handle_tick(
             &mut app,
             &query_tx,
@@ -1349,6 +1393,41 @@ mod tests {
             &executor_req_tx,
             &post_summary_req_tx,
             &news_content_req_tx,
+        );
+        let deps: crate::app::deps_cache::DependencyCache =
+            serde_json::from_slice(&std::fs::read(&app.deps_cache_path).expect("deps cache"))
+                .expect("valid deps cache");
+        let files: crate::app::files_cache::FileCache =
+            serde_json::from_slice(&std::fs::read(&app.files_cache_path).expect("files cache"))
+                .expect("valid files cache");
+        let services: crate::app::services_cache::ServiceCache = serde_json::from_slice(
+            &std::fs::read(&app.services_cache_path).expect("services cache"),
+        )
+        .expect("valid services cache");
+        let sandbox: crate::app::sandbox_cache::SandboxCache =
+            serde_json::from_slice(&std::fs::read(&app.sandbox_cache_path).expect("sandbox cache"))
+                .expect("valid sandbox cache");
+        assert_eq!(deps.dependencies[0].name, "cache-dependency");
+        assert_eq!(deps.install_list_signature, ["cache-target"]);
+        assert_eq!(files.files[0].total_count, 7);
+        assert_eq!(files.files[0].pacnew_candidates, 1);
+        assert_eq!(services.services[0].unit_name, "cache.service");
+        assert!(services.services[0].needs_restart);
+        assert_eq!(
+            sandbox.sandbox_info[0].depends[0].name,
+            "cache-dependency>=2"
+        );
+        assert_eq!(
+            sandbox.sandbox_info[0].depends[0]
+                .installed_version
+                .as_deref(),
+            Some("2.0")
+        );
+        assert!(
+            !app.deps_cache_dirty
+                && !app.files_cache_dirty
+                && !app.services_cache_dirty
+                && !app.sandbox_cache_dirty
         );
     }
 

@@ -479,6 +479,8 @@ mod tests {
         base: std::path::PathBuf,
         /// Home-resolution flag restored on drop.
         orig_home_config: bool,
+        /// Explicitly displaced config root restored on drop.
+        original_override: Option<std::path::PathBuf>,
     }
 
     impl HomeTestGuard {
@@ -497,6 +499,8 @@ mod tests {
             let orig_xdg = std::env::var_os("XDG_CONFIG_HOME");
             let _ = std::fs::create_dir_all(&base);
             let orig_home_config = crate::theme::home_config_enabled();
+            let original_override = crate::theme::config_dir_override();
+            crate::theme::set_config_dir_override(None);
             unsafe {
                 std::env::set_var("HOME", base.display().to_string());
                 std::env::remove_var("XDG_CONFIG_HOME");
@@ -507,12 +511,14 @@ mod tests {
                 orig_xdg,
                 base,
                 orig_home_config,
+                original_override,
             }
         }
     }
 
     impl Drop for HomeTestGuard {
         fn drop(&mut self) {
+            crate::theme::set_config_dir_override(self.original_override.take());
             crate::theme::set_home_config_enabled(self.orig_home_config);
             unsafe {
                 if let Some(v) = self.orig_home.as_ref() {

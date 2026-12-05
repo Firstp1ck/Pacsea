@@ -191,10 +191,16 @@ impl AddressResolver for LoopbackResolver {
 }
 
 /// Verifier that always reports a failed signature.
-struct FailingVerifier;
+struct FailingVerifier {
+    /// Number of actual detached signature verification requests.
+    calls: usize,
+}
 
 impl SignatureVerifier for FailingVerifier {
-    fn verify(&mut self, _request: &SignatureRequest<'_>) -> SignatureStatus {
+    fn verify(&mut self, request: &SignatureRequest<'_>) -> SignatureStatus {
+        self.calls += 1;
+        assert_eq!(request.data, b"body");
+        assert_eq!(request.signature, b"detached signature");
         SignatureStatus::Failed
     }
 }
@@ -456,12 +462,27 @@ fn ws8_failed_signature_fails_the_source() {
     let payload = b"body".to_vec();
     let digest = hex(&Sha256::digest(&payload));
     let srcinfo = format!(
-        "pkgbase = demo\npkgname = demo\nsource = https://example.com/demo.tar\nsha256sums = {digest}\nvalidpgpkeys = {}\n",
+        "pkgbase = demo\npkgname = demo\nsource = https://example.com/demo.bin\nsource = https://example.com/demo.bin.sig\nsha256sums = {digest}\nsha256sums = SKIP\nvalidpgpkeys = {}\n",
         "A".repeat(40)
     );
     let recipe = tar_bytes(&[(".SRCINFO", srcinfo.as_bytes())]);
     let mut git = FakeGit::with_recipe(recipe);
-    let mut http = FakeHttp::single(payload);
+    let mut http = FakeHttp {
+        scripted: VecDeque::from([
+            HttpResponse {
+                status: 200,
+                location: None,
+                body: b"detached signature".to_vec(),
+            },
+            HttpResponse {
+                status: 200,
+                location: None,
+                body: payload,
+            },
+        ]),
+        seen: Vec::new(),
+    };
+    let mut verifier = FailingVerifier { calls: 0 };
 
     let outcome = acquire_package(
         &request("scan-signature", false),
@@ -470,15 +491,27 @@ fn ws8_failed_signature_fails_the_source() {
         &mut http,
         &mut PublicResolver,
         &mut git,
-        &mut FailingVerifier,
+        &mut verifier,
     )
     .expect("acquisition completes");
 
-    // No detached signature body is declared for this source, so the isolated verifier is
-    // not consulted and the strong checksum alone decides completeness.
+    assert_eq!(verifier.calls, 1);
+    assert_eq!(outcome.status, AcquisitionStatus::Failed);
+    assert_eq!(
+        outcome.provenance.sources[0].status,
+        AcquisitionStatus::Failed
+    );
     assert_eq!(
         outcome.provenance.sources[0].signature,
-        SignatureStatus::NotRequired
+        SignatureStatus::Failed
+    );
+    assert!(
+        !outcome
+            .source_manifest
+            .entries
+            .iter()
+            .any(|entry| entry.relative_path.ends_with("demo.bin")),
+        "failed payload must not be materialized"
     );
 }
 

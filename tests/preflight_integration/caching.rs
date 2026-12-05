@@ -262,46 +262,9 @@ fn verify_initial_state(app: &crate_root::state::AppState) {
     assert!(sandbox_info.is_empty(), "Sandbox should be empty initially");
 }
 
-/// Helper: Get item names from packages
-fn get_item_names(items: &[crate_root::state::PackageItem]) -> std::collections::HashSet<String> {
-    items.iter().map(|i| i.name.clone()).collect()
-}
-
 /// Helper: Test and verify Deps tab
 fn test_deps_tab(app: &mut crate_root::state::AppState) {
-    // Switch to Deps tab and sync data
-    let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        dependency_info,
-        dep_selected,
-        ..
-    } = &mut app.modal
-    else {
-        panic!("Expected Preflight modal");
-    };
-
-    *tab = crate_root::state::PreflightTab::Deps;
-
-    // Simulate sync_dependencies logic
-    if matches!(*action, crate_root::state::PreflightAction::Install) {
-        let item_names = get_item_names(items);
-        let filtered: Vec<_> = app
-            .install_list_deps
-            .iter()
-            .filter(|dep| {
-                dep.required_by
-                    .iter()
-                    .any(|req_by| item_names.contains(req_by))
-            })
-            .cloned()
-            .collect();
-        if !filtered.is_empty() {
-            *dependency_info = filtered;
-            *dep_selected = 0;
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Deps);
 
     // Verify dependencies are loaded
     let crate_root::state::Modal::Preflight {
@@ -350,32 +313,7 @@ fn test_deps_tab(app: &mut crate_root::state::AppState) {
 
 /// Helper: Test and verify Files tab
 fn test_files_tab(app: &mut crate_root::state::AppState) {
-    // Switch to Files tab and sync data
-    let crate_root::state::Modal::Preflight {
-        items,
-        tab,
-        file_info,
-        file_selected,
-        ..
-    } = &mut app.modal
-    else {
-        panic!("Expected Preflight modal");
-    };
-
-    *tab = crate_root::state::PreflightTab::Files;
-
-    // Simulate sync_files logic
-    let item_names = get_item_names(items);
-    let cached_files: Vec<_> = app
-        .install_list_files
-        .iter()
-        .filter(|file_info| item_names.contains(&file_info.name))
-        .cloned()
-        .collect();
-    if !cached_files.is_empty() {
-        *file_info = cached_files;
-        *file_selected = 0;
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Files);
 
     // Verify files are loaded
     let crate_root::state::Modal::Preflight {
@@ -394,7 +332,17 @@ fn test_files_tab(app: &mut crate_root::state::AppState) {
         "Should be on Files tab"
     );
     assert!(!file_info.is_empty(), "Files should be loaded");
-    assert_eq!(file_info.len(), 2, "Should have 2 file entries");
+    assert_eq!(
+        file_info.len(),
+        3,
+        "Cached rows and an unresolved package are visible"
+    );
+    let unresolved = file_info
+        .iter()
+        .find(|row| row.name == "test-aur-package")
+        .expect("unresolved AUR package");
+    assert!(unresolved.files.is_empty());
+    assert_eq!(unresolved.total_count, 0);
 
     // Verify file data
     let pkg1_files = file_info
@@ -419,37 +367,7 @@ fn test_files_tab(app: &mut crate_root::state::AppState) {
 
 /// Helper: Test and verify Services tab
 fn test_services_tab(app: &mut crate_root::state::AppState) {
-    // Switch to Services tab and sync data
-    let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        service_info,
-        service_selected,
-        services_loaded,
-        ..
-    } = &mut app.modal
-    else {
-        panic!("Expected Preflight modal");
-    };
-
-    *tab = crate_root::state::PreflightTab::Services;
-
-    // Simulate sync_services logic
-    if matches!(*action, crate_root::state::PreflightAction::Install) {
-        let item_names = get_item_names(items);
-        let cached_services: Vec<_> = app
-            .install_list_services
-            .iter()
-            .filter(|s| s.providers.iter().any(|p| item_names.contains(p)))
-            .cloned()
-            .collect();
-        if !cached_services.is_empty() {
-            *service_info = cached_services;
-            *services_loaded = true;
-            *service_selected = 0;
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Services);
 
     // Verify services are loaded
     let crate_root::state::Modal::Preflight {
@@ -499,37 +417,7 @@ fn test_services_tab(app: &mut crate_root::state::AppState) {
 
 /// Helper: Test and verify Sandbox tab
 fn test_sandbox_tab(app: &mut crate_root::state::AppState) {
-    // Switch to Sandbox tab and sync data
-    let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        sandbox_info,
-        sandbox_loaded,
-        sandbox_selected,
-        ..
-    } = &mut app.modal
-    else {
-        panic!("Expected Preflight modal");
-    };
-
-    *tab = crate_root::state::PreflightTab::Sandbox;
-
-    // Simulate sync_sandbox logic
-    if matches!(*action, crate_root::state::PreflightAction::Install) {
-        let item_names = get_item_names(items);
-        let cached_sandbox: Vec<_> = app
-            .install_list_sandbox
-            .iter()
-            .filter(|s| item_names.contains(&s.package_name))
-            .cloned()
-            .collect();
-        if !cached_sandbox.is_empty() {
-            *sandbox_info = cached_sandbox;
-            *sandbox_loaded = true;
-            *sandbox_selected = 0;
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Sandbox);
 
     // Verify sandbox info is loaded
     let crate_root::state::Modal::Preflight {
@@ -634,10 +522,6 @@ fn verify_data_persistence(app: &mut crate_root::state::AppState) {
 /// - Verifies that all tabs correctly sync data from cache to modal state
 /// - Ensures UI can display the cached data correctly
 fn preflight_loads_cached_data_when_packages_already_in_install_list() {
-    unsafe {
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
-
     let mut app = crate_root::state::AppState::default();
     let test_packages = create_test_packages();
 

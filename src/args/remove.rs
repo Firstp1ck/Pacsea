@@ -38,6 +38,7 @@ fn check_config_directories(package_name: &str, home: &str) -> Vec<std::path::Pa
 ///
 /// Inputs:
 /// - `packages`: Vector of package names (comma-separated or space-separated).
+/// - `dry_run`: Preview removal without prompting or running commands.
 ///
 /// Output:
 /// - Exits the process with the command's exit code or 1 on error.
@@ -45,7 +46,7 @@ fn check_config_directories(package_name: &str, home: &str) -> Vec<std::path::Pa
 /// Details:
 /// - Parses package names (handles comma-separated and space-separated).
 /// - Delegates to [`remove_packages`] for confirmation and execution.
-pub fn handle_remove(packages: &[String]) -> ! {
+pub fn handle_remove(packages: &[String], dry_run: bool) -> ! {
     tracing::info!(packages = ?packages, "Remove mode requested from CLI");
 
     let package_names = utils::parse_package_names(packages);
@@ -55,13 +56,14 @@ pub fn handle_remove(packages: &[String]) -> ! {
         std::process::exit(1);
     }
 
-    remove_packages(&package_names)
+    remove_packages(&package_names, dry_run)
 }
 
 /// What: Handle command-line remove-from-file mode by removing packages listed in a file.
 ///
 /// Inputs:
 /// - `file_path`: Path to a file containing package names (one per line).
+/// - `dry_run`: Preview removal after parsing without running commands.
 ///
 /// Output:
 /// - Exits the process with the command's exit code or 1 on error.
@@ -70,7 +72,7 @@ pub fn handle_remove(packages: &[String]) -> ! {
 /// - Reads package names from file (one per line); ignores empty lines,
 ///   `#` comments, and lines containing spaces (parity with `-I`).
 /// - Delegates to [`remove_packages`] for confirmation and execution.
-pub fn handle_remove_from_file(file_path: &str) -> ! {
+pub fn handle_remove_from_file(file_path: &str, dry_run: bool) -> ! {
     tracing::info!(file = %file_path, "Remove from file requested from CLI");
 
     let package_names = utils::read_packages_from_file(file_path);
@@ -89,13 +91,14 @@ pub fn handle_remove_from_file(file_path: &str) -> ! {
         "Read packages from file"
     );
 
-    remove_packages(&package_names)
+    remove_packages(&package_names, dry_run)
 }
 
 /// What: Confirm and remove the given packages via pacman, then exit.
 ///
 /// Inputs:
 /// - `package_names`: Already-parsed package names to remove (non-empty).
+/// - `dry_run`: Print the intended command and exit before guardrails or confirmation.
 ///
 /// Output:
 /// - Exits the process with the command's exit code or 1 on error.
@@ -107,8 +110,18 @@ pub fn handle_remove_from_file(file_path: &str) -> ! {
 /// - After removal, checks for config directories in `$HOME/PACKAGE_NAME` and `$HOME/.config/PACKAGE_NAME`.
 /// - Shows found config directories in a list.
 /// - Exits immediately after removal (doesn't launch TUI).
-fn remove_packages(package_names: &[String]) -> ! {
+fn remove_packages(package_names: &[String], dry_run: bool) -> ! {
     use std::process::Command;
+
+    if dry_run {
+        let tool = crate::args::definition::dry_run_privilege_label();
+        println!("[DRY RUN] No packages will be removed and no commands will be executed.");
+        println!(
+            "[DRY RUN] Would run: {tool} pacman -Rns {}",
+            package_names.join(" ")
+        );
+        std::process::exit(0);
+    }
 
     // Guardrails: db lock aborts before prompting
     guardrails::enforce(GuardrailOperation::Remove);

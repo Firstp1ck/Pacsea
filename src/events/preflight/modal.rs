@@ -627,8 +627,8 @@ mod tests {
         }];
 
         // Create a temporary cache file
-        let temp_dir = std::env::temp_dir();
-        let cache_path = temp_dir.join("test_services_cache.json");
+        let temp_dir = tempfile::tempdir().expect("private services cache");
+        let cache_path = temp_dir.path().join("test_services_cache.json");
         let signature = crate::app::services_cache::compute_signature(&items);
         crate::app::services_cache::save_cache(&cache_path, &signature, &app.install_list_services);
         app.services_cache_path = cache_path.clone();
@@ -736,8 +736,8 @@ mod tests {
         }];
 
         // Create a temporary cache file (from Install action)
-        let temp_dir = std::env::temp_dir();
-        let cache_path = temp_dir.join("test_services_cache_remove.json");
+        let temp_dir = tempfile::tempdir().expect("private services cache");
+        let cache_path = temp_dir.path().join("test_services_cache_remove.json");
         let signature = crate::app::services_cache::compute_signature(&items);
         crate::app::services_cache::save_cache(&cache_path, &signature, &app.install_list_services);
         app.services_cache_path = cache_path.clone();

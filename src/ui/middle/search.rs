@@ -352,9 +352,10 @@ mod tests {
         })
         .expect("Failed to render search pane");
 
-        // Cursor position is set by set_cursor_position - verify rendering succeeded
-        // TestBackend doesn't expose cursor position directly, but rendering
-        // completing without panic verifies the function works correctly
+        assert_eq!(
+            term.get_cursor_position().expect("cursor position"),
+            ratatui::layout::Position::new(6, 1)
+        );
     }
 
     /// What: Verify search input renders without selection highlighting when not in normal mode.
@@ -385,7 +386,12 @@ mod tests {
         })
         .expect("Failed to render search pane without selection");
 
-        // Should render without panic even with selection anchor set but not in normal mode
+        let th = theme();
+        for x in 3..7 {
+            let cell = &term.backend().buffer()[(x, 1)];
+            assert_eq!(cell.bg, th.base);
+            assert_eq!(cell.fg, th.text);
+        }
     }
 
     /// What: Verify search input renders with text selection highlighting in normal mode.
@@ -416,7 +422,16 @@ mod tests {
         })
         .expect("Failed to render search pane with selection");
 
-        // Should render with selection highlighting
+        let th = theme();
+        let buffer = term.backend().buffer();
+        for x in 4..6 {
+            let cell = &buffer[(x, 1)];
+            assert_eq!(cell.bg, th.lavender);
+            assert_eq!(cell.fg, th.crust);
+            assert!(cell.modifier.contains(ratatui::style::Modifier::BOLD));
+        }
+        assert_eq!(buffer[(3, 1)].bg, th.base);
+        assert_eq!(buffer[(6, 1)].bg, th.base);
     }
 
     /// What: Verify search input renders correctly when not focused.
@@ -445,7 +460,13 @@ mod tests {
         })
         .expect("Failed to render unfocused search pane");
 
-        // Should render without panic with unfocused styling
+        let th = theme();
+        assert_eq!(term.backend().buffer()[(3, 1)].fg, th.subtext0);
+        assert_eq!(term.backend().buffer()[(0, 0)].fg, th.surface1);
+        assert_eq!(
+            term.get_cursor_position().expect("cursor position"),
+            ratatui::layout::Position::new(7, 1)
+        );
     }
 
     /// What: Verify cursor position calculation handles empty input correctly.

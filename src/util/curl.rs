@@ -144,7 +144,7 @@ pub fn curl_binary_path() -> &'static str {
 /// Details:
 /// - Prevents potential secret leakage in logs (API keys, tokens in query strings)
 /// - Returns original URL if no query parameters are present
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 fn redact_url_for_logging(url: &str) -> String {
     url.find('?').map_or_else(
         || url.to_string(),
@@ -793,17 +793,9 @@ mod tests {
 
     #[test]
     fn test_redact_url_for_logging_with_query_params() {
-        // This test is only compiled on Windows, but we can still test the logic
-        fn redact_url(url: &str) -> String {
-            url.find('?').map_or_else(
-                || url.to_string(),
-                |query_start| format!("{}?[REDACTED]", &url[..query_start]),
-            )
-        }
-
         // URL with query parameters should be redacted
         let url_with_params = "https://api.example.com/search?apikey=secret123&query=test";
-        let redacted = redact_url(url_with_params);
+        let redacted = redact_url_for_logging(url_with_params);
         assert_eq!(redacted, "https://api.example.com/search?[REDACTED]");
         assert!(!redacted.contains("secret123"));
         assert!(!redacted.contains("apikey"));
@@ -811,31 +803,17 @@ mod tests {
 
     #[test]
     fn test_redact_url_for_logging_without_query_params() {
-        fn redact_url(url: &str) -> String {
-            url.find('?').map_or_else(
-                || url.to_string(),
-                |query_start| format!("{}?[REDACTED]", &url[..query_start]),
-            )
-        }
-
         // URL without query parameters should remain unchanged
         let url_no_params = "https://archlinux.org/mirrors/status/json/";
-        let redacted = redact_url(url_no_params);
+        let redacted = redact_url_for_logging(url_no_params);
         assert_eq!(redacted, url_no_params);
     }
 
     #[test]
     fn test_redact_url_for_logging_empty_query() {
-        fn redact_url(url: &str) -> String {
-            url.find('?').map_or_else(
-                || url.to_string(),
-                |query_start| format!("{}?[REDACTED]", &url[..query_start]),
-            )
-        }
-
         // URL with empty query string should still redact
         let url_empty_query = "https://example.com/path?";
-        let redacted = redact_url(url_empty_query);
+        let redacted = redact_url_for_logging(url_empty_query);
         assert_eq!(redacted, "https://example.com/path?[REDACTED]");
     }
 

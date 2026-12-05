@@ -334,38 +334,7 @@ fn setup_test_data_with_conflicts(
 /// - Verifies non-conflicting dependencies are present
 /// - Verifies package-specific dependencies
 fn verify_deps_tab(app: &mut crate_root::state::AppState) {
-    // Manually sync dependencies without merging (like original test)
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        dependency_info,
-        dep_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Deps;
-
-        // Simulate sync_dependencies logic without merging
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let filtered: Vec<_> = app
-                .install_list_deps
-                .iter()
-                .filter(|dep| {
-                    dep.required_by
-                        .iter()
-                        .any(|req_by| item_names.contains(req_by))
-                })
-                .cloned()
-                .collect();
-            if !filtered.is_empty() {
-                *dependency_info = filtered;
-                *dep_selected = 0;
-            }
-        }
-    }
+    switch_preflight_tab(app, crate_root::state::PreflightTab::Deps);
 
     let (_, _, tab, dependency_info, _, _, _, _, _) = assert_preflight_modal(app);
 
@@ -891,25 +860,23 @@ fn verify_all_conflicts_after_both_packages(app: &mut crate_root::state::AppStat
         "Should have 3 total conflicts (2 from pacsea-bin, 1 from jujutsu-git)"
     );
 
-    // Verify that common-dep is not a conflict (it's a regular dependency)
-    let common_dep = dependency_info
+    // Incremental cache input has two rows; rendering must preserve both relationships.
+    let shared: Vec<_> = dependency_info
         .iter()
-        .find(|d| d.name == "common-dep")
-        .expect("common-dep should be present");
-    assert!(
-        matches!(
-            common_dep.status,
-            crate_root::state::modal::DependencyStatus::ToInstall
-        ),
-        "common-dep should be ToInstall, not Conflict"
-    );
-    assert!(
-        common_dep.required_by.contains(&"pacsea-bin".to_string()),
-        "common-dep should be required by pacsea-bin"
-    );
-    assert!(
-        common_dep.required_by.contains(&"jujutsu-git".to_string()),
-        "common-dep should be required by jujutsu-git"
+        .filter(|dep| dep.name == "common-dep")
+        .collect();
+    assert_eq!(shared.len(), 2);
+    assert!(shared.iter().all(|dep| matches!(
+        dep.status,
+        crate_root::state::modal::DependencyStatus::ToInstall
+    )));
+    let required_by: std::collections::BTreeSet<_> = shared
+        .iter()
+        .flat_map(|dep| dep.required_by.iter().map(String::as_str))
+        .collect();
+    assert_eq!(
+        required_by,
+        ["jujutsu-git", "pacsea-bin"].into_iter().collect()
     );
 }
 
@@ -971,38 +938,7 @@ fn verify_conflicts_persist_through_tab_switches(app: &mut crate_root::state::Ap
 /// Details:
 /// - Verifies conflicts are still present after switching back to Deps tab
 fn verify_conflicts_persist(app: &mut crate_root::state::AppState) {
-    // Manually sync dependencies without merging (like original test)
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        dependency_info,
-        dep_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Deps;
-
-        // Re-sync to ensure data persists
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let filtered: Vec<_> = app
-                .install_list_deps
-                .iter()
-                .filter(|dep| {
-                    dep.required_by
-                        .iter()
-                        .any(|req_by| item_names.contains(req_by))
-                })
-                .cloned()
-                .collect();
-            if !filtered.is_empty() {
-                *dependency_info = filtered;
-                *dep_selected = 0;
-            }
-        }
-    }
+    switch_preflight_tab(app, crate_root::state::PreflightTab::Deps);
 
     let (_, _, _, dependency_info, _, _, _, _, _) = assert_preflight_modal(app);
 

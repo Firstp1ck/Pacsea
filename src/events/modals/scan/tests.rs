@@ -179,6 +179,7 @@ fn scan_config_toggle() {
 /// - Note: This will spawn a terminal, so it's expected to fail in test environment.
 fn scan_config_enter_executes() {
     let mut app = AppState {
+        dry_run: true,
         modal: crate::state::Modal::ScanConfig {
             do_clamav: true,
             do_trivy: false,
@@ -216,11 +217,24 @@ fn scan_config_enter_executes() {
         &mut cursor,
     );
 
-    // Modal should transition (scan spawns terminal)
-    // The exact modal depends on implementation, but it should not be ScanConfig anymore
-    if let crate::state::Modal::ScanConfig { .. } = app.modal {
-        // If still ScanConfig, that's also acceptable (scan might be async)
-    } else {
-        // Modal changed - scan was triggered
-    }
+    assert!(matches!(
+        app.modal,
+        crate::state::Modal::PreflightExec { .. }
+    ));
+    let Some(crate::install::ExecutorRequest::Scan {
+        package,
+        do_clamav,
+        do_trivy,
+        do_semgrep,
+        do_shellcheck,
+        do_virustotal,
+        do_custom,
+        dry_run,
+    }) = app.pending_executor_request
+    else {
+        panic!("scan request must be queued");
+    };
+    assert_eq!(package, "test-pkg");
+    assert!(do_clamav && dry_run);
+    assert!(!do_trivy && !do_semgrep && !do_shellcheck && !do_virustotal && !do_custom);
 }

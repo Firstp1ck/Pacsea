@@ -394,6 +394,9 @@ cache-test:
             Some(&"Cached".to_string())
         );
 
+        fs::write(&locale_file, yaml_content.replace("Cached", "Changed"))
+            .expect("change backing locale");
+
         // Second load should use cache
         let result2 = loader
             .load("cache-test")
@@ -403,8 +406,12 @@ cache-test:
             Some(&"Cached".to_string())
         );
 
-        // Both should be the same reference (cached)
-        assert_eq!(result1.len(), result2.len());
+        let mut fresh = LocaleLoader::new(locales_dir.to_path_buf());
+        let changed = fresh.load("cache-test").expect("fresh disk load");
+        assert_eq!(
+            changed.get("app.titles.search").map(String::as_str),
+            Some("Changed")
+        );
     }
 
     #[test]

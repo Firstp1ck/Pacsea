@@ -301,36 +301,7 @@ fn open_preflight_modal(
 /// - Verifies exactly 1 conflict exists (first-dep-1 version conflict)
 /// - Verifies first package's first-dep-1 remains `ToInstall` with version 1.0.0
 fn test_deps_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        dependency_info,
-        dep_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Deps;
-
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let filtered: Vec<_> = app
-                .install_list_deps
-                .iter()
-                .filter(|dep| {
-                    dep.required_by
-                        .iter()
-                        .any(|req_by| item_names.contains(req_by))
-                })
-                .cloned()
-                .collect();
-            if !filtered.is_empty() {
-                *dependency_info = filtered;
-                *dep_selected = 0;
-            }
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Deps);
 
     if let crate_root::state::Modal::Preflight {
         tab,
@@ -429,29 +400,7 @@ fn test_deps_tab(app: &mut crate_root::state::AppState) {
 /// - Verifies second package has 1 file (no config files)
 /// - Verifies file counts, config counts, and pacnew candidates are correct
 fn test_files_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        tab,
-        file_info,
-        file_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Files;
-
-        let item_names: std::collections::HashSet<String> =
-            items.iter().map(|i| i.name.clone()).collect();
-        let cached_files: Vec<_> = app
-            .install_list_files
-            .iter()
-            .filter(|file_info| item_names.contains(&file_info.name))
-            .cloned()
-            .collect();
-        if !cached_files.is_empty() {
-            *file_info = cached_files;
-            *file_selected = 0;
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Files);
 
     if let crate_root::state::Modal::Preflight {
         tab,
@@ -521,34 +470,7 @@ fn test_files_tab(app: &mut crate_root::state::AppState) {
 /// - Verifies second package's service (second-service.service) is inactive and defers restart
 /// - Verifies service restart decisions match expected values
 fn test_services_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        service_info,
-        service_selected,
-        services_loaded,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Services;
-
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let cached_services: Vec<_> = app
-                .install_list_services
-                .iter()
-                .filter(|s| s.providers.iter().any(|p| item_names.contains(p)))
-                .cloned()
-                .collect();
-            if !cached_services.is_empty() {
-                *service_info = cached_services;
-                *services_loaded = true;
-                *service_selected = 0;
-            }
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Services);
 
     if let crate_root::state::Modal::Preflight {
         tab,
@@ -970,37 +892,7 @@ fn create_preflight_modal(
 /// - Verifies exactly 1 conflict exists (first-dep-1 version conflict)
 /// - Verifies first package's dependency is not affected by the conflict
 fn test_deps_tab_independent_loading(app: &mut crate_root::state::AppState) {
-    // Switch to Deps tab and sync
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        dependency_info,
-        dep_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Deps;
-
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let filtered: Vec<_> = app
-                .install_list_deps
-                .iter()
-                .filter(|dep| {
-                    dep.required_by
-                        .iter()
-                        .any(|req_by| item_names.contains(req_by))
-                })
-                .cloned()
-                .collect();
-            if !filtered.is_empty() {
-                *dependency_info = filtered;
-                *dep_selected = 0;
-            }
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Deps);
 
     // Verify Deps tab state
     if let crate_root::state::Modal::Preflight {
@@ -1111,30 +1003,7 @@ fn test_deps_tab_independent_loading(app: &mut crate_root::state::AppState) {
 /// - Verifies second package has 2 files (1 config file)
 /// - Verifies file counts are independent (first package's count not affected by second)
 fn test_files_tab_independent_loading(app: &mut crate_root::state::AppState) {
-    // Switch to Files tab and sync
-    if let crate_root::state::Modal::Preflight {
-        items,
-        tab,
-        file_info,
-        file_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Files;
-
-        let item_names: std::collections::HashSet<String> =
-            items.iter().map(|i| i.name.clone()).collect();
-        let cached_files: Vec<_> = app
-            .install_list_files
-            .iter()
-            .filter(|file_info| item_names.contains(&file_info.name))
-            .cloned()
-            .collect();
-        if !cached_files.is_empty() {
-            *file_info = cached_files;
-            *file_selected = 0;
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Files);
 
     // Verify Files tab state
     if let crate_root::state::Modal::Preflight {
@@ -1213,35 +1082,7 @@ fn test_files_tab_independent_loading(app: &mut crate_root::state::AppState) {
 /// - Verifies second package's service is active and needs restart
 /// - Verifies service providers are correct (only second-package, not first-package)
 fn test_services_tab_independent_loading(app: &mut crate_root::state::AppState) {
-    // Switch to Services tab and sync
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        service_info,
-        service_selected,
-        services_loaded,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Services;
-
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let cached_services: Vec<_> = app
-                .install_list_services
-                .iter()
-                .filter(|s| s.providers.iter().any(|p| item_names.contains(p)))
-                .cloned()
-                .collect();
-            if !cached_services.is_empty() {
-                *service_info = cached_services;
-                *services_loaded = true;
-                *service_selected = 0;
-            }
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Services);
 
     // Verify Services tab state
     if let crate_root::state::Modal::Preflight {

@@ -1766,8 +1766,27 @@ fn active_progress_and_overview_render_elapsed_reservation_and_consumed_usage() 
             consumed_cost_microusd: Some(50_000),
         });
     app.pi_scan.set_view(PiScanView::Progress);
+    let started = app
+        .pi_scan
+        .runtime
+        .active
+        .as_ref()
+        .expect("active")
+        .started_at_unix;
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
     let progress = render_text(&mut app, 120, 24);
-    assert!(progress.contains("01:05"), "{progress:?}");
+    let after = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    assert!(
+        (before.saturating_sub(started)..=after.saturating_sub(started))
+            .any(|seconds| progress.contains(&format!("{:02}:{:02}", seconds / 60, seconds % 60))),
+        "{progress:?}"
+    );
     assert!(progress.contains("Current step"), "{progress:?}");
     assert!(
         progress.contains("Pi is analyzing the package and validating its response"),

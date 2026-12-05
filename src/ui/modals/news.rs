@@ -594,16 +594,20 @@ mod tests {
             title: "Test News".to_string(),
             summary: None,
             url: Some("https://example.com".to_string()),
-            source: crate::state::types::NewsFeedSource::ArchNews,
+            source: crate::state::types::NewsFeedSource::InstalledPackageUpdate,
             severity: None,
             packages: Vec::new(),
         };
 
         let line = format_news_item(&item, false, false, false);
-        assert_ne!(line.spans, [] as [ratatui::prelude::Span<'_>; 0]);
+        assert_eq!(line.spans[2].content, "2025-01-01  ");
+        assert_eq!(line.spans[3].content, "Test News");
+        assert_eq!(line.spans[3].style.fg, Some(theme().text));
 
         let line_critical = format_news_item(&item, false, false, true);
-        assert_ne!(line_critical.spans, [] as [ratatui::prelude::Span<'_>; 0]);
+        assert_eq!(line_critical.spans[2].content, "2025-01-01  ");
+        assert_eq!(line_critical.spans[3].content, "Test News");
+        assert_eq!(line_critical.spans[3].style.fg, Some(theme().red));
     }
 
     #[test]

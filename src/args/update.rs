@@ -1255,6 +1255,7 @@ fn run_mirror_update(
 ///
 /// Inputs:
 /// - `no_color`: If true, disables colored output.
+/// - `dry_run`: Preview updates without prompting, credentials, or commands.
 /// - `update_mirrors`: If true, refreshes pacman mirrors first using `selected_countries`
 ///   and `mirror_count` from `settings.conf`.
 ///
@@ -1272,7 +1273,21 @@ fn run_mirror_update(
 /// - Informs user of final status and log file path.
 /// - Uses colored output for success (green), error (red), info (cyan), and warning (yellow) messages.
 #[cfg(not(target_os = "windows"))]
-pub fn handle_update(no_color: bool, update_mirrors: bool) -> ! {
+pub fn handle_update(no_color: bool, update_mirrors: bool, dry_run: bool) -> ! {
+    if dry_run {
+        let tool = crate::args::definition::dry_run_privilege_label();
+        println!("[DRY RUN] No packages or mirrors will be changed; no commands will be executed.");
+        if update_mirrors {
+            println!(
+                "[DRY RUN] Would refresh mirrors using the configured countries and mirror count."
+            );
+        }
+        println!("[DRY RUN] Would run: {tool} pacman -Syu --noconfirm");
+        println!(
+            "[DRY RUN] Would update AUR packages with the configured helper: <paru|yay> -Sua --noconfirm"
+        );
+        std::process::exit(0);
+    }
     tracing::info!("System update requested from CLI");
 
     // Guardrails: db lock aborts, disk space / stale db warn

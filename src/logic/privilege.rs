@@ -929,51 +929,28 @@ fn check_password_via_stdin(
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-/// What: Returns true only when running in integration test context.
-///
-/// Inputs: None (reads env var `PACSEA_INTEGRATION_TEST`).
-///
-/// Output: `true` if `PACSEA_INTEGRATION_TEST=1` is set, `false` otherwise.
-///
-/// Details: Guards test-only env overrides so production never honors them.
-fn is_integration_test_context() -> bool {
-    if !std::env::var("PACSEA_INTEGRATION_TEST").is_ok_and(|v| v == "1") {
-        return false;
-    }
-
-    // Keep test-only overrides available in integration tests even when they run in
-    // release mode (`cargo test --release`), while preventing normal release app runs
-    // from honoring these bypass env vars.
-    #[cfg(debug_assertions)]
-    {
-        true
-    }
-
-    #[cfg(not(debug_assertions))]
-    {
-        is_running_cargo_test_binary()
-    }
-}
-
-/// What: Determine whether the current executable is a Cargo-generated test binary.
+/// What: Enable environment overrides only in unit tests or debug builds.
 ///
 /// Inputs:
-/// - None.
+/// - `PACSEA_INTEGRATION_TEST=1` in supported test/development builds.
 ///
 /// Output:
-/// - `true` when running from `target/*/deps/*` test artifacts, otherwise `false`.
+/// - `true` only when the marker is set and test hooks were compiled in.
 ///
 /// Details:
-/// - Integration tests compile the library without `cfg(test)`, so this runtime check keeps
-///   `PACSEA_INTEGRATION_TEST` overrides functional for `cargo test --release`.
-/// - Normal `cargo run --release` / installed binaries do not execute from `target/*/deps`.
-#[cfg(not(debug_assertions))]
-fn is_running_cargo_test_binary() -> bool {
-    let Ok(exe) = std::env::current_exe() else {
-        return false;
-    };
-    exe.components()
-        .any(|component| component.as_os_str() == "deps")
+/// - Unit tests use `cfg(test)` even with `cargo test --release`.
+/// - Integration tests link the normal library; optimized integration tests use
+///   real settings and inert command fixtures instead of authentication overrides.
+/// - Installed release binaries always return false, regardless of location or environment.
+fn is_integration_test_context() -> bool {
+    #[cfg(any(test, debug_assertions))]
+    {
+        std::env::var("PACSEA_INTEGRATION_TEST").is_ok_and(|value| value == "1")
+    }
+    #[cfg(not(any(test, debug_assertions)))]
+    {
+        false
+    }
 }
 
 /// What: Public wrapper for [`is_integration_test_context`].
@@ -1786,12 +1763,19 @@ mod tests {
     }
 
     #[test]
-    fn detect_fprintd_enrolled_does_not_panic() {
-        let _result = detect_fprintd_enrolled();
-    }
-
-    #[test]
-    fn is_fingerprint_available_does_not_panic() {
-        let _result = is_fingerprint_available();
+    #[cfg(unix)]
+    fn detect_fprintd_enrollment_with_isolated_commands() {
+        let fixture = crate::privilege_fixture::PrivilegeFixture::new(AuthMode::Prompt, false);
+        assert!(!detect_fprintd_enrolled());
+        fixture.write_command(
+            "fprintd-list",
+            "[ \"$1\" = fixture-user ] || exit 1\necho ' - #0: right-index-finger' ",
+        );
+        assert!(detect_fprintd_enrolled());
+        fixture.write_command("fprintd-list", "echo 'No fingerprints enrolled' ");
+        assert!(!detect_fprintd_enrolled());
+        fixture.write_command("fprintd-list", "echo right-index-finger\nexit 1");
+        assert!(!detect_fprintd_enrolled());
+        drop(fixture);
     }
 }

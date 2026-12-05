@@ -1,12 +1,12 @@
 # Maintainer: Firstpick firstpick1992@proton.me
 pkgname=pacsea-git
-pkgver=0.8.2
-pkgrel=2
+pkgver=0.8.3
+pkgrel=1
 pkgdesc="Fast TUI for searching, inspecting, and queueing pacman/AUR packages written in Rust (git version)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Firstp1ck/Pacsea"
 license=('MIT')
-depends=('pacman' 'curl' 'bash' 'sudo' 'coreutils' 'grep' 'xdg-utils')
+depends=('pacman' 'curl' 'bash' 'sudo' 'coreutils' 'grep' 'xdg-utils' 'hicolor-icon-theme')
 optdepends=(
     'paru: AUR package installation'
     'yay: alternative AUR helper'
@@ -41,42 +41,22 @@ optdepends=(
 makedepends=('cargo' 'git')
 conflicts=('pacsea' 'pacsea-bin')
 provides=('pacsea')
-# Empty source array - using custom source() function for sparse checkout
-source=()
-sha256sums=()
-
-# Custom source function to clone with sparse checkout (skip docs, CI, and dev-only paths).
-fetch_source() {
-  cd "$srcdir" || exit 1
-  if [ ! -d Pacsea ]; then
-    git clone --filter=blob:none --sparse https://github.com/Firstp1ck/Pacsea.git Pacsea
-  fi
-  cd Pacsea || exit 1
-  git pull --tags origin main 2>/dev/null || true
-  git sparse-checkout init --no-cone
-  git sparse-checkout set '/*' \
-    '!/Images' '!/dev' '!/.github' '!/.cursor' \
-    '!/AGENTS.md' '!/CLAUDE.md' '!/CHANGELOG.md' '!/CODE_OF_CONDUCT.md' \
-    '!/CONTRIBUTING.md' '!/SECURITY.md' \
-    '!/deny.toml' '!/rustfmt.toml' '!/clippy.toml' '!/Makefile' '!/.gitleaks.toml' \
-    '!/PKGBUILD-bin' '!/PKGBUILD-git' '!/pacsea.code-workspace' \
-    '!/.gitattributes' '!/.gitignore'
-  git checkout 2>/dev/null || true
-}
+# Native VCS handling keeps source acquisition and updates under makepkg control.
+source=('Pacsea::git+https://github.com/Firstp1ck/Pacsea.git#branch=main')
+sha256sums=('SKIP')
 
 pkgver() {
-  if [ ! -d "$srcdir/Pacsea" ]; then
-    fetch_source >/dev/null 2>&1
-  fi
   cd "$srcdir/Pacsea" || exit 1
-  git describe --tags --long --always \
-    | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+  local version revision commit
+  version=$(sed -n 's/^version = "\([0-9][^"]*\)"$/\1/p' Cargo.toml | head -n1)
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  # Cargo owns the version; unrelated tags must not replace it in development packages.
+  revision=$(git rev-list --count HEAD) || return 1
+  commit=$(git rev-parse --short=8 HEAD) || return 1
+  printf '%s.r%s.g%s\n' "$version" "$revision" "$commit"
 }
 
 prepare() {
-  if [ ! -d "$srcdir/Pacsea" ]; then
-    fetch_source
-  fi
   cd "$srcdir/Pacsea" || exit 1
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"

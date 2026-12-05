@@ -78,14 +78,19 @@ process.stdout.write(JSON.stringify(out));
 ///   that a rejected request is reported with `isError: true` while a success is not.
 ///
 /// Details:
-/// - Skips with a message when `node` is not installed, since Node is not a build dependency.
+/// - Opt in explicitly in the Arch VM with a Node version supporting native TypeScript.
 ///   Node strips the TypeScript annotations natively; no Pi package or network is used.
 #[test]
+#[ignore = "requires Node.js with native TypeScript support; run explicitly in the Arch VM"]
 fn embedded_tool_handlers_answer_pi_shaped_calls_under_node() {
-    if Command::new("node").arg("--version").output().is_err() {
-        eprintln!("skipping: node is not installed");
-        return;
-    }
+    let version = Command::new("node")
+        .arg("--version")
+        .output()
+        .expect("install Node.js with native TypeScript support in the Arch VM");
+    assert!(
+        version.status.success(),
+        "Node.js version check failed; install a working Node.js in the Arch VM"
+    );
     let dir = tempfile::tempdir().expect("temp dir");
     let root = dir.path();
     let snapshot = root.join("snapshot");

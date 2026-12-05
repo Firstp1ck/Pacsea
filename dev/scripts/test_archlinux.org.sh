@@ -216,3 +216,7 @@ else
 fi
 
 echo -e "$(printf '=%.0s' {1..60})"
+
+if [ "$all_good" != true ]; then
+    exit 1
+fi

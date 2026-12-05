@@ -131,28 +131,28 @@ pub fn process_args(args: &Args) -> Option<bool> {
 
     // Handle command-line install mode
     if !args.install.is_empty() {
-        install::handle_install(&args.install);
+        install::handle_install(&args.install, args.dry_run);
     }
 
     // Handle install from file (-I)
     if let Some(file_path) = &args.install_from_file {
-        install::handle_install_from_file(file_path);
+        install::handle_install_from_file(file_path, args.dry_run);
     }
 
     // Handle remove packages from command line (-r / --remove)
     if !args.remove.is_empty() {
-        remove::handle_remove(&args.remove);
+        remove::handle_remove(&args.remove, args.dry_run);
     }
 
     // Handle remove packages from file (-R)
     if let Some(file_path) = &args.remove_from_file {
-        remove::handle_remove_from_file(file_path);
+        remove::handle_remove_from_file(file_path, args.dry_run);
     }
 
     // Handle system update (--update / -u)
     #[cfg(not(target_os = "windows"))]
     if args.update {
-        update::handle_update(args.no_color, args.mirrors);
+        update::handle_update(args.no_color, args.mirrors, args.dry_run);
     }
     #[cfg(target_os = "windows")]
     if args.update {
@@ -166,4 +166,22 @@ pub fn process_args(args: &Args) -> Option<bool> {
     }
 
     None
+}
+
+/// What: Name the privilege tool a CLI dry-run preview should show.
+///
+/// Inputs:
+/// - None (reads the configured `privilege_mode`).
+///
+/// Output:
+/// - `"sudo"` / `"doas"` when resolvable, otherwise the placeholder `"sudo/doas"`.
+///
+/// Details:
+/// - Resolution only searches `$PATH`; it never executes the tool, prompts, or reads
+///   credentials, so it is safe in dry-run mode.
+/// - An unsatisfiable explicit mode falls back to the placeholder instead of failing,
+///   so a preview works on hosts without any privilege tool installed.
+#[must_use]
+pub fn dry_run_privilege_label() -> &'static str {
+    pacsea::logic::privilege::active_tool().map_or("sudo/doas", |tool| tool.binary_name())
 }

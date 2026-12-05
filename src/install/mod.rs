@@ -104,3 +104,7 @@ pub use single::spawn_install;
 pub use utils::editor_open_config_command;
 pub use utils::shell_single_quote;
 pub use utils::{command_on_path, resolve_command_on_path};
+
+#[cfg(all(test, unix))]
+#[path = "../../tests/common/terminal.rs"]
+pub(crate) mod terminal_fixture;

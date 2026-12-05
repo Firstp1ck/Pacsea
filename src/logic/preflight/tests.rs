@@ -126,42 +126,6 @@ fn summary_identifies_core_major_bump() {
     );
 }
 
-#[test]
-/// What: Confirm AUR-only transactions contribute to risk heuristics even without metadata.
-///
-/// Inputs:
-/// - Single AUR package with no pacman metadata responses configured.
-///
-/// Output:
-/// - Risk score increments by the AUR heuristic and remains within the "Medium" bucket.
-fn summary_handles_aur_without_metadata() {
-    let runner = MockRunner::default();
-    let item = PackageItem {
-        name: "my-aur-tool".into(),
-        version: "1.4.0".into(),
-        description: "AUR utility".into(),
-        source: Source::Aur,
-        popularity: Some(42.0),
-        out_of_date: None,
-        orphaned: false,
-    };
-
-    let outcome = compute_preflight_summary_with_runner(&[item], PreflightAction::Install, &runner);
-
-    assert_eq!(outcome.summary.package_count, 1);
-    assert_eq!(outcome.summary.aur_count, 1);
-    assert_eq!(outcome.summary.risk_score, 2);
-    assert_eq!(outcome.summary.risk_level, RiskLevel::Medium);
-    assert!(
-        outcome
-            .summary
-            .risk_reasons
-            .iter()
-            .any(|reason| reason.contains("AUR"))
-    );
-    assert_eq!(outcome.header.aur_count, 1);
-}
-
 /// What: An unknown reverse-dependency answer adds the highest dependents risk.
 ///
 /// Inputs:
@@ -187,4 +151,16 @@ fn unknown_reverse_deps_add_risk() {
         calculate_risk_metrics(&state, 0, &[], PreflightAction::Remove, 0, false);
     assert_eq!(known_reasons, Vec::<String>::new());
     assert_eq!(known_score, 0);
+}
+
+/// AUR involvement adds two points even when no package metadata was available.
+#[test]
+fn aur_involvement_contributes_risk_without_metadata() {
+    let mut state = ProcessingState::new(1);
+    state.any_aur = true;
+    let (reasons, score, level) =
+        calculate_risk_metrics(&state, 0, &[], PreflightAction::Install, 0, false);
+    assert_eq!(score, 2);
+    assert_eq!(level, RiskLevel::Medium);
+    assert_eq!(reasons, ["AUR packages included (+2)"]);
 }

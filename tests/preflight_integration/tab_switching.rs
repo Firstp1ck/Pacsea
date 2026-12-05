@@ -171,7 +171,18 @@ fn test_switch_to_files_tab(app: &mut crate_root::state::AppState) {
         "Should be on Files tab"
     );
     assert!(!file_info.is_empty(), "Files should be loaded");
-    assert_eq!(file_info.len(), 1, "Should have 1 file entry");
+    assert_eq!(file_info.len(), 2, "One cached and one unresolved package");
+    let cached = file_info
+        .iter()
+        .find(|row| row.name == "test-package-1")
+        .expect("cached package");
+    assert_eq!(cached.total_count, 1);
+    let unresolved = file_info
+        .iter()
+        .find(|row| row.name == "test-aur-package")
+        .expect("unresolved AUR package");
+    assert!(unresolved.files.is_empty());
+    assert_eq!(unresolved.total_count, 0);
 }
 
 /// What: Test switching to Services tab while still resolving.
@@ -351,10 +362,6 @@ fn verify_mixed_state(app: &crate_root::state::AppState) {
 /// - Tests edge case where resolution completes at different times
 /// - Verifies that partial data doesn't cause issues when switching tabs
 fn preflight_handles_mixed_completion_states_when_switching_tabs() {
-    unsafe {
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
-
     let test_packages = create_test_packages();
     let mut app = setup_mixed_completion_state(&test_packages);
     initialize_preflight_modal(&mut app, &test_packages);

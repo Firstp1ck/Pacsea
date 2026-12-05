@@ -124,34 +124,7 @@ fn create_preflight_modal(
 /// - Switches modal to Services tab
 /// - Syncs services from `install_list_services` cache
 fn switch_to_services_tab_and_sync(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        service_info,
-        service_selected,
-        services_loaded,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Services;
-
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let cached_services: Vec<_> = app
-                .install_list_services
-                .iter()
-                .filter(|s| s.providers.iter().any(|p| item_names.contains(p)))
-                .cloned()
-                .collect();
-            if !cached_services.is_empty() {
-                *service_info = cached_services;
-                *services_loaded = true;
-                *service_selected = 0;
-            }
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Services);
 }
 
 /// Helper: Re-sync services while preserving existing decisions.
@@ -162,40 +135,7 @@ fn switch_to_services_tab_and_sync(app: &mut crate_root::state::AppState) {
 /// Details:
 /// - Re-syncs services from cache but preserves user-modified decisions
 fn resync_services_preserving_decisions(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        service_info,
-        service_selected,
-        services_loaded,
-        ..
-    } = &mut app.modal
-        && matches!(*action, crate_root::state::PreflightAction::Install)
-        && !items.is_empty()
-    {
-        let item_names: std::collections::HashSet<String> =
-            items.iter().map(|i| i.name.clone()).collect();
-        let cached_services: Vec<_> = app
-            .install_list_services
-            .iter()
-            .filter(|s| s.providers.iter().any(|p| item_names.contains(p)))
-            .cloned()
-            .collect();
-        if !cached_services.is_empty() {
-            let existing_decisions: std::collections::HashMap<String, _> = service_info
-                .iter()
-                .map(|s| (s.unit_name.clone(), s.restart_decision))
-                .collect();
-            *service_info = cached_services;
-            for service in service_info.iter_mut() {
-                if let Some(&decision) = existing_decisions.get(&service.unit_name) {
-                    service.restart_decision = decision;
-                }
-            }
-            *services_loaded = true;
-            *service_selected = 0;
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Services);
 }
 
 /// Helper: Switch to Deps tab and sync dependencies.
@@ -203,36 +143,7 @@ fn resync_services_preserving_decisions(app: &mut crate_root::state::AppState) {
 /// Inputs:
 /// - `app`: Application state
 fn switch_to_deps_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        dependency_info,
-        dep_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Deps;
-
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let filtered: Vec<_> = app
-                .install_list_deps
-                .iter()
-                .filter(|dep| {
-                    dep.required_by
-                        .iter()
-                        .any(|req_by| item_names.contains(req_by))
-                })
-                .cloned()
-                .collect();
-            if !filtered.is_empty() {
-                *dependency_info = filtered;
-                *dep_selected = 0;
-            }
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Deps);
 }
 
 /// Helper: Switch to Files tab and sync files.
@@ -240,29 +151,7 @@ fn switch_to_deps_tab(app: &mut crate_root::state::AppState) {
 /// Inputs:
 /// - `app`: Application state
 fn switch_to_files_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        tab,
-        file_info,
-        file_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Files;
-
-        let item_names: std::collections::HashSet<String> =
-            items.iter().map(|i| i.name.clone()).collect();
-        let cached_files: Vec<_> = app
-            .install_list_files
-            .iter()
-            .filter(|file_info| item_names.contains(&file_info.name))
-            .cloned()
-            .collect();
-        if !cached_files.is_empty() {
-            *file_info = cached_files;
-            *file_selected = 0;
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Files);
 }
 
 /// Helper: Verify service restart decisions match expected values.
@@ -390,10 +279,6 @@ fn verify_final_service_decisions(app: &crate_root::state::AppState) {
 /// - Verifies modal state correctly maintains service decisions
 /// - Ensures no data loss when switching tabs
 fn preflight_persists_service_restart_decisions_across_tabs() {
-    unsafe {
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
-
     let mut app = crate_root::state::AppState::default();
     let test_packages = create_test_packages();
     let test_services = create_test_services();
@@ -615,32 +500,7 @@ fn setup_preflight_modal(
 /// Inputs:
 /// - app: Mutable reference to `AppState`
 fn switch_to_sandbox_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        sandbox_info,
-        sandbox_loaded,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Sandbox;
-
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let cached_sandbox: Vec<_> = app
-                .install_list_sandbox
-                .iter()
-                .filter(|s| item_names.contains(&s.package_name))
-                .cloned()
-                .collect();
-            if !cached_sandbox.is_empty() {
-                *sandbox_info = cached_sandbox;
-                *sandbox_loaded = true;
-            }
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Sandbox);
 }
 
 /// Helper function to select optional dependencies.
@@ -741,96 +601,7 @@ fn switch_tab_and_verify_persistence(
     app: &mut crate_root::state::AppState,
     tab: crate_root::state::PreflightTab,
 ) {
-    match tab {
-        crate_root::state::PreflightTab::Deps => {
-            if let crate_root::state::Modal::Preflight {
-                items,
-                action,
-                tab: current_tab,
-                dependency_info,
-                dep_selected,
-                ..
-            } = &mut app.modal
-            {
-                *current_tab = crate_root::state::PreflightTab::Deps;
-
-                if matches!(*action, crate_root::state::PreflightAction::Install) {
-                    let item_names: std::collections::HashSet<String> =
-                        items.iter().map(|i| i.name.clone()).collect();
-                    let filtered: Vec<_> = app
-                        .install_list_deps
-                        .iter()
-                        .filter(|dep| {
-                            dep.required_by
-                                .iter()
-                                .any(|req_by| item_names.contains(req_by))
-                        })
-                        .cloned()
-                        .collect();
-                    if !filtered.is_empty() {
-                        *dependency_info = filtered;
-                        *dep_selected = 0;
-                    }
-                }
-            }
-        }
-        crate_root::state::PreflightTab::Files => {
-            if let crate_root::state::Modal::Preflight {
-                items,
-                tab: current_tab,
-                file_info,
-                file_selected,
-                ..
-            } = &mut app.modal
-            {
-                *current_tab = crate_root::state::PreflightTab::Files;
-
-                let item_names: std::collections::HashSet<String> =
-                    items.iter().map(|i| i.name.clone()).collect();
-                let cached_files: Vec<_> = app
-                    .install_list_files
-                    .iter()
-                    .filter(|file_info| item_names.contains(&file_info.name))
-                    .cloned()
-                    .collect();
-                if !cached_files.is_empty() {
-                    *file_info = cached_files;
-                    *file_selected = 0;
-                }
-            }
-        }
-        crate_root::state::PreflightTab::Services => {
-            if let crate_root::state::Modal::Preflight {
-                items,
-                action,
-                tab: current_tab,
-                service_info,
-                service_selected,
-                services_loaded,
-                ..
-            } = &mut app.modal
-            {
-                *current_tab = crate_root::state::PreflightTab::Services;
-
-                if matches!(*action, crate_root::state::PreflightAction::Install) {
-                    let item_names: std::collections::HashSet<String> =
-                        items.iter().map(|i| i.name.clone()).collect();
-                    let cached_services: Vec<_> = app
-                        .install_list_services
-                        .iter()
-                        .filter(|s| s.providers.iter().any(|p| item_names.contains(p)))
-                        .cloned()
-                        .collect();
-                    if !cached_services.is_empty() {
-                        *service_info = cached_services;
-                        *services_loaded = true;
-                        *service_selected = 0;
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
+    super::helpers::switch_preflight_tab(app, tab);
 
     // Verify selections persist
     if let crate_root::state::Modal::Preflight {
@@ -1012,10 +783,6 @@ fn verify_hashmap_structure(
 /// - Verifies modal state correctly maintains optdepends selections
 /// - Ensures no data loss when switching tabs
 fn preflight_persists_optional_dependencies_selection() {
-    unsafe {
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
-
     let mut app = crate_root::state::AppState::default();
     let test_packages = create_test_aur_packages();
     app.install_list_sandbox = create_sandbox_info();

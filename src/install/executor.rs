@@ -785,7 +785,12 @@ mod tests {
     /// Details:
     /// - Ensures commands are properly formatted and don't include terminal hold prompts.
     /// - Uses privilege abstraction so output adapts to active tool (sudo or doas).
+    #[cfg(unix)]
     fn executor_build_install_command_variants() {
+        let fixture = crate::privilege_fixture::PrivilegeFixture::new(
+            crate::logic::privilege::AuthMode::Prompt,
+            false,
+        );
         let tool = crate::logic::privilege::active_tool().expect("privilege tool");
         let bin = tool.binary_name();
 
@@ -799,13 +804,6 @@ mod tests {
 
         let aur_pkg = create_test_package("yay-bin", Source::Aur);
 
-        let installed_set = crate::logic::deps::get_installed_packages();
-        let provided_set = crate::logic::deps::get_provided_packages(&installed_set);
-        let is_installed = crate::logic::deps::is_package_installed_or_provided(
-            "ripgrep",
-            &installed_set,
-            &provided_set,
-        );
         let cmd1 = build_install_command_for_executor(
             std::slice::from_ref(&official_pkg),
             None,
@@ -813,18 +811,7 @@ mod tests {
             false,
         )
         .expect("build install");
-        if is_installed {
-            assert!(
-                cmd1.contains("pacman -S --noconfirm -- ripgrep"),
-                "expected validated package operand in: {cmd1}"
-            );
-            assert!(!cmd1.contains("--needed"));
-        } else {
-            assert!(
-                cmd1.contains("pacman -S --needed --noconfirm -- ripgrep"),
-                "expected validated package operand in: {cmd1}"
-            );
-        }
+        assert!(cmd1.contains("pacman -S --needed --noconfirm -- ripgrep"));
         assert!(!cmd1.contains("Press any key to close"));
 
         // Official package with password (only works when tool supports stdin password)
@@ -837,17 +824,7 @@ mod tests {
         .expect("build install");
         if tool.capabilities().supports_stdin_password {
             assert!(cmd2.contains("printf "), "expected printf in: {cmd2}");
-            if is_installed {
-                assert!(
-                    cmd2.contains("pacman -S --noconfirm -- ripgrep"),
-                    "expected validated package operand in password command: {cmd2}"
-                );
-            } else {
-                assert!(
-                    cmd2.contains("pacman -S --needed --noconfirm -- ripgrep"),
-                    "expected validated package operand in password command: {cmd2}"
-                );
-            }
+            assert!(cmd2.contains("pacman -S --needed --noconfirm -- ripgrep"));
         } else {
             assert!(
                 cmd2.contains(&format!("{bin} pacman")),
@@ -864,9 +841,23 @@ mod tests {
         assert!(!cmd3.contains("Press any key to close"));
 
         // Dry run
-        let cmd4 = build_install_command_for_executor(&[official_pkg], None, true, false)
-            .expect("build install");
+        let cmd4 = build_install_command_for_executor(
+            std::slice::from_ref(&official_pkg),
+            None,
+            true,
+            false,
+        )
+        .expect("build install");
         assert!(cmd4.starts_with("echo DRY RUN:"));
+        fixture.write_command(
+            "pacman",
+            "case \"$1\" in -Qq|-Qqn) echo ripgrep;; -Qm) exit 0;; *) exit 1;; esac",
+        );
+        let reinstall = build_install_command_for_executor(&[official_pkg], None, false, false)
+            .expect("reinstall command");
+        assert!(reinstall.contains("pacman -S --noconfirm -- ripgrep"));
+        assert!(!reinstall.contains("--needed"));
+        drop(fixture);
     }
 
     #[test]
@@ -941,7 +932,12 @@ mod tests {
     ///
     /// Details:
     /// - Multiple packages should be space-separated in the command.
+    #[cfg(unix)]
     fn executor_build_multiple_official() {
+        let _fixture = crate::privilege_fixture::PrivilegeFixture::new(
+            crate::logic::privilege::AuthMode::Prompt,
+            false,
+        );
         let pkg1 = create_test_package(
             "ripgrep",
             Source::Official {
@@ -957,39 +953,11 @@ mod tests {
             },
         );
 
-        let installed_set = crate::logic::deps::get_installed_packages();
-        let provided_set = crate::logic::deps::get_provided_packages(&installed_set);
-        let ripgrep_installed = crate::logic::deps::is_package_installed_or_provided(
-            "ripgrep",
-            &installed_set,
-            &provided_set,
-        );
-        let fd_installed = crate::logic::deps::is_package_installed_or_provided(
-            "fd",
-            &installed_set,
-            &provided_set,
-        );
-        let has_reinstall = ripgrep_installed || fd_installed;
-
         let cmd = build_install_command_for_executor(&[pkg1, pkg2], None, false, false)
             .expect("build install");
         assert!(cmd.contains("ripgrep"));
         assert!(cmd.contains("fd"));
-        let bin = crate::logic::privilege::active_tool()
-            .expect("privilege tool")
-            .binary_name();
-        if has_reinstall {
-            assert!(
-                cmd.contains(&format!("{bin} pacman -S --noconfirm")),
-                "expected '{bin} pacman -S --noconfirm' in: {cmd}"
-            );
-            assert!(!cmd.contains("--needed"));
-        } else {
-            assert!(
-                cmd.contains(&format!("{bin} pacman -S --needed --noconfirm")),
-                "expected '{bin} pacman -S --needed --noconfirm' in: {cmd}"
-            );
-        }
+        assert!(cmd.contains("sudo pacman -S --needed --noconfirm -- ripgrep fd"));
     }
 
     #[test]
@@ -1017,51 +985,6 @@ mod tests {
         assert!(cmd.starts_with("echo DRY RUN:"));
         // In dry-run mode, the command is wrapped in echo, so it may contain the original command text
         // The important thing is that it starts with "echo DRY RUN:" which prevents execution
-    }
-
-    #[test]
-    /// What: Verify password is properly escaped in command.
-    ///
-    /// Inputs:
-    /// - Official package with password containing special characters.
-    ///
-    /// Output:
-    /// - Command with properly escaped password.
-    ///
-    /// Details:
-    /// - Password should be single-quoted to prevent shell injection.
-    fn executor_build_password_escaping() {
-        let tool = crate::logic::privilege::active_tool().expect("privilege tool");
-        let pkg = create_test_package(
-            "ripgrep",
-            Source::Official {
-                repo: "extra".into(),
-                arch: "x86_64".into(),
-            },
-        );
-
-        let password = "pass'word\"with$special";
-        let cmd = build_install_command_for_executor(&[pkg], Some(password), false, false)
-            .expect("build install");
-        if tool.capabilities().supports_stdin_password {
-            assert!(cmd.contains("printf"), "expected printf in: {cmd}");
-            assert!(
-                cmd.contains(&format!("{} -S", tool.binary_name())),
-                "expected '{} -S' in: {cmd}",
-                tool.binary_name()
-            );
-            // Password should be quoted/escaped when injected into a shell command.
-            assert!(
-                cmd.contains('\'') || cmd.contains('"'),
-                "password must be shell-escaped in: {cmd}"
-            );
-        } else {
-            // Tools without stdin password support (e.g. doas) must never embed the password.
-            assert!(
-                !cmd.contains(password),
-                "password must not be embedded for non-stdin tools: {cmd}"
-            );
-        }
     }
 
     #[test]

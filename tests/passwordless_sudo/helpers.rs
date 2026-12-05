@@ -1,7 +1,7 @@
 //! Helper functions for passwordless sudo integration tests.
 //!
 //! This module provides utilities for:
-//! - Controlling sudo environment via environment variables
+//! - Controlling sudo behavior through isolated settings and inert commands
 //! - Creating test settings with specific passwordless sudo configurations
 //! - Verifying modal states and execution behavior
 
@@ -11,76 +11,91 @@
 
 use pacsea::state::{AppState, Modal, PackageItem, Source, modal::PasswordPurpose};
 
-/// What: Set the environment variables to control passwordless sudo behavior in tests.
-///
-/// Inputs:
-/// - `enabled`: If true, simulates passwordless sudo available; if false, simulates unavailable.
-///
-/// Output:
-/// - Sets `PACSEA_INTEGRATION_TEST=1` and `PACSEA_TEST_SUDO_PASSWORDLESS` (1 or 0).
-///
-/// Details:
-/// - `PACSEA_INTEGRATION_TEST=1` marks the process as in integration test context so production
-///   code honors `PACSEA_TEST_SUDO_PASSWORDLESS`. Without it, the test var is ignored.
-pub fn set_passwordless_sudo_env(enabled: bool) {
-    // SAFETY: This is only used in tests where we control the environment
-    // and test threads run sequentially with --test-threads=1
-    unsafe {
-        std::env::set_var("PACSEA_INTEGRATION_TEST", "1");
-        if enabled {
-            std::env::set_var("PACSEA_TEST_SUDO_PASSWORDLESS", "1");
-        } else {
-            std::env::set_var("PACSEA_TEST_SUDO_PASSWORDLESS", "0");
-        }
-    }
+/// Inert executable and settings fixtures shared across authentication suites.
+#[path = "../common/privilege.rs"]
+mod privilege_fixture;
+use pacsea::logic::privilege::AuthMode;
+use privilege_fixture::PrivilegeFixture;
+
+thread_local! {
+    /// Scoped fixture for tests that explicitly switch authentication scenarios.
+    static AUTH_FIXTURE: std::cell::RefCell<Option<PrivilegeFixture>> = const { std::cell::RefCell::new(None) };
 }
 
-/// What: Clear the passwordless sudo test environment variables.
+/// What: Install an isolated authentication configuration and inert privilege commands.
 ///
 /// Inputs:
-/// - None.
+/// - `mode`: Authentication mode written to the ordinary settings file.
+/// - `passwordless`: Fake sudo/doas passwordless probe result.
 ///
 /// Output:
-/// - Removes `PACSEA_INTEGRATION_TEST` and `PACSEA_TEST_SUDO_PASSWORDLESS`.
+/// - The fixture remains active until cleared.
 ///
 /// Details:
-/// - Should be called after each test to ensure clean state.
-pub fn clear_passwordless_sudo_env() {
-    // SAFETY: This is only used in tests where we control the environment
-    // and test threads run sequentially with --test-threads=1
-    unsafe {
-        std::env::remove_var("PACSEA_INTEGRATION_TEST");
-        std::env::remove_var("PACSEA_TEST_SUDO_PASSWORDLESS");
-    }
-}
-
-/// What: Ensure process is not in integration test context (production-like behavior).
-///
-/// Inputs:
-/// - None.
-///
-/// Output:
-/// - Removes `PACSEA_INTEGRATION_TEST` and `PACSEA_TEST_SUDO_PASSWORDLESS`.
-///
-/// Details:
-/// - Use in tests that verify behavior when the test env var is not honored (e.g. install
-///   shows password prompt when `use_passwordless_sudo` is false and test override is disabled).
-pub fn ensure_not_integration_test_context() {
+/// - Replaces any previous fixture before acquiring the process-wide lock.
+pub fn set_auth_fixture(mode: AuthMode, passwordless: bool) {
     clear_passwordless_sudo_env();
+    AUTH_FIXTURE.with(|slot| *slot.borrow_mut() = Some(PrivilegeFixture::new(mode, passwordless)));
 }
 
-/// What: Execute a closure with a specific passwordless sudo environment setting.
+/// What: Configure a passwordless or password-prompt scenario.
 ///
 /// Inputs:
-/// - `enabled`: Whether passwordless sudo should be simulated as available.
-/// - `f`: Closure to execute with the environment set.
+/// - `enabled`: Whether passwordless authentication is configured and available.
 ///
 /// Output:
-/// - Returns the result of the closure.
+/// - Real settings and fake commands are active for the test.
 ///
 /// Details:
-/// - Sets `PACSEA_INTEGRATION_TEST=1` and `PACSEA_TEST_SUDO_PASSWORDLESS`, executes the
-///   closure, then clears both. Ensures cleanup even if the closure panics.
+/// - The historical helper name is retained for existing scenario callers.
+pub fn set_passwordless_sudo_env(enabled: bool) {
+    let mode = if enabled {
+        AuthMode::PasswordlessOnly
+    } else {
+        AuthMode::Prompt
+    };
+    set_auth_fixture(mode, enabled);
+}
+
+/// What: Restore the process state preceding the authentication fixture.
+///
+/// Inputs:
+/// - None.
+///
+/// Output:
+/// - PATH and config root are restored.
+///
+/// Details:
+/// - Clearing an absent fixture is harmless.
+pub fn clear_passwordless_sudo_env() {
+    AUTH_FIXTURE.with(|slot| *slot.borrow_mut() = None);
+}
+
+/// What: Select a deterministic default configuration without test overrides.
+///
+/// Inputs:
+/// - None.
+///
+/// Output:
+/// - Prompt mode with an inert sudo program.
+///
+/// Details:
+/// - Prevents the host's configured privilege tool from affecting default-mode assertions.
+pub fn ensure_not_integration_test_context() {
+    set_auth_fixture(AuthMode::Prompt, false);
+}
+
+/// What: Run a scenario with a passwordless or password-prompt fixture.
+///
+/// Inputs:
+/// - `enabled`: Passwordless setting and probe result.
+/// - `f`: Scenario to execute.
+///
+/// Output:
+/// - The closure's result.
+///
+/// Details:
+/// - Restores the environment even if an assertion panics.
 pub fn with_sudo_env<T, F: FnOnce() -> T>(enabled: bool, f: F) -> T {
     set_passwordless_sudo_env(enabled);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));

@@ -614,6 +614,7 @@ fn search_normal_mode_vote_rejects_non_aur_package() {
 fn search_normal_mode_vote_opens_confirmation_when_enabled() {
     let mut app = new_app();
     app.search_normal_mode = true;
+    app.dry_run = true;
     let pkgbase = "pkg-vote-default-normal";
     app.results = vec![crate::state::PackageItem {
         name: pkgbase.to_string(),
@@ -647,8 +648,11 @@ fn search_normal_mode_vote_opens_confirmation_when_enabled() {
     assert!(app.pending_aur_vote_request.is_none());
     match app.modal {
         crate::state::Modal::ConfirmAurVote {
-            pkgbase, action, ..
+            pkgbase,
+            action,
+            message,
         } => {
+            assert!(message.contains("Dry-run enabled"));
             assert_eq!(pkgbase, "pkg-vote-default-normal");
             assert_eq!(action, crate::sources::VoteAction::Vote);
         }

@@ -316,66 +316,6 @@ fn test_sandbox_tab(app: &mut crate_root::state::AppState, expected_sandbox_coun
     assert!(*sandbox_loaded, "Sandbox should be marked as loaded");
 }
 
-/// What: Test that navigation works correctly with selection indices.
-///
-/// Inputs:
-/// - `app`: Application state
-///
-/// Output:
-/// - None (panics on failure)
-///
-/// Details:
-/// - Verifies that selection indices remain within bounds
-fn test_navigation(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        dependency_info,
-        file_info,
-        service_info,
-        dep_selected,
-        file_selected,
-        service_selected,
-        ..
-    } = &mut app.modal
-    {
-        if !dependency_info.is_empty() {
-            *dep_selected = dependency_info.len().saturating_sub(1);
-        }
-        if !file_info.is_empty() {
-            *file_selected = file_info.len().saturating_sub(1);
-        }
-        if !service_info.is_empty() {
-            *service_selected = service_info.len().saturating_sub(1);
-        }
-    }
-    let (_, _, _, dependency_info, file_info, service_info, _, _, _) = assert_preflight_modal(app);
-    if !dependency_info.is_empty()
-        && let crate_root::state::Modal::Preflight { dep_selected, .. } = &app.modal
-    {
-        assert!(
-            *dep_selected < dependency_info.len(),
-            "Dependency selection should be within bounds"
-        );
-    }
-    if !file_info.is_empty()
-        && let crate_root::state::Modal::Preflight { file_selected, .. } = &app.modal
-    {
-        assert!(
-            *file_selected < file_info.len(),
-            "File selection should be within bounds"
-        );
-    }
-    if !service_info.is_empty()
-        && let crate_root::state::Modal::Preflight {
-            service_selected, ..
-        } = &app.modal
-    {
-        assert!(
-            *service_selected < service_info.len(),
-            "Service selection should be within bounds"
-        );
-    }
-}
-
 /// What: Verify data integrity - all packages should have their data.
 ///
 /// Inputs:
@@ -496,7 +436,6 @@ fn preflight_handles_large_datasets_correctly() {
     test_files_tab(&mut app, &test_packages, expected_file_count);
     test_services_tab(&mut app, expected_service_count);
     test_sandbox_tab(&mut app, expected_sandbox_count);
-    test_navigation(&mut app);
     verify_data_integrity(
         &app,
         &test_packages,

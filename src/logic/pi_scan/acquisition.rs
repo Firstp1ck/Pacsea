@@ -3244,7 +3244,8 @@ mod tests {
 
     /// Run one plain Git command for test fixtures, isolated from user configuration.
     fn fixture_git(git: &std::path::Path, dir: &std::path::Path, args: &[&str]) -> String {
-        let output = std::process::Command::new(git)
+        let mut command = std::process::Command::new(git);
+        command
             .arg("-C")
             .arg(dir)
             .args([
@@ -3255,9 +3256,8 @@ mod tests {
             ])
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .output()
-            .expect("git runs");
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        let output = crate::command_fixture::run(&mut command, &[]);
         assert!(output.status.success(), "git {args:?} failed");
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
@@ -3272,15 +3272,14 @@ mod tests {
     /// - The exported tar contains both files with their committed bytes.
     ///
     /// Details:
-    /// - Skips when `git` is not installed, matching other real-process tests.
+    /// - Requires Git on PATH.
     fn archive_ignores_export_attributes_from_the_archived_tree() {
         use super::{archive_tree_invocation, materialize_tar, run_archive};
         use crate::logic::pi_scan::identity::CommitOid;
         use crate::logic::pi_scan::observer::SystemGitRunner;
 
-        let Some(git) = crate::install::resolve_command_on_path("git") else {
-            return;
-        };
+        let git = crate::install::resolve_command_on_path("git")
+            .expect("install Git and make it available on PATH");
         let dir = tempfile::tempdir().expect("temp dir");
         let work = dir.path();
         fixture_git(&git, work, &["init", "--quiet", "."]);

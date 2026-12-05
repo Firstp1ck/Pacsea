@@ -236,63 +236,6 @@ mod tests {
         assert_eq!(*limiter.lock().expect("limiter lock"), Some(now));
     }
 
-    #[tokio::test]
-    #[ignore = "Only run when explicitly mentioned"]
-    #[allow(clippy::await_holding_lock)]
-    async fn pkgbuild_fetches_aur_via_curl_text() {
-        let _guard = crate::sources::test_mutex()
-            .lock()
-            .expect("Test mutex poisoned");
-        // Shim PATH with fake curl
-        let old_path = std::env::var("PATH").unwrap_or_default();
-        let mut root = std::env::temp_dir();
-        root.push(format!(
-            "pacsea_fake_curl_pkgbuild_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("System time is before UNIX epoch")
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).expect("Failed to create test root directory");
-        let mut bin = root.clone();
-        bin.push("bin");
-        std::fs::create_dir_all(&bin).expect("Failed to create test bin directory");
-        let mut curl = bin.clone();
-        curl.push("curl");
-        let script = "#!/bin/sh\necho 'pkgver=1'\n";
-        std::fs::write(&curl, script.as_bytes()).expect("Failed to write test curl script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perm = std::fs::metadata(&curl)
-                .expect("Failed to read test curl script metadata")
-                .permissions();
-            perm.set_mode(0o755);
-            std::fs::set_permissions(&curl, perm)
-                .expect("Failed to set test curl script permissions");
-        }
-        let new_path = format!("{}:{old_path}", bin.to_string_lossy());
-        unsafe { std::env::set_var("PATH", &new_path) };
-
-        let item = PackageItem {
-            name: "yay-bin".into(),
-            version: String::new(),
-            description: String::new(),
-            source: Source::Aur,
-            popularity: None,
-            out_of_date: None,
-            orphaned: false,
-        };
-        let txt = super::fetch_pkgbuild_fast(&item)
-            .await
-            .expect("Failed to fetch PKGBUILD in test");
-        assert!(txt.contains("pkgver=1"));
-
-        unsafe { std::env::set_var("PATH", &old_path) };
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
     #[test]
     #[allow(clippy::await_holding_lock)]
     fn pkgbuild_fetches_official_main_then_master() {

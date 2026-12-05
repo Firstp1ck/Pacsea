@@ -133,37 +133,7 @@ fn open_preflight_modal(
 /// Details:
 /// - Switches to Deps tab and syncs dependencies from cache
 fn sync_dependencies_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        dependency_info,
-        dep_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Deps;
-
-        // Simulate sync_dependencies logic
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let filtered: Vec<_> = app
-                .install_list_deps
-                .iter()
-                .filter(|dep| {
-                    dep.required_by
-                        .iter()
-                        .any(|req_by| item_names.contains(req_by))
-                })
-                .cloned()
-                .collect();
-            if !filtered.is_empty() {
-                *dependency_info = filtered;
-                *dep_selected = 0;
-            }
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Deps);
 }
 
 /// Verifies dependencies in the modal match expected state.
@@ -276,30 +246,7 @@ fn simulate_background_resolution_complete(app: &mut crate_root::state::AppState
 /// Details:
 /// - Switches to Files tab and syncs files from cache
 fn sync_files_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        tab,
-        file_info,
-        file_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Files;
-
-        // Simulate sync_files logic - should now find cached files
-        let item_names: std::collections::HashSet<String> =
-            items.iter().map(|i| i.name.clone()).collect();
-        let cached_files: Vec<_> = app
-            .install_list_files
-            .iter()
-            .filter(|file_info| item_names.contains(&file_info.name))
-            .cloned()
-            .collect();
-        if !cached_files.is_empty() {
-            *file_info = cached_files;
-            *file_selected = 0;
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Files);
 }
 
 /// Verifies files in the modal match expected state.
@@ -345,35 +292,7 @@ fn verify_files(app: &crate_root::state::AppState, expected_package_name: &str) 
 /// Details:
 /// - Switches to Services tab and syncs services from cache
 fn sync_services_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        service_info,
-        service_selected,
-        services_loaded,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Services;
-
-        // Simulate sync_services logic - should now find cached services
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let cached_services: Vec<_> = app
-                .install_list_services
-                .iter()
-                .filter(|s| s.providers.iter().any(|p| item_names.contains(p)))
-                .cloned()
-                .collect();
-            if !cached_services.is_empty() {
-                *service_info = cached_services;
-                *services_loaded = true;
-                *service_selected = 0;
-            }
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Services);
 }
 
 /// Verifies services in the modal match expected state.
@@ -496,10 +415,6 @@ fn verify_final_state(app: &crate_root::state::AppState, expected_dep_count: usi
 /// - Verifies data synchronization when background work completes
 /// - Ensures modal reflects latest cached data
 fn preflight_syncs_cache_updates_during_modal_open() {
-    unsafe {
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
-
     let test_packages = vec![create_test_package("test-package-1", "1.0.0")];
     let mut app = setup_initial_app_state(&test_packages);
     open_preflight_modal(&mut app, &test_packages);

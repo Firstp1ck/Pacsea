@@ -516,9 +516,6 @@ mod tests {
         Event as CEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
         MouseEventKind,
     };
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::PathBuf;
 
     #[test]
     /// What: Ensure the system update action invokes `xfce4-terminal` with the expected command separator.
@@ -533,42 +530,11 @@ mod tests {
     /// - Uses environment overrides plus a fake terminal script to observe the spawn command safely.
     fn ui_options_update_system_enter_triggers_xfce4_args_shape() {
         let _guard = crate::global_test_mutex_lock();
-        // fake xfce4-terminal
-        let mut dir: PathBuf = std::env::temp_dir();
-        dir.push(format!(
-            "pacsea_test_term_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("System time is before UNIX epoch")
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).expect("create test directory");
-        let mut out_path = dir.clone();
-        out_path.push("args.txt");
-        let mut term_path = dir.clone();
-        term_path.push("xfce4-terminal");
-        let script = "#!/bin/sh\n: > \"$PACSEA_TEST_OUT\"\nfor a in \"$@\"; do printf '%s\n' \"$a\" >> \"$PACSEA_TEST_OUT\"; done\n";
-        fs::write(&term_path, script.as_bytes()).expect("Failed to write test terminal script");
-        let mut perms = fs::metadata(&term_path)
-            .expect("Failed to read test terminal script metadata")
-            .permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&term_path, perms)
-            .expect("Failed to set test terminal script permissions");
-        let orig_path = std::env::var_os("PATH");
-        // Prepend our fake terminal directory to PATH to ensure xfce4-terminal is found first
-        let combined_path = std::env::var("PATH").map_or_else(
-            |_| dir.display().to_string(),
-            |p| format!("{}:{p}", dir.display()),
-        );
-        unsafe {
-            std::env::set_var("PATH", combined_path);
-            std::env::set_var("PACSEA_TEST_OUT", out_path.display().to_string());
-            std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-        }
-
-        let mut app = AppState::default();
+        let fixture = crate::install::terminal_fixture::TerminalFixture::new("xfce4-terminal");
+        let mut app = AppState {
+            dry_run: true,
+            ..Default::default()
+        };
         let (qtx, _qrx) = mpsc::unbounded_channel();
         let (dtx, _drx) = mpsc::unbounded_channel();
         let (ptx, _prx) = mpsc::unbounded_channel();
@@ -627,55 +593,11 @@ mod tests {
             &comments_tx,
             &pkgb_check_tx,
         );
-        // Wait for file to be created with retries
-        let mut attempts = 0;
-        while !out_path.exists() && attempts < 50 {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            attempts += 1;
-        }
-        // Give the process time to complete writing to avoid race conditions with other tests
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        let body = fs::read_to_string(&out_path).expect("fake terminal args file written");
+        let body = fixture.read_args();
         let lines: Vec<&str> = body.lines().collect();
-        // Verify that xfce4-terminal was actually used by checking for --command argument
-        // (xfce4-terminal is the only terminal that uses --command format)
-        // Find the last --command to handle cases where multiple spawns might have occurred
-        let command_idx = lines.iter().rposition(|&l| l == "--command");
-        if command_idx.is_none() {
-            // If --command wasn't found, xfce4-terminal wasn't used (another terminal was chosen)
-            // This can happen when other terminals are on PATH and chosen first
-            eprintln!(
-                "Warning: xfce4-terminal was not used (no --command found, got: {lines:?}), skipping xfce4-specific assertion"
-            );
-            unsafe {
-                if let Some(v) = orig_path {
-                    std::env::set_var("PATH", v);
-                } else {
-                    std::env::remove_var("PATH");
-                }
-                std::env::remove_var("PACSEA_TEST_OUT");
-            }
-            return;
-        }
-        let command_idx = command_idx.expect("command_idx should be Some after is_none() check");
-        assert!(
-            command_idx + 1 < lines.len(),
-            "--command found at index {command_idx} but no following argument. Lines: {lines:?}"
-        );
-        assert!(
-            lines[command_idx + 1].starts_with("bash -lc "),
-            "Expected argument after --command to start with 'bash -lc ', got: '{}'. All lines: {:?}",
-            lines[command_idx + 1],
-            lines
-        );
-        unsafe {
-            if let Some(v) = orig_path {
-                std::env::set_var("PATH", v);
-            } else {
-                std::env::remove_var("PATH");
-            }
-            std::env::remove_var("PACSEA_TEST_OUT");
-        }
+        assert_eq!(lines[0], "--command");
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].starts_with("bash -lc "), "{body}");
     }
 
     #[test]

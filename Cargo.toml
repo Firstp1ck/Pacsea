@@ -1,7 +1,7 @@
 #:schema https://json.schemastore.org/cargo.json
 [package]
 name = "pacsea"
-version = "0.8.2"
+version = "0.8.3"
 edition = "2024"
 rust-version = "1.91"
 authors = ["Firstpick <firstpick@users.noreply.github.com>"]
@@ -88,7 +88,6 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Syste
 [dev-dependencies]
 tempfile = "3.27.0"
 lzma-rust2 = { version = "=0.18.1", default-features = false, features = ["std", "xz", "encoder"] }
-syn = { version = "2.0.117", features = ["full", "parsing", "extra-traits"] }
 
 [lints.rust]
 missing_docs = "warn"
