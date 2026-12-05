@@ -522,7 +522,12 @@ fn installed_dependencies_are_included_in_list() {
     );
     let to_install_dep = dep("libnew", &["target"]);
     let deps = vec![installed_dep, to_install_dep];
-    let app = setup_preflight_app(PreflightTab::Deps, deps, 0, HashSet::new());
+    let mut app = setup_preflight_app(PreflightTab::Summary, Vec::new(), 0, HashSet::new());
+    app.install_list_deps = deps;
+    handle_preflight_key(
+        KeyEvent::new(KeyCode::Right, KeyModifiers::empty()),
+        &mut app,
+    );
 
     if let Modal::Preflight {
         dependency_info, ..

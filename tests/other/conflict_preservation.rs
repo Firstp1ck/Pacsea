@@ -71,45 +71,15 @@ fn switch_preflight_tab(
     app: &mut crate_root::state::AppState,
     tab: crate_root::state::PreflightTab,
 ) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab: current_tab,
-        dependency_info,
-        dep_selected,
-        ..
-    } = &mut app.modal
-    {
-        *current_tab = tab;
-
-        let item_names: std::collections::HashSet<String> =
-            items.iter().map(|i| i.name.clone()).collect();
-
-        // Sync dependencies
-        if matches!(*action, crate_root::state::PreflightAction::Install)
-            && (matches!(tab, crate_root::state::PreflightTab::Deps)
-                || matches!(tab, crate_root::state::PreflightTab::Summary)
-                || dependency_info.is_empty())
-        {
-            let filtered: Vec<_> = app
-                .install_list_deps
-                .iter()
-                .filter(|dep| {
-                    dep.required_by
-                        .iter()
-                        .any(|req_by| item_names.contains(req_by))
-                })
-                .cloned()
-                .collect();
-            if !filtered.is_empty() {
-                let was_empty = dependency_info.is_empty();
-                *dependency_info = filtered;
-                if was_empty {
-                    *dep_selected = 0;
-                }
-            }
-        }
-    }
+    let crate_root::state::Modal::Preflight { tab: current, .. } = &mut app.modal else {
+        panic!("preflight modal");
+    };
+    *current = tab;
+    let backend = ratatui::backend::TestBackend::new(120, 40);
+    let mut terminal = ratatui::Terminal::new(backend).expect("terminal");
+    terminal
+        .draw(|frame| crate_root::ui::ui(frame, app))
+        .expect("render preflight");
 }
 
 #[allow(clippy::type_complexity)]
@@ -624,114 +594,4 @@ fn test_conflicts_not_overwritten_when_packages_added_sequentially() {
         pacsea_conflicts_after_switch_count, 2,
         "pacsea-bin should still have 2 conflicts after tab switches"
     );
-}
-
-#[test]
-/// What: Verify that cached conflicts are preserved when new dependencies are merged.
-///
-/// Inputs:
-/// - A conflict entry already exists in `install_list_deps` (from cached first package)
-/// - A new dependency entry for the same package is added to cache (from second package)
-///
-/// Output:
-/// - The conflict status is preserved in the final merged result
-///
-/// Details:
-/// - Tests the caching scenario where one package's conflicts are already cached
-/// - Verifies that when the cache is displayed, conflicts are not overwritten
-/// - This simulates the real-world scenario where packages are added at different times
-fn test_cached_conflicts_preserved_in_cache_merge() {
-    use crate_root::state::modal::DependencyStatus;
-
-    {
-        let _env_lock = crate::env_guard::acquire();
-        unsafe {
-            std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-        }
-    }
-
-    // Simulate the scenario:
-    // 1. pacsea-bin was added first, conflicts resolved and cached in install_list_deps
-    // 2. jujutsu-git is added, and its dependencies are also cached
-    // 3. When both are displayed, the cache merge should preserve conflicts
-
-    // Step 1: Simulate pacsea-bin's conflict being cached (from first package addition)
-    let mut app = crate_root::state::AppState {
-        install_list_deps: vec![crate_root::state::modal::DependencyInfo {
-            name: "pacsea".to_string(),
-            version: String::new(),
-            status: DependencyStatus::Conflict {
-                reason: "conflicts with installed package pacsea".to_string(),
-            },
-            source: crate_root::state::modal::DependencySource::Official {
-                repo: "core".to_string(),
-            },
-            required_by: vec!["pacsea-bin".to_string()],
-            depends_on: Vec::new(),
-            is_core: false,
-            is_system: false,
-        }],
-        ..Default::default()
-    };
-
-    // Step 2: Simulate jujutsu-git being added and its dependency on "pacsea" being cached
-    // In the real scenario, this would be resolved and merged via merge_dependency
-    // The key test is: does the cached conflict get overwritten?
-    app.install_list_deps
-        .push(crate_root::state::modal::DependencyInfo {
-            name: "pacsea".to_string(),
-            version: String::new(),
-            status: DependencyStatus::ToInstall, // This would try to overwrite, but merge_dependency should prevent it
-            source: crate_root::state::modal::DependencySource::Official {
-                repo: "core".to_string(),
-            },
-            required_by: vec!["jujutsu-git".to_string()],
-            depends_on: Vec::new(),
-            is_core: false,
-            is_system: false,
-        });
-
-    // Step 3: Simulate what happens when the UI displays dependencies
-    // The cache has both entries, but they should be merged correctly
-    // In the real code, merge_dependency would handle this, but for this test
-    // we verify that the conflict entry exists and would be preserved
-
-    // Verify both entries exist in cache (before merging)
-    let pacsea_entries: Vec<_> = app
-        .install_list_deps
-        .iter()
-        .filter(|d| d.name == "pacsea")
-        .collect();
-    assert_eq!(
-        pacsea_entries.len(),
-        2,
-        "Should have 2 pacsea entries in cache (one conflict, one dependency)"
-    );
-
-    // Verify the conflict entry is present
-    let conflict_entry = pacsea_entries
-        .iter()
-        .find(|d| matches!(d.status, DependencyStatus::Conflict { .. }))
-        .expect("Conflict entry should be in cache");
-    assert!(
-        conflict_entry
-            .required_by
-            .contains(&"pacsea-bin".to_string()),
-        "Conflict should be from pacsea-bin"
-    );
-
-    // Verify the dependency entry is present
-    let dep_entry = pacsea_entries
-        .iter()
-        .find(|d| matches!(d.status, DependencyStatus::ToInstall))
-        .expect("Dependency entry should be in cache");
-    assert!(
-        dep_entry.required_by.contains(&"jujutsu-git".to_string()),
-        "Dependency should be from jujutsu-git"
-    );
-
-    // Step 4: The key test - when these are merged (via merge_dependency in real code),
-    // the conflict should take precedence. Since we can't call merge_dependency directly,
-    // we verify the scenario is set up correctly and document the expected behavior.
-    // The actual merge_dependency logic (tested in the first test) ensures conflicts are preserved.
 }

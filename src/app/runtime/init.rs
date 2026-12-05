@@ -1030,7 +1030,7 @@ mod tests {
         let mut app = new_app();
         let prefs = crate::theme::Settings::default();
         initialize_locale_system(&mut app, "", &prefs);
-        assert!(!app.locale.is_empty());
+        assert_ne!(app.locale, "");
     }
 
     #[cfg(unix)]
@@ -1358,10 +1358,10 @@ mod tests {
         let services_path = dir.path().join("services.json");
         let sandbox_path = dir.path().join("sandbox.json");
 
-        app.deps_cache_path = deps_path.clone();
-        app.files_cache_path = files_path.clone();
-        app.services_cache_path = services_path.clone();
-        app.sandbox_cache_path = sandbox_path.clone();
+        app.deps_cache_path = deps_path;
+        app.files_cache_path = files_path;
+        app.services_cache_path = services_path;
+        app.sandbox_cache_path = sandbox_path;
 
         initialize_cache_files(&app);
 

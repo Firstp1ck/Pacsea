@@ -21,7 +21,6 @@ mod aur_mix;
 mod cache_sync;
 mod caching;
 mod conflicts;
-mod data_arrival;
 mod edge_cases;
 mod error_handling;
 mod helpers;

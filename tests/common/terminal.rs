@@ -7,7 +7,7 @@ use std::{
 };
 
 /// Owns the fake terminal and restores its environment on drop.
-pub(crate) struct TerminalFixture {
+pub struct TerminalFixture {
     /// Keeps the private executable directory alive.
     dir: tempfile::TempDir,
     /// Original environment values.
@@ -23,7 +23,7 @@ impl TerminalFixture {
     /// Output: A fixture which owns the environment and temporary files.
     ///
     /// Details: Callers must serialize environment changes.
-    pub(crate) fn new(term_name: &str) -> Self {
+    pub fn new(term_name: &str) -> Self {
         let dir = tempfile::tempdir().expect("create terminal fixture directory");
         let output = dir.path().join("output");
         for (name, script) in [
@@ -32,7 +32,10 @@ impl TerminalFixture {
                 "#!/bin/sh\n: > \"$PACSEA_TEST_OUT.tmp\"\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> \"$PACSEA_TEST_OUT.tmp\"; done\n/bin/mv \"$PACSEA_TEST_OUT.tmp\" \"$PACSEA_TEST_OUT\"\n",
             ),
             ("sudo", "#!/bin/sh\nexit 0\n"),
-            ("pacman", "#!/bin/sh\nexit 0\n"),
+            (
+                "pacman",
+                "#!/bin/sh\ncase \"$1\" in -Qq|-Qqn|-Qm) exit 0;; *) exit 1;; esac\n",
+            ),
         ] {
             let path = dir.path().join(name);
             std::fs::write(&path, script).expect("write fixture executable");
@@ -61,7 +64,7 @@ impl TerminalFixture {
     /// Output: Newline-separated arguments.
     ///
     /// Details: Waits up to three seconds for the atomic rename.
-    pub(crate) fn read_args(&self) -> String {
+    pub fn read_args(&self) -> String {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             if let Ok(body) = std::fs::read_to_string(&self.output) {

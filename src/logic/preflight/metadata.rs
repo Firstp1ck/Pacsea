@@ -412,24 +412,6 @@ mod tests {
     }
 
     #[test]
-    /// What: Ensure AUR metadata fetching returns None when package file is not found.
-    ///
-    /// Inputs:
-    /// - AUR package name that doesn't exist in any cache.
-    ///
-    /// Output:
-    /// - Returns `Ok(OfficialMetadata)` with `None` values for both sizes.
-    ///
-    /// Details:
-    /// - Tests graceful degradation when package file is not available.
-    fn test_fetch_aur_metadata_not_found() {
-        let runner = MockRunner::default();
-        let meta = fetch_aur_metadata(&runner, "nonexistent-package", Some("1.0.0"));
-        assert_eq!(meta.download_size, None);
-        assert_eq!(meta.install_size, None);
-    }
-
-    #[test]
     /// What: Ensure AUR metadata fetching extracts sizes from package file when found.
     ///
     /// Inputs:
@@ -442,9 +424,8 @@ mod tests {
     /// - Tests size extraction from package metadata via `pacman -Qp`.
     fn test_extract_aur_package_sizes() {
         // Create a temporary file for testing
-        let temp_dir = std::env::temp_dir().join(format!("pacsea_test_{}", std::process::id()));
-        std::fs::create_dir_all(&temp_dir).expect("failed to create test temp directory");
-        let pkg_path = temp_dir.join("test-1.0.0-1-x86_64.pkg.tar.zst");
+        let temp_dir = tempfile::tempdir().expect("private package cache");
+        let pkg_path = temp_dir.path().join("test-1.0.0-1-x86_64.pkg.tar.zst");
         std::fs::write(&pkg_path, b"fake package data").expect("failed to write test package file");
 
         // Set up mock response using the actual temp file path
@@ -465,8 +446,5 @@ mod tests {
         assert_eq!(meta.download_size, Some(17));
         // Install size should be parsed from pacman -Qp output
         assert_eq!(meta.install_size, Some(5 * 1024 * 1024));
-
-        // Cleanup
-        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

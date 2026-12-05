@@ -103,8 +103,17 @@ fn optional_deps_navigation() {
 /// Details:
 /// - Tests that Enter triggers optional dependency installation.
 /// - Note: This will spawn a terminal, so it's expected to fail in test environment.
+#[cfg(unix)]
 fn optional_deps_enter_installs() {
-    let mut app = AppState::default();
+    let _fixture = crate::privilege_fixture::PrivilegeFixture::new(
+        crate::logic::privilege::AuthMode::Prompt,
+        false,
+    );
+
+    let mut app = AppState {
+        dry_run: true,
+        ..AppState::default()
+    };
     let rows = vec![create_test_row("test-pkg", false, true)];
     app.modal = crate::state::Modal::OptionalDeps {
         rows: rows.clone(),
@@ -121,7 +130,13 @@ fn optional_deps_enter_installs() {
     assert_eq!(result, Some(false));
     // Modal should transition to auth/preflight execution path.
     match app.modal {
-        crate::state::Modal::PreflightExec { .. } | crate::state::Modal::PasswordPrompt { .. } => {}
+        crate::state::Modal::PasswordPrompt {
+            purpose: crate::state::modal::PasswordPurpose::Install,
+            ref items,
+            ..
+        } => {
+            assert_eq!(items[0].name, "test-pkg");
+        }
         _ => panic!("Expected modal to transition to PreflightExec or PasswordPrompt"),
     }
 }

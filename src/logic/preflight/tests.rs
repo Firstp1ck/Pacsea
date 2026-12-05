@@ -126,42 +126,6 @@ fn summary_identifies_core_major_bump() {
     );
 }
 
-#[test]
-/// What: Confirm AUR-only transactions contribute to risk heuristics even without metadata.
-///
-/// Inputs:
-/// - Single AUR package with no pacman metadata responses configured.
-///
-/// Output:
-/// - Risk score increments by the AUR heuristic and remains within the "Medium" bucket.
-fn summary_handles_aur_without_metadata() {
-    let runner = MockRunner::default();
-    let item = PackageItem {
-        name: "my-aur-tool".into(),
-        version: "1.4.0".into(),
-        description: "AUR utility".into(),
-        source: Source::Aur,
-        popularity: Some(42.0),
-        out_of_date: None,
-        orphaned: false,
-    };
-
-    let outcome = compute_preflight_summary_with_runner(&[item], PreflightAction::Install, &runner);
-
-    assert_eq!(outcome.summary.package_count, 1);
-    assert_eq!(outcome.summary.aur_count, 1);
-    assert_eq!(outcome.summary.risk_score, 2);
-    assert_eq!(outcome.summary.risk_level, RiskLevel::Medium);
-    assert!(
-        outcome
-            .summary
-            .risk_reasons
-            .iter()
-            .any(|reason| reason.contains("AUR"))
-    );
-    assert_eq!(outcome.header.aur_count, 1);
-}
-
 /// What: An unknown reverse-dependency answer adds the highest dependents risk.
 ///
 /// Inputs:

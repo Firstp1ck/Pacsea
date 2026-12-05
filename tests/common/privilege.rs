@@ -36,6 +36,22 @@ pub struct PrivilegeFixture {
 }
 
 impl PrivilegeFixture {
+    /// What: Install an inert command double in the isolated tool directory.
+    /// Inputs: A fixed executable name and a POSIX script body.
+    /// Output: An executable scoped to this fixture.
+    /// Details: Tests use literal bodies and never inherit host tool fallback.
+    pub fn write_command(&self, name: &str, body: &str) {
+        assert!(!name.contains('/'));
+        let path = self.root.path().join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write inert command");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+                .expect("inert command permissions");
+        }
+    }
+
     /// What: Configure a password accepted by the inert sudo validator.
     ///
     /// Inputs: A fixture password, never a host credential.
@@ -112,6 +128,10 @@ impl PrivilegeFixture {
             _lock: lock,
         };
         fixture.accept_password("fixture-password");
+        fixture.write_command(
+            "pacman",
+            "case \"$1\" in -Qq|-Qqn|-Qm) exit 0;; *) exit 1;; esac",
+        );
         fixture
     }
 }

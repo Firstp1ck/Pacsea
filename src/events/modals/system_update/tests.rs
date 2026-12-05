@@ -185,8 +185,15 @@ fn system_update_toggle() {
 /// Details:
 /// - Tests that Enter triggers password prompt before system update execution.
 /// - Verifies that `pending_update_commands` is set with the update commands.
+#[cfg(unix)]
 fn system_update_enter_executes() {
+    let _fixture = crate::privilege_fixture::PrivilegeFixture::new(
+        crate::logic::privilege::AuthMode::Prompt,
+        false,
+    );
+
     let mut app = AppState {
+        dry_run: true,
         modal: crate::state::Modal::SystemUpdate {
             do_mirrors: false,
             do_pacman: true,
@@ -265,8 +272,15 @@ fn system_update_enter_executes() {
 ///
 /// Details:
 /// - Tests that enabling force sync uses the force database refresh flag.
+#[cfg(unix)]
 fn system_update_force_sync_uses_syyu() {
+    let _fixture = crate::privilege_fixture::PrivilegeFixture::new(
+        crate::logic::privilege::AuthMode::Prompt,
+        false,
+    );
+
     let mut app = AppState {
+        dry_run: true,
         modal: crate::state::Modal::SystemUpdate {
             do_mirrors: false,
             do_pacman: true,
@@ -334,8 +348,15 @@ fn system_update_force_sync_uses_syyu() {
 ///
 /// Details:
 /// - Tests that when both pacman and AUR updates are selected, AUR uses `-Sua` to avoid redundant official package updates.
+#[cfg(unix)]
 fn system_update_aur_uses_sua_when_pacman_selected() {
+    let _fixture = crate::privilege_fixture::PrivilegeFixture::new(
+        crate::logic::privilege::AuthMode::Prompt,
+        false,
+    );
+
     let mut app = AppState {
+        dry_run: true,
         modal: crate::state::Modal::SystemUpdate {
             do_mirrors: false,
             do_pacman: true,
@@ -418,8 +439,15 @@ fn system_update_aur_uses_sua_when_pacman_selected() {
 /// Details:
 /// - Tests that when only AUR update is selected, AUR uses `-Sua` to update only AUR packages.
 /// - AUR helpers will handle dependency resolution and report if newer official packages are needed.
+#[cfg(unix)]
 fn system_update_aur_uses_sua_when_only_aur_selected() {
+    let _fixture = crate::privilege_fixture::PrivilegeFixture::new(
+        crate::logic::privilege::AuthMode::Prompt,
+        false,
+    );
+
     let mut app = AppState {
+        dry_run: true,
         modal: crate::state::Modal::SystemUpdate {
             do_mirrors: false,
             do_pacman: false,

@@ -186,6 +186,8 @@ mod tests {
     /// Details:
     /// - Overrides `HOME` to a temp dir and restores it afterwards to avoid polluting the user environment.
     fn settings_parse_values_and_keybinds_with_defaults_on_invalid_sum() {
+        use crate::theme::types::KeyChord;
+        use crossterm::event::{KeyCode, KeyModifiers};
         let _guard = crate::theme::test_mutex()
             .lock()
             .expect("Test mutex poisoned");
@@ -228,8 +230,6 @@ mod tests {
         assert!(s.show_recent_pane);
         assert!(!s.show_install_pane);
         assert!(s.show_keybinds_footer);
-        use crate::theme::types::KeyChord;
-        use crossterm::event::{KeyCode, KeyModifiers};
         assert_eq!(
             s.keymap.exit,
             vec![KeyChord {

@@ -62,12 +62,17 @@ fn integration_install_direct_passwordless_sudo_active() {
         }
 
         // Verify executor request has no password
-        if let Some(ExecutorRequest::Install { password, .. }) = &app.pending_executor_request {
-            assert!(
-                password.is_none(),
-                "Expected no password for passwordless sudo"
-            );
-        }
+        let Some(ExecutorRequest::Install {
+            password,
+            items,
+            dry_run,
+            ..
+        }) = &app.pending_executor_request
+        else {
+            panic!("install request required");
+        };
+        assert!(password.is_none() && *dry_run);
+        assert_eq!(items[0].name, "test-pkg");
     });
 }
 
@@ -135,6 +140,8 @@ fn integration_install_direct_multiple_packages_passwordless_active() {
                 {
                     assert_eq!(items.len(), 3);
                     assert!(password.is_none());
+                } else {
+                    panic!("batch install request required");
                 }
             }
         }

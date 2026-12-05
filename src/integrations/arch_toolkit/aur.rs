@@ -672,14 +672,16 @@ mod tests {
             out_of_date: None,
             orphaned: false,
         };
-        let mut details = arch_toolkit::AurPackageDetails::default();
-        details.name = "ripgrep-git".into();
-        details.version = "1.2.3".into();
-        details.description = "cool".into();
-        details.url = "https://aur.example/ripgrep".into();
-        details.popularity = Some(std::f64::consts::PI);
-        details.maintainer = Some("someuser".into());
-        details.out_of_date = Some(1_704_067_200);
+        let details = arch_toolkit::AurPackageDetails {
+            name: "ripgrep-git".into(),
+            version: "1.2.3".into(),
+            description: "cool".into(),
+            url: "https://aur.example/ripgrep".into(),
+            popularity: Some(std::f64::consts::PI),
+            maintainer: Some("someuser".into()),
+            out_of_date: Some(1_704_067_200),
+            ..Default::default()
+        };
         let converted = super::package_details(details, &fallback);
         assert_eq!(converted.repository, "AUR");
         assert_eq!(converted.name, "ripgrep-git");
