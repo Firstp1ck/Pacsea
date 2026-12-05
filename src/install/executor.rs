@@ -785,7 +785,12 @@ mod tests {
     /// Details:
     /// - Ensures commands are properly formatted and don't include terminal hold prompts.
     /// - Uses privilege abstraction so output adapts to active tool (sudo or doas).
+    #[cfg(unix)]
     fn executor_build_install_command_variants() {
+        let _fixture = crate::privilege_fixture::PrivilegeFixture::new(
+            crate::logic::privilege::AuthMode::Prompt,
+            false,
+        );
         let tool = crate::logic::privilege::active_tool().expect("privilege tool");
         let bin = tool.binary_name();
 
@@ -799,13 +804,6 @@ mod tests {
 
         let aur_pkg = create_test_package("yay-bin", Source::Aur);
 
-        let installed_set = crate::logic::deps::get_installed_packages();
-        let provided_set = crate::logic::deps::get_provided_packages(&installed_set);
-        let is_installed = crate::logic::deps::is_package_installed_or_provided(
-            "ripgrep",
-            &installed_set,
-            &provided_set,
-        );
         let cmd1 = build_install_command_for_executor(
             std::slice::from_ref(&official_pkg),
             None,
@@ -813,18 +811,7 @@ mod tests {
             false,
         )
         .expect("build install");
-        if is_installed {
-            assert!(
-                cmd1.contains("pacman -S --noconfirm -- ripgrep"),
-                "expected validated package operand in: {cmd1}"
-            );
-            assert!(!cmd1.contains("--needed"));
-        } else {
-            assert!(
-                cmd1.contains("pacman -S --needed --noconfirm -- ripgrep"),
-                "expected validated package operand in: {cmd1}"
-            );
-        }
+        assert!(cmd1.contains("pacman -S --needed --noconfirm -- ripgrep"));
         assert!(!cmd1.contains("Press any key to close"));
 
         // Official package with password (only works when tool supports stdin password)
@@ -837,17 +824,7 @@ mod tests {
         .expect("build install");
         if tool.capabilities().supports_stdin_password {
             assert!(cmd2.contains("printf "), "expected printf in: {cmd2}");
-            if is_installed {
-                assert!(
-                    cmd2.contains("pacman -S --noconfirm -- ripgrep"),
-                    "expected validated package operand in password command: {cmd2}"
-                );
-            } else {
-                assert!(
-                    cmd2.contains("pacman -S --needed --noconfirm -- ripgrep"),
-                    "expected validated package operand in password command: {cmd2}"
-                );
-            }
+            assert!(cmd2.contains("pacman -S --needed --noconfirm -- ripgrep"));
         } else {
             assert!(
                 cmd2.contains(&format!("{bin} pacman")),
@@ -941,7 +918,12 @@ mod tests {
     ///
     /// Details:
     /// - Multiple packages should be space-separated in the command.
+    #[cfg(unix)]
     fn executor_build_multiple_official() {
+        let _fixture = crate::privilege_fixture::PrivilegeFixture::new(
+            crate::logic::privilege::AuthMode::Prompt,
+            false,
+        );
         let pkg1 = create_test_package(
             "ripgrep",
             Source::Official {
@@ -957,39 +939,11 @@ mod tests {
             },
         );
 
-        let installed_set = crate::logic::deps::get_installed_packages();
-        let provided_set = crate::logic::deps::get_provided_packages(&installed_set);
-        let ripgrep_installed = crate::logic::deps::is_package_installed_or_provided(
-            "ripgrep",
-            &installed_set,
-            &provided_set,
-        );
-        let fd_installed = crate::logic::deps::is_package_installed_or_provided(
-            "fd",
-            &installed_set,
-            &provided_set,
-        );
-        let has_reinstall = ripgrep_installed || fd_installed;
-
         let cmd = build_install_command_for_executor(&[pkg1, pkg2], None, false, false)
             .expect("build install");
         assert!(cmd.contains("ripgrep"));
         assert!(cmd.contains("fd"));
-        let bin = crate::logic::privilege::active_tool()
-            .expect("privilege tool")
-            .binary_name();
-        if has_reinstall {
-            assert!(
-                cmd.contains(&format!("{bin} pacman -S --noconfirm")),
-                "expected '{bin} pacman -S --noconfirm' in: {cmd}"
-            );
-            assert!(!cmd.contains("--needed"));
-        } else {
-            assert!(
-                cmd.contains(&format!("{bin} pacman -S --needed --noconfirm")),
-                "expected '{bin} pacman -S --needed --noconfirm' in: {cmd}"
-            );
-        }
+        assert!(cmd.contains("sudo pacman -S --needed --noconfirm -- ripgrep fd"));
     }
 
     #[test]

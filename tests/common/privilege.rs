@@ -27,6 +27,8 @@ pub struct PrivilegeFixture {
     passwordless: bool,
     /// Previous executable search path.
     original_path: Option<OsString>,
+    /// Previous username.
+    original_user: Option<OsString>,
     /// Previous terminal setup mode.
     original_headless: Option<OsString>,
     /// Previous effective configuration root.
@@ -111,10 +113,12 @@ impl PrivilegeFixture {
                     .expect("fixture permissions");
             }
         }
+        let original_user = std::env::var_os("USER");
         let original_path = std::env::var_os("PATH");
         let original_config = pacsea::theme::config_dir();
         let original_headless = std::env::var_os("PACSEA_TEST_HEADLESS");
         unsafe {
+            std::env::set_var("USER", "fixture-user");
             std::env::set_var("PATH", root.path());
             std::env::set_var("PACSEA_TEST_HEADLESS", "1");
         }
@@ -123,6 +127,7 @@ impl PrivilegeFixture {
             root,
             passwordless,
             original_path,
+            original_user,
             original_config,
             original_headless,
             _lock: lock,
@@ -150,6 +155,11 @@ impl Drop for PrivilegeFixture {
     fn drop(&mut self) {
         pacsea::theme::set_config_dir_override(Some(self.original_config.clone()));
         unsafe {
+            if let Some(user) = &self.original_user {
+                std::env::set_var("USER", user);
+            } else {
+                std::env::remove_var("USER");
+            }
             if let Some(value) = &self.original_headless {
                 std::env::set_var("PACSEA_TEST_HEADLESS", value);
             } else {

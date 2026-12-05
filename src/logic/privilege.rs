@@ -1763,12 +1763,18 @@ mod tests {
     }
 
     #[test]
-    fn detect_fprintd_enrolled_does_not_panic() {
-        let _result = detect_fprintd_enrolled();
-    }
-
-    #[test]
-    fn is_fingerprint_available_does_not_panic() {
-        let _result = is_fingerprint_available();
+    #[cfg(unix)]
+    fn detect_fprintd_enrollment_with_isolated_commands() {
+        let fixture = crate::privilege_fixture::PrivilegeFixture::new(AuthMode::Prompt, false);
+        assert!(!detect_fprintd_enrolled());
+        fixture.write_command(
+            "fprintd-list",
+            "[ \"$1\" = fixture-user ] || exit 1\necho ' - #0: right-index-finger' ",
+        );
+        assert!(detect_fprintd_enrolled());
+        fixture.write_command("fprintd-list", "echo 'No fingerprints enrolled' ");
+        assert!(!detect_fprintd_enrolled());
+        fixture.write_command("fprintd-list", "echo right-index-finger\nexit 1");
+        assert!(!detect_fprintd_enrolled());
     }
 }
