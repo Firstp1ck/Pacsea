@@ -1093,7 +1093,7 @@ mod tests {
                     &mut app,
                     area,
                     &entries,
-                    &[99],
+                    &[],
                     0,
                     0,
                     true,
@@ -1113,10 +1113,8 @@ mod tests {
             all_text.push('\n');
         }
 
-        assert!(
-            all_text.contains("No updates match filter")
-                || all_text.contains("No updates available")
-        );
+        assert!(all_text.contains("No updates match filter"));
+        assert!(!all_text.contains("No updates available"));
     }
 
     #[test]

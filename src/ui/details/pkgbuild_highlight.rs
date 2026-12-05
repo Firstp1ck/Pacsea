@@ -380,7 +380,17 @@ depends=('bash')
 ";
 
         let lines = highlight_pkgbuild(pkgbuild, &th);
-        assert_ne!(lines, [] as [ratatui::prelude::Line<'_>; 0]);
+        let reconstructed: Vec<String> = lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(reconstructed.concat(), pkgbuild);
+        assert_ne!(lines[0].spans[0].style, lines[2].spans[0].style);
     }
 
     fn reset_cache() {
