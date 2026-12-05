@@ -53,7 +53,7 @@ fn test_sync_sandbox_early_return_remove() {
 ///
 /// Inputs:
 /// - `tab`: `PreflightTab::Summary`
-/// - `sandbox_info`: Empty vector
+/// - `sandbox_info`: Existing data distinct from the cache
 ///
 /// Output:
 /// - `sandbox_info` remains unchanged
@@ -61,8 +61,16 @@ fn test_sync_sandbox_early_return_remove() {
 /// Details:
 /// - Verifies that sandbox sync is skipped when not on Sandbox tab.
 #[test]
+#[allow(clippy::field_reassign_with_default)]
 fn test_sync_sandbox_early_return_wrong_tab() {
-    let app = AppState::default();
+    let mut app = AppState::default();
+    app.install_list_sandbox = vec![crate::logic::sandbox::SandboxInfo {
+        package_name: "test-pkg".to_string(),
+        depends: Vec::new(),
+        makedepends: Vec::new(),
+        checkdepends: Vec::new(),
+        optdepends: Vec::new(),
+    }];
     let items = vec![PackageItem {
         name: "test-pkg".to_string(),
         version: "1.0".to_string(),
@@ -74,7 +82,13 @@ fn test_sync_sandbox_early_return_wrong_tab() {
     }];
     let action = PreflightAction::Install;
     let tab = PreflightTab::Summary;
-    let mut sandbox_info = Vec::new();
+    let mut sandbox_info = vec![crate::logic::sandbox::SandboxInfo {
+        package_name: "old".to_string(),
+        depends: Vec::new(),
+        makedepends: Vec::new(),
+        checkdepends: Vec::new(),
+        optdepends: Vec::new(),
+    }];
     let mut sandbox_loaded = false;
 
     sync::sync_sandbox(
@@ -86,5 +100,7 @@ fn test_sync_sandbox_early_return_wrong_tab() {
         &mut sandbox_loaded,
     );
 
-    assert!(sandbox_info.is_empty());
+    assert_eq!(sandbox_info.len(), 1);
+    assert_eq!(sandbox_info[0].package_name, "old");
+    assert!(!sandbox_loaded);
 }
