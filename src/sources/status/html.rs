@@ -1,8 +1,9 @@
 use crate::state::ArchStatusColor;
 
 use super::utils::{
-    extract_arch_systems_status_color, extract_aur_today_percent, extract_aur_today_rect_color,
-    extract_status_updates_today_color, severity_max, today_ymd_utc,
+    extract_arch_systems_status_color, extract_aur_today_percent_on_date,
+    extract_aur_today_rect_color_on_date, extract_status_updates_today_color, severity_max,
+    today_ymd_utc,
 };
 
 /// What: Check if AUR specifically shows "Down" status in the monitors section.
@@ -98,8 +99,8 @@ pub(super) fn is_aur_down_in_monitors(body: &str) -> bool {
 ///
 /// Output:
 /// - Formatted suffix string with AUR uptime percentage if available.
-fn format_aur_pct_suffix(body: &str) -> String {
-    extract_aur_today_percent(body)
+fn format_aur_pct_suffix(body: &str, date: Option<(i32, u32, u32)>) -> String {
+    date.and_then(|date| extract_aur_today_percent_on_date(body, date))
         .map(|p| format!(" — AUR today: {p}%"))
         .unwrap_or_default()
 }
@@ -108,6 +109,7 @@ fn format_aur_pct_suffix(body: &str) -> String {
 ///
 /// Inputs:
 /// - `body`: Raw HTML content.
+/// - `date`: UTC date, if available.
 /// - `systems_status_color`: Detected systems status color.
 /// - `aur_is_down`: Whether AUR is specifically down.
 ///
@@ -117,8 +119,9 @@ fn handle_arch_systems_status(
     body: &str,
     systems_status_color: ArchStatusColor,
     aur_is_down: bool,
+    date: Option<(i32, u32, u32)>,
 ) -> (String, ArchStatusColor) {
-    let aur_pct_suffix = format_aur_pct_suffix(body);
+    let aur_pct_suffix = format_aur_pct_suffix(body, date);
     if aur_is_down {
         return (
             format!("Status: AUR Down{aur_pct_suffix}"),
@@ -141,11 +144,12 @@ fn handle_arch_systems_status(
 ///
 /// Inputs:
 /// - `body`: Raw HTML content.
+/// - `date`: UTC date, if available.
 /// - `outage_pos`: Position where outage key was found.
 ///
 /// Output:
 /// - `true` if outage is for today, `false` otherwise.
-fn is_outage_today(body: &str, outage_pos: usize) -> bool {
+fn is_outage_today(body: &str, outage_pos: usize, date: Option<(i32, u32, u32)>) -> bool {
     let start = outage_pos.saturating_sub(220);
     let region = &body[start..std::cmp::min(body.len(), outage_pos + 220)];
     let months = [
@@ -187,8 +191,7 @@ fn is_outage_today(body: &str, outage_pos: usize) -> bool {
                 count += 1;
             }
             if count == 4
-                && let (Ok(day), Some((ty, tm, td))) =
-                    (day_s.trim().parse::<u32>(), today_ymd_utc())
+                && let (Ok(day), Some((ty, tm, td))) = (day_s.trim().parse::<u32>(), date)
             {
                 let month_idx = u32::try_from(
                     months
@@ -212,6 +215,7 @@ fn is_outage_today(body: &str, outage_pos: usize) -> bool {
 /// Inputs:
 /// - `body`: Raw HTML content.
 /// - `lowered`: Lowercased body.
+/// - `date`: UTC date, if available.
 /// - `outage_pos`: Position where outage key was found.
 /// - `aur_pct_suffix`: AUR percentage suffix.
 /// - `aur_pct_opt`: Optional AUR percentage.
@@ -222,14 +226,14 @@ fn is_outage_today(body: &str, outage_pos: usize) -> bool {
 /// - `(text, color)` tuple representing the status.
 fn handle_outage_announcement(
     body: &str,
-    _lowered: &str,
     outage_pos: usize,
     aur_pct_suffix: &str,
     aur_pct_opt: Option<u32>,
     final_color: Option<ArchStatusColor>,
     has_all_ok: bool,
+    date: Option<(i32, u32, u32)>,
 ) -> (String, ArchStatusColor) {
-    if is_outage_today(body, outage_pos) {
+    if is_outage_today(body, outage_pos, date) {
         let forced_color = match aur_pct_opt {
             Some(p) if p < 90 => ArchStatusColor::IncidentSevereToday,
             _ => ArchStatusColor::IncidentToday,
@@ -262,6 +266,24 @@ fn handle_outage_announcement(
 /// Output:
 /// - Tuple `(message, color)` representing a concise status and visual color classification.
 pub(super) fn parse_arch_status_from_html(body: &str) -> (String, ArchStatusColor) {
+    parse_arch_status_on_date(body, today_ymd_utc())
+}
+
+/// What: Parse the status page for a given date.
+///
+/// Inputs:
+/// - `body`: Status page HTML.
+/// - `date`: UTC date, or none if unavailable.
+///
+/// Output:
+/// - Status text and severity.
+///
+/// Details:
+/// - All date-dependent checks use the same date.
+fn parse_arch_status_on_date(
+    body: &str,
+    date: Option<(i32, u32, u32)>,
+) -> (String, ArchStatusColor) {
     let lowered = body.to_lowercase();
     let has_all_ok = lowered.contains("all systems operational");
 
@@ -274,19 +296,19 @@ pub(super) fn parse_arch_status_from_html(body: &str) -> (String, ArchStatusColo
             ArchStatusColor::IncidentToday | ArchStatusColor::IncidentSevereToday
         )
     {
-        return handle_arch_systems_status(body, systems_status_color, aur_is_down);
+        return handle_arch_systems_status(body, systems_status_color, aur_is_down, date);
     }
 
     if aur_is_down {
-        let aur_pct_suffix = format_aur_pct_suffix(body);
+        let aur_pct_suffix = format_aur_pct_suffix(body, date);
         return (
             format!("Status: AUR Down{aur_pct_suffix}"),
             ArchStatusColor::IncidentSevereToday,
         );
     }
 
-    let aur_pct_opt = extract_aur_today_percent(body);
-    let aur_pct_suffix = format_aur_pct_suffix(body);
+    let aur_pct_opt = date.and_then(|date| extract_aur_today_percent_on_date(body, date));
+    let aur_pct_suffix = format_aur_pct_suffix(body, date);
     let aur_color_from_pct = aur_pct_opt.map(|p: u32| {
         if p > 95 {
             ArchStatusColor::Operational
@@ -296,8 +318,9 @@ pub(super) fn parse_arch_status_from_html(body: &str) -> (String, ArchStatusColo
             ArchStatusColor::IncidentSevereToday
         }
     });
-    let aur_color_from_rect = extract_aur_today_rect_color(body);
-    let status_update_color = extract_status_updates_today_color(body);
+    let aur_color_from_rect =
+        date.and_then(|date| extract_aur_today_rect_color_on_date(body, date));
+    let status_update_color = date.and_then(|date| extract_status_updates_today_color(body, date));
 
     let final_color = arch_systems_status_color
         .or(aur_color_from_rect)
@@ -308,12 +331,12 @@ pub(super) fn parse_arch_status_from_html(body: &str) -> (String, ArchStatusColo
     if let Some(pos) = lowered.find(outage_key) {
         return handle_outage_announcement(
             body,
-            &lowered,
             pos,
             &aur_pct_suffix,
             aur_pct_opt,
             final_color,
             has_all_ok,
+            date,
         );
     }
 
@@ -394,43 +417,7 @@ mod tests {
     /// - Builds several HTML variants to confirm the parser reacts to both high-level outage banners and raw percentages.
     #[allow(clippy::many_single_char_names)]
     fn status_parse_color_by_percentage_and_outage() {
-        let (y, m, d) = {
-            let out = std::process::Command::new("date")
-                .args(["-u", "+%Y-%m-%d"])
-                .output();
-            let Ok(o) = out else { return };
-            if !o.status.success() {
-                return;
-            }
-            let Ok(s) = String::from_utf8(o.stdout) else {
-                return;
-            };
-            let mut it = s.trim().split('-');
-            let (Some(y), Some(m), Some(d)) = (it.next(), it.next(), it.next()) else {
-                return;
-            };
-            let (Ok(y), Ok(m), Ok(d)) = (y.parse::<i32>(), m.parse::<u32>(), d.parse::<u32>())
-            else {
-                return;
-            };
-            (y, m, d)
-        };
-        let months = [
-            "January",
-            "February",
-            "March",
-            "April",
-            "May",
-            "June",
-            "July",
-            "August",
-            "September",
-            "October",
-            "November",
-            "December",
-        ];
-        let month_name = months[(m - 1) as usize];
-        let date_str = format!("{month_name} {d}, {y}");
+        let date_str = "February 29, 2024";
 
         let make_html = |percent: u32, outage: bool| -> String {
             format!(
@@ -444,23 +431,23 @@ mod tests {
         };
 
         let html_green = make_html(97, false);
-        let (_txt, color) = parse_arch_status_from_html(&html_green);
+        let (_txt, color) = parse_arch_status_on_date(&html_green, Some((2024, 2, 29)));
         assert_eq!(color, ArchStatusColor::Operational);
 
         let html_yellow = make_html(95, false);
-        let (_txt, color) = parse_arch_status_from_html(&html_yellow);
+        let (_txt, color) = parse_arch_status_on_date(&html_yellow, Some((2024, 2, 29)));
         assert_eq!(color, ArchStatusColor::IncidentToday);
 
         let html_red = make_html(89, false);
-        let (_txt, color) = parse_arch_status_from_html(&html_red);
+        let (_txt, color) = parse_arch_status_on_date(&html_red, Some((2024, 2, 29)));
         assert_eq!(color, ArchStatusColor::IncidentSevereToday);
 
         let html_outage = make_html(97, true);
-        let (_txt, color) = parse_arch_status_from_html(&html_outage);
+        let (_txt, color) = parse_arch_status_on_date(&html_outage, Some((2024, 2, 29)));
         assert_eq!(color, ArchStatusColor::IncidentToday);
 
         let html_outage_red = make_html(80, true);
-        let (_txt, color) = parse_arch_status_from_html(&html_outage_red);
+        let (_txt, color) = parse_arch_status_on_date(&html_outage_red, Some((2024, 2, 29)));
         assert_eq!(color, ArchStatusColor::IncidentSevereToday);
     }
 
@@ -477,48 +464,12 @@ mod tests {
     /// - Ensures the parser checks the SVG dataset first so maintenance banners with stale percentages still reflect current outages.
     #[allow(clippy::many_single_char_names)]
     fn status_parse_prefers_svg_rect_color() {
-        let (y, m, d) = {
-            let out = std::process::Command::new("date")
-                .args(["-u", "+%Y-%m-%d"])
-                .output();
-            let Ok(o) = out else { return };
-            if !o.status.success() {
-                return;
-            }
-            let Ok(s) = String::from_utf8(o.stdout) else {
-                return;
-            };
-            let mut it = s.trim().split('-');
-            let (Some(y), Some(m), Some(d)) = (it.next(), it.next(), it.next()) else {
-                return;
-            };
-            let (Ok(y), Ok(m), Ok(d)) = (y.parse::<i32>(), m.parse::<u32>(), d.parse::<u32>())
-            else {
-                return;
-            };
-            (y, m, d)
-        };
-        let months = [
-            "January",
-            "February",
-            "March",
-            "April",
-            "May",
-            "June",
-            "July",
-            "August",
-            "September",
-            "October",
-            "November",
-            "December",
-        ];
-        let month_name = months[(m - 1) as usize];
-        let date_str = format!("{month_name} {d}, {y}");
+        let date_str = "February 29, 2024";
 
         let html = format!(
             "<html>\n  <body>\n    <h2>Uptime Last 90 days</h2>\n    <div>Monitors (default)</div>\n    <div>AUR</div>\n    <svg>\n      <rect x=\"900\" y=\"0\" width=\"10\" height=\"10\" fill=\"#f59e0b\"></rect>\n    </svg>\n    <div>{date_str}</div>\n    <div>97% uptime</div>\n  </body>\n</html>"
         );
-        let (_txt, color) = parse_arch_status_from_html(&html);
+        let (_txt, color) = parse_arch_status_on_date(&html, Some((2024, 2, 29)));
         assert_eq!(color, ArchStatusColor::IncidentToday);
     }
 

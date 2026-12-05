@@ -190,7 +190,22 @@ const fn is_leap_year(year: i32) -> bool {
 /// Output:
 /// - `Some(percent)` like 97 for today's cell; `None` if not found.
 pub(super) fn extract_aur_today_percent(body: &str) -> Option<u32> {
-    let (year, month, day) = today_ymd_utc()?;
+    extract_aur_today_percent_on_date(body, today_ymd_utc()?)
+}
+
+/// What: Extract the status for a specified UTC date.
+///
+/// Inputs:
+/// - `body`: Status page HTML.
+/// - `date`: Year, month and day to locate.
+///
+/// Output:
+/// - The matching value, if present.
+///
+/// Details:
+/// - Uses the same parsing rules as the current-date wrapper.
+pub(super) fn extract_aur_today_percent_on_date(body: &str, date: (i32, u32, u32)) -> Option<u32> {
+    let (year, month, day) = date;
     let months = [
         "January",
         "February",
@@ -289,7 +304,25 @@ fn digits_before_percent(s: &str, pct_idx: usize) -> Option<String> {
 /// Details: Focuses on the "Uptime Last 90 days" AUR section, locates today's date label, then scans
 /// surrounding SVG rectangles for Tailwind-like fill colors that indicate green/yellow/red severity.
 pub(super) fn extract_aur_today_rect_color(body: &str) -> Option<ArchStatusColor> {
-    let (year, month, day) = today_ymd_utc()?;
+    extract_aur_today_rect_color_on_date(body, today_ymd_utc()?)
+}
+
+/// What: Extract the status for a specified UTC date.
+///
+/// Inputs:
+/// - `body`: Status page HTML.
+/// - `date`: Year, month and day to locate.
+///
+/// Output:
+/// - The matching value, if present.
+///
+/// Details:
+/// - Uses the same parsing rules as the current-date wrapper.
+pub(super) fn extract_aur_today_rect_color_on_date(
+    body: &str,
+    date: (i32, u32, u32),
+) -> Option<ArchStatusColor> {
+    let (year, month, day) = date;
     let months = [
         "January",
         "February",
@@ -388,15 +421,18 @@ pub(super) fn extract_aur_today_rect_color(body: &str) -> Option<ArchStatusColor
     None
 }
 
-/// What: Derive today's AUR severity from the textual "Status updates" section.
+/// What: Derive AUR severity for a date from the textual "Status updates" section.
 ///
 /// Input: Raw status page HTML used for keyword scanning.
 /// Output: `Some(ArchStatusColor)` when today's entry references the AUR with notable keywords; `None` otherwise.
 ///
 /// Details: Narrows to the status updates block, finds today's date string, and searches a sliding window for
 /// AUR mentions coupled with severe or moderate keywords to upgrade incident severity heuristics.
-pub(super) fn extract_status_updates_today_color(body: &str) -> Option<ArchStatusColor> {
-    let (year, month, day) = today_ymd_utc()?;
+pub(super) fn extract_status_updates_today_color(
+    body: &str,
+    date: (i32, u32, u32),
+) -> Option<ArchStatusColor> {
+    let (year, month, day) = date;
     let months = [
         "January",
         "February",
@@ -494,6 +530,7 @@ mod tests {
     /// What: Detect "Status: Arch systems..." pattern with "Some Systems down" or "Down" indicators.
     ///
     /// Inputs:
+    /// - `date`: UTC year, month and day to locate.
     /// - HTML snippets containing "Status: Arch systems..." followed by "Some Systems down" or "Down" status.
     /// - HTML with monitors section showing "Down" status.
     ///
