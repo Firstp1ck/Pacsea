@@ -689,10 +689,24 @@ mod tests {
         app.history_state.select(Some(0));
         find_in_recent(&mut app, true);
         assert_eq!(app.history_state.selected(), Some(1));
+        assert_eq!(
+            app.history_state
+                .selected()
+                .and_then(|i| app.recent_value_at(i))
+                .as_deref(),
+            Some("beta")
+        );
         assert_eq!(app.pane_find.as_deref(), Some("a"));
         app.history_state.select(Some(2));
         find_in_recent(&mut app, true);
         assert_eq!(app.history_state.selected(), Some(0));
+        assert_eq!(
+            app.history_state
+                .selected()
+                .and_then(|i| app.recent_value_at(i))
+                .as_deref(),
+            Some("alpha")
+        );
     }
 
     #[test]
@@ -733,6 +747,14 @@ mod tests {
         app.install_state.select(Some(1));
         find_in_install(&mut app, true);
         assert_eq!(app.install_state.selected(), Some(0));
+        assert_eq!(
+            app.install_state
+                .selected()
+                .and_then(|i| app.install_list.get(i))
+                .map(|item| item.name.as_str()),
+            Some("ripgrep")
+        );
+        assert_eq!(app.pane_find.as_deref(), Some("rip"));
     }
 
     #[test]

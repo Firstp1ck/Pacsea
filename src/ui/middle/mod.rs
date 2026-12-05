@@ -258,9 +258,8 @@ mod tests {
         })
         .expect("Failed to render middle pane");
 
-        // Should render without panic with enlarged right pane
-        assert!(app.install_rect.is_some());
-        assert!(app.downgrade_rect.is_some());
+        assert_eq!(app.install_rect.map(|rect| rect.2), Some(25));
+        assert_eq!(app.downgrade_rect.map(|rect| rect.2), Some(25));
     }
 
     /// What: Verify layout calculation reassigns space when panes are hidden.
@@ -283,6 +282,8 @@ mod tests {
             show_install_pane: false,
             focus: crate::state::Focus::Search,
             input: "test".into(),
+            recent_rect: Some((1, 1, 1, 1)),
+            install_rect: Some((1, 1, 1, 1)),
             ..Default::default()
         };
 
@@ -292,7 +293,8 @@ mod tests {
         })
         .expect("Failed to render middle pane");
 
-        // Recent and install rects should be None
+        assert_eq!(term.backend().buffer()[(0, 0)].symbol(), "╭");
+        assert_eq!(term.backend().buffer()[(119, 0)].symbol(), "╮");
         assert!(app.recent_rect.is_none());
         assert!(app.install_rect.is_none());
     }
