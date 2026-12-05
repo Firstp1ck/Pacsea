@@ -3244,7 +3244,8 @@ mod tests {
 
     /// Run one plain Git command for test fixtures, isolated from user configuration.
     fn fixture_git(git: &std::path::Path, dir: &std::path::Path, args: &[&str]) -> String {
-        let output = std::process::Command::new(git)
+        let mut command = std::process::Command::new(git);
+        command
             .arg("-C")
             .arg(dir)
             .args([
@@ -3255,9 +3256,8 @@ mod tests {
             ])
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .output()
-            .expect("git runs");
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        let output = crate::command_fixture::run(&mut command, &[]);
         assert!(output.status.success(), "git {args:?} failed");
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }

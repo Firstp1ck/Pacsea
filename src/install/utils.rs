@@ -226,10 +226,10 @@ const EDITOR_FALLBACK_MESSAGE: &str = "No terminal editor found (nvim/vim/emacsc
 pub fn editor_open_config_command(path: &std::path::Path) -> String {
     let path_str = path.display().to_string();
     let path_quoted = shell_single_quote(&path_str);
-    // path_quoted is already single-quoted, so the full argument to echo is one safe string.
+    // Parse editor flags separately so eval never reparses the file path.
     format!(
-        "( [ -n \"${{VISUAL}}\" ] && command -v \"${{VISUAL%% *}}\" >/dev/null 2>&1 && eval \"${{VISUAL}}\" {path_quoted} ) || \
-         ( [ -n \"${{EDITOR}}\" ] && command -v \"${{EDITOR%% *}}\" >/dev/null 2>&1 && eval \"${{EDITOR}}\" {path_quoted} ) || \
+        "( [ -n \"${{VISUAL}}\" ] && command -v \"${{VISUAL%% *}}\" >/dev/null 2>&1 && eval \"set -- ${{VISUAL}}\" && \"$@\" {path_quoted} ) || \
+         ( [ -n \"${{EDITOR}}\" ] && command -v \"${{EDITOR%% *}}\" >/dev/null 2>&1 && eval \"set -- ${{EDITOR}}\" && \"$@\" {path_quoted} ) || \
          ((command -v nvim >/dev/null 2>&1 || pacman -Qi neovim >/dev/null 2>&1) && nvim {path_quoted}) || \
          ((command -v vim >/dev/null 2>&1 || pacman -Qi vim >/dev/null 2>&1) && vim {path_quoted}) || \
          ((command -v hx >/dev/null 2>&1 || pacman -Qi helix >/dev/null 2>&1) && hx {path_quoted}) || \
@@ -237,7 +237,7 @@ pub fn editor_open_config_command(path: &std::path::Path) -> String {
          ((command -v emacsclient >/dev/null 2>&1 || pacman -Qi emacs >/dev/null 2>&1) && emacsclient -t {path_quoted}) || \
          ((command -v emacs >/dev/null 2>&1 || pacman -Qi emacs >/dev/null 2>&1) && emacs -nw {path_quoted}) || \
          ((command -v nano >/dev/null 2>&1 || pacman -Qi nano >/dev/null 2>&1) && nano {path_quoted}) || \
-         (echo '{EDITOR_FALLBACK_MESSAGE}'; echo 'File: {path_quoted}'; read -rn1 -s _ || true)"
+         (echo '{EDITOR_FALLBACK_MESSAGE}'; printf 'File: %s\\n' {path_quoted}; read -rn1 -s _ || true)"
     )
 }
 

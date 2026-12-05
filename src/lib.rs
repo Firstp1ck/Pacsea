@@ -185,3 +185,8 @@ extern crate self as pacsea;
 #[cfg(all(test, unix))]
 #[path = "../tests/common/privilege.rs"]
 pub(crate) mod privilege_fixture;
+
+/// Bounded commands for real-executable unit fixtures.
+#[cfg(test)]
+#[path = "../tests/common/command.rs"]
+pub(crate) mod command_fixture;

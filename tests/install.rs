@@ -10,3 +10,8 @@ mod migration_regression;
 /// Inert privilege tools shared by install scenarios.
 #[path = "common/privilege.rs"]
 mod privilege_fixture;
+
+/// Bounded execution for the editor fixture.
+#[cfg(unix)]
+#[path = "common/command.rs"]
+mod command_fixture;

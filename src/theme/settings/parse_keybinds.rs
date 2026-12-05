@@ -506,7 +506,7 @@ mod tests {
             Some(chord),
             &mut settings2
         ));
-        assert_eq!(settings2.keymap.help_overlay.len(), 1);
+        assert_eq!(settings2.keymap.help_overlay, vec![chord]);
 
         // Test another keybind with multiple aliases
         let mut settings3 = Settings::default();
@@ -515,7 +515,7 @@ mod tests {
             Some(chord),
             &mut settings3
         ));
-        assert_eq!(settings3.keymap.config_menu_toggle.len(), 1);
+        assert_eq!(settings3.keymap.config_menu_toggle, vec![chord]);
 
         let mut settings4 = Settings::default();
         assert!(apply_global_keybind(
@@ -523,21 +523,24 @@ mod tests {
             Some(chord),
             &mut settings4
         ));
-        assert_eq!(settings4.keymap.config_menu_toggle.len(), 1);
+        assert_eq!(settings4.keymap.config_menu_toggle, vec![chord]);
 
         // Test invalid keybind name
         let mut settings5 = Settings::default();
+        settings5.keymap.help_overlay = vec![chord];
+        let before = settings5.keymap.help_overlay.clone();
         assert!(!apply_global_keybind(
             "keybind_invalid",
             Some(chord),
             &mut settings5
         ));
+        assert_eq!(settings5.keymap.help_overlay, before);
 
         // Test with None chord (should not modify)
         let mut settings6 = Settings::default();
-        let initial_len = settings6.keymap.help_overlay.len();
+        let original = settings6.keymap.help_overlay.clone();
         apply_global_keybind("keybind_help", None, &mut settings6);
-        assert_eq!(settings6.keymap.help_overlay.len(), initial_len);
+        assert_eq!(settings6.keymap.help_overlay, original);
     }
 
     /// The config-editor Pi Scan setup chord must be configurable independently.
@@ -671,19 +674,23 @@ mod tests {
 
         // Test recent_remove with duplicate checking (default has 2 entries)
         let mut settings2 = Settings::default();
-        let initial_len = settings2.keymap.recent_remove.len(); // Should be 2 from defaults
+        let seed = KeyChord {
+            code: KeyCode::F(6),
+            mods: KeyModifiers::SHIFT,
+        };
+        settings2.keymap.recent_remove = vec![seed];
         assert!(apply_recent_keybind(
             "keybind_recent_remove",
             Some(chord1),
             &mut settings2
         ));
-        assert_eq!(settings2.keymap.recent_remove.len(), initial_len + 1); // Appended
+        assert_eq!(settings2.keymap.recent_remove, vec![seed, chord1]); // Appended
         assert!(apply_recent_keybind(
             "keybind_recent_remove",
             Some(chord2),
             &mut settings2
         ));
-        assert_eq!(settings2.keymap.recent_remove.len(), initial_len + 2); // Appended again
+        assert_eq!(settings2.keymap.recent_remove, vec![seed, chord1, chord2]); // Appended again
 
         // Test duplicate prevention (same chord not added twice)
         assert!(apply_recent_keybind(
@@ -691,7 +698,7 @@ mod tests {
             Some(chord1),
             &mut settings2
         ));
-        assert_eq!(settings2.keymap.recent_remove.len(), initial_len + 2); // Not added again
+        assert_eq!(settings2.keymap.recent_remove, vec![seed, chord1, chord2]); // Not added again
 
         // Test invalid keybind
         assert!(!apply_recent_keybind(
@@ -742,19 +749,23 @@ mod tests {
 
         // Test install_remove with duplicate checking (default has 2 entries)
         let mut settings2 = Settings::default();
-        let initial_len = settings2.keymap.install_remove.len(); // Should be 2 from defaults
+        let seed = KeyChord {
+            code: KeyCode::F(6),
+            mods: KeyModifiers::SHIFT,
+        };
+        settings2.keymap.install_remove = vec![seed];
         assert!(apply_install_keybind(
             "keybind_install_remove",
             Some(chord1),
             &mut settings2
         ));
-        assert_eq!(settings2.keymap.install_remove.len(), initial_len + 1); // Appended
+        assert_eq!(settings2.keymap.install_remove, vec![seed, chord1]); // Appended
         assert!(apply_install_keybind(
             "keybind_install_remove",
             Some(chord2),
             &mut settings2
         ));
-        assert_eq!(settings2.keymap.install_remove.len(), initial_len + 2); // Appended again
+        assert_eq!(settings2.keymap.install_remove, vec![seed, chord1, chord2]); // Appended again
 
         // Test invalid keybind
         assert!(!apply_install_keybind(
@@ -900,6 +911,18 @@ mod tests {
     /// - Verifies comment stripping and normalization.
     fn test_parse_keybinds() {
         let mut settings = Settings::default();
+        let mut expected_remove = settings.keymap.recent_remove.clone();
+        expected_remove.extend([
+            KeyChord {
+                code: KeyCode::Char('d'),
+                mods: KeyModifiers::CONTROL,
+            },
+            KeyChord {
+                code: KeyCode::Char('x'),
+                mods: KeyModifiers::CONTROL,
+            },
+        ]);
+        let unchanged_install_remove = settings.keymap.install_remove.clone();
         let content = r"
 # This is a comment
 keybind_help = Ctrl+R
@@ -944,7 +967,8 @@ invalid_line_without_equals
             }]
         );
         // recent_remove should have 4 entries: 2 defaults + 2 from parsing (due to duplicate checking)
-        assert_eq!(settings.keymap.recent_remove.len(), 4);
+        assert_eq!(settings.keymap.recent_remove, expected_remove);
+        assert_eq!(settings.keymap.install_remove, unchanged_install_remove);
     }
 
     #[test]
@@ -1056,23 +1080,23 @@ invalid_line_without_equals
 
         // Add first chord
         assign_keybind_with_duplicate_check(Some(chord1), &mut target);
-        assert_eq!(target.len(), 1);
+        assert_eq!(target, vec![chord1]);
 
         // Try to add duplicate (should not add)
         assign_keybind_with_duplicate_check(Some(chord2), &mut target);
-        assert_eq!(target.len(), 1);
+        assert_eq!(target, vec![chord1]);
 
         // Add chord with different modifier (should add)
         assign_keybind_with_duplicate_check(Some(chord3), &mut target);
-        assert_eq!(target.len(), 2);
+        assert_eq!(target, vec![chord1, chord3]);
 
         // Add chord with different code (should add)
         assign_keybind_with_duplicate_check(Some(chord4), &mut target);
-        assert_eq!(target.len(), 3);
+        assert_eq!(target, vec![chord1, chord3, chord4]);
 
         // Try None (should not modify)
-        let len_before = target.len();
+        let before = target.clone();
         assign_keybind_with_duplicate_check(None, &mut target);
-        assert_eq!(target.len(), len_before);
+        assert_eq!(target, before);
     }
 }

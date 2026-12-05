@@ -102,7 +102,7 @@ pub use distro::{
 ///
 /// Details:
 /// - Lazily seeds the index with an empty package list the first time it is accessed.
-fn idx() -> &'static RwLock<OfficialIndex> {
+pub(crate) fn idx() -> &'static RwLock<OfficialIndex> {
     OFFICIAL_INDEX.get_or_init(|| {
         RwLock::new(OfficialIndex {
             pkgs: Vec::new(),

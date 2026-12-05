@@ -1547,27 +1547,14 @@ mod tests {
 
     /// Run one isolated real Git command in `dir`, returning stdout on success.
     fn real_git(dir: &std::path::Path, args: &[&str], stdin: Option<&[u8]>) -> Vec<u8> {
-        use std::io::Write as _;
         let mut command = std::process::Command::new("git");
         command
             .current_dir(dir)
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("HOME", dir)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null());
-        let mut child = command.spawn().expect("spawn Git; install Git on PATH");
-        if let Some(bytes) = stdin {
-            child
-                .stdin
-                .take()
-                .expect("open Git stdin")
-                .write_all(bytes)
-                .expect("write Git stdin");
-        }
-        let output = child.wait_with_output().expect("wait for Git command");
+            .env("HOME", dir);
+        let output = crate::command_fixture::run(&mut command, stdin.unwrap_or_default());
         assert!(output.status.success(), "Git command failed: {args:?}");
         output.stdout
     }

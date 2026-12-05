@@ -439,8 +439,13 @@ mod tests {
         };
 
         let item = build_list_item(&package, &app, &theme, &prefs, false);
-        // Verify that the item is created (not in viewport returns empty item)
-        let _ = item;
+        let mut buffer = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 100, 1));
+        ratatui::widgets::Widget::render(
+            ratatui::widgets::List::new([item]),
+            buffer.area,
+            &mut buffer,
+        );
+        assert!(buffer.content.iter().all(|cell| cell.symbol() == " "));
     }
 
     #[test]
@@ -459,7 +464,27 @@ mod tests {
         };
 
         let item = build_list_item(&package, &app, &theme, &prefs, true);
-        // Verify that the item is created (in viewport returns populated item)
-        let _ = item;
+        let mut buffer = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 100, 1));
+        ratatui::widgets::Widget::render(
+            ratatui::widgets::List::new([item]),
+            buffer.area,
+            &mut buffer,
+        );
+        let text: String = buffer
+            .content
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(
+            text.starts_with("Pop: 1.50 aur test-pkg  1.0  - Test description"),
+            "{text:?}"
+        );
+        assert_eq!(buffer[(10, 0)].fg, theme.yellow);
+        assert_eq!(buffer[(14, 0)].fg, theme.text);
+        assert!(
+            buffer[(14, 0)]
+                .modifier
+                .contains(ratatui::style::Modifier::BOLD)
+        );
     }
 }

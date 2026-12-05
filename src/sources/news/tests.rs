@@ -102,17 +102,17 @@ fn test_fetch_arch_news_respects_limit() {
 <item>
 <title>Item 1</title>
 <link>https://archlinux.org/news/item-1/</link>
-<pubDate>Mon, 01 Jan 2025 12:00:00 +0000</pubDate>
+<pubDate>Wed, 01 Jan 2025 12:00:00 +0000</pubDate>
 </item>
 <item>
 <title>Item 2</title>
 <link>https://archlinux.org/news/item-2/</link>
-<pubDate>Mon, 02 Jan 2025 12:00:00 +0000</pubDate>
+<pubDate>Thu, 02 Jan 2025 12:00:00 +0000</pubDate>
 </item>
 <item>
 <title>Item 3</title>
 <link>https://archlinux.org/news/item-3/</link>
-<pubDate>Mon, 03 Jan 2025 12:00:00 +0000</pubDate>
+<pubDate>Fri, 03 Jan 2025 12:00:00 +0000</pubDate>
 </item>
 </channel>
 </rss>"#;
@@ -140,7 +140,7 @@ fn test_fetch_arch_news_handles_missing_tags() {
 <channel>
 <item>
 <title>Item with missing link</title>
-<pubDate>Mon, 01 Jan 2025 12:00:00 +0000</pubDate>
+<pubDate>Wed, 01 Jan 2025 12:00:00 +0000</pubDate>
 </item>
 <item>
 <title>Item with missing date</title>
@@ -148,7 +148,7 @@ fn test_fetch_arch_news_handles_missing_tags() {
 </item>
 <item>
 <link>https://archlinux.org/news/missing-title/</link>
-<pubDate>Mon, 01 Jan 2025 12:00:00 +0000</pubDate>
+<pubDate>Wed, 01 Jan 2025 12:00:00 +0000</pubDate>
 </item>
 </channel>
 </rss>"#;
@@ -182,17 +182,17 @@ fn test_fetch_arch_news_respects_cutoff_date() {
 <item>
 <title>Item 3</title>
 <link>https://archlinux.org/news/item-3/</link>
-<pubDate>Mon, 03 Jan 2025 12:00:00 +0000</pubDate>
+<pubDate>Fri, 03 Jan 2025 12:00:00 +0000</pubDate>
 </item>
 <item>
 <title>Item 2</title>
 <link>https://archlinux.org/news/item-2/</link>
-<pubDate>Mon, 02 Jan 2025 12:00:00 +0000</pubDate>
+<pubDate>Thu, 02 Jan 2025 12:00:00 +0000</pubDate>
 </item>
 <item>
 <title>Item 1</title>
 <link>https://archlinux.org/news/item-1/</link>
-<pubDate>Mon, 01 Jan 2025 12:00:00 +0000</pubDate>
+<pubDate>Wed, 01 Jan 2025 12:00:00 +0000</pubDate>
 </item>
 </channel>
 </rss>"#;

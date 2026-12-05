@@ -1776,5 +1776,6 @@ mod tests {
         assert!(!detect_fprintd_enrolled());
         fixture.write_command("fprintd-list", "echo right-index-finger\nexit 1");
         assert!(!detect_fprintd_enrolled());
+        drop(fixture);
     }
 }

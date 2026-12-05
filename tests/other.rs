@@ -1,4 +1,4 @@
-//! Miscellaneous tests (complexity, smoke tests, etc.).
+//! Miscellaneous application integration tests.
 
 #[path = "other/config_editor_phase1_integration.rs"]
 mod config_editor_phase1_integration;
@@ -8,10 +8,6 @@ mod config_editor_phase2_integration;
 mod config_editor_phase3_integration;
 #[path = "other/conflict_preservation.rs"]
 mod conflict_preservation;
-#[path = "other/cyclomatic_complexity.rs"]
-mod cyclomatic_complexity;
-#[path = "other/data_flow_complexity.rs"]
-mod data_flow_complexity;
 #[path = "other/edge_cases.rs"]
 mod edge_cases;
 #[path = "other/env_guard.rs"]

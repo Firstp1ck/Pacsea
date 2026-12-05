@@ -152,3 +152,15 @@ fn unknown_reverse_deps_add_risk() {
     assert_eq!(known_reasons, Vec::<String>::new());
     assert_eq!(known_score, 0);
 }
+
+/// AUR involvement adds two points even when no package metadata was available.
+#[test]
+fn aur_involvement_contributes_risk_without_metadata() {
+    let mut state = ProcessingState::new(1);
+    state.any_aur = true;
+    let (reasons, score, level) =
+        calculate_risk_metrics(&state, 0, &[], PreflightAction::Install, 0, false);
+    assert_eq!(score, 2);
+    assert_eq!(level, RiskLevel::Medium);
+    assert_eq!(reasons, ["AUR packages included (+2)"]);
+}

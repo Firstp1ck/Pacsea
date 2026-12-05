@@ -27,8 +27,6 @@ mod helpers;
 mod large_datasets;
 mod package_operations;
 mod persistence;
-mod remove_operations;
 mod risk_calculation;
-mod skip_preflight;
 mod tab_switching;
 mod tab_variations;

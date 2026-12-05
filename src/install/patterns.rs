@@ -233,6 +233,30 @@ fn parse(content: &str, defaults: &PatternSets) -> PatternSets {
 mod tests {
     use super::*;
 
+    /// Restores the prior configuration root while keeping test files privately owned.
+    struct ConfigFixture {
+        /// Previous effective root.
+        previous: Option<std::path::PathBuf>,
+        /// Private pattern file directory.
+        root: tempfile::TempDir,
+    }
+    impl ConfigFixture {
+        /// Install a private config root, preserving the previous effective root.
+        fn new() -> Self {
+            let fixture = Self {
+                previous: crate::theme::config_dir_override(),
+                root: tempfile::tempdir().expect("private pattern config"),
+            };
+            crate::theme::set_config_dir_override(Some(fixture.root.path().to_path_buf()));
+            fixture
+        }
+    }
+    impl Drop for ConfigFixture {
+        fn drop(&mut self) {
+            crate::theme::set_config_dir_override(self.previous.take());
+        }
+    }
+
     #[test]
     /// What: Ensure `load` falls back to defaults when no pattern configuration file exists.
     ///
@@ -245,52 +269,14 @@ mod tests {
     /// Details:
     /// - Redirects `HOME`, guards with the theme mutex, and removes the temp directory after assertions.
     fn load_returns_defaults_when_config_missing() {
-        use std::fs;
-        use std::path::PathBuf;
-        let _guard = crate::theme::test_mutex()
-            .lock()
-            .expect("Test mutex poisoned");
-
-        let mut dir: PathBuf = std::env::temp_dir();
-        dir.push(format!(
-            "pacsea_test_patterns_load_missing_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("System time is before UNIX epoch")
-                .as_nanos()
-        ));
-        let _ = fs::create_dir_all(&dir);
-
-        let orig_home = std::env::var_os("HOME");
-        let orig_xdg = std::env::var_os("XDG_CONFIG_HOME");
-        unsafe {
-            std::env::set_var("HOME", dir.display().to_string());
-            std::env::remove_var("XDG_CONFIG_HOME");
-        }
-        crate::theme::set_home_config_enabled(true);
-
+        let _guard = crate::theme::test_mutex().lock().expect("theme mutex");
+        let _fixture = ConfigFixture::new();
         let defaults = PatternSets::default();
         let loaded = super::load();
         assert_eq!(loaded.critical, defaults.critical);
         assert_eq!(loaded.high, defaults.high);
         assert_eq!(loaded.medium, defaults.medium);
         assert_eq!(loaded.low, defaults.low);
-
-        crate::theme::set_home_config_enabled(false);
-        unsafe {
-            if let Some(v) = orig_home {
-                std::env::set_var("HOME", v);
-            } else {
-                std::env::remove_var("HOME");
-            }
-            if let Some(v) = orig_xdg {
-                std::env::set_var("XDG_CONFIG_HOME", v);
-            } else {
-                std::env::remove_var("XDG_CONFIG_HOME");
-            }
-        }
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -305,56 +291,18 @@ mod tests {
     /// Details:
     /// - Writes `pattern.conf` under Pacsea's config directory, then restores environment variables and removes artifacts.
     fn load_reads_pattern_conf_overrides() {
-        use std::fs;
-        use std::path::PathBuf;
-        let _guard = crate::theme::test_mutex()
-            .lock()
-            .expect("Test mutex poisoned");
-
-        let mut dir: PathBuf = std::env::temp_dir();
-        dir.push(format!(
-            "pacsea_test_patterns_load_conf_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("System time is before UNIX epoch")
-                .as_nanos()
-        ));
-        let _ = fs::create_dir_all(&dir);
-
-        let orig_home = std::env::var_os("HOME");
-        let orig_xdg = std::env::var_os("XDG_CONFIG_HOME");
-        unsafe {
-            std::env::set_var("HOME", dir.display().to_string());
-            std::env::remove_var("XDG_CONFIG_HOME");
-        }
-        crate::theme::set_home_config_enabled(true);
-
-        let config_dir = crate::theme::config_dir();
-        let pattern_path = config_dir.join("pattern.conf");
-        let body = "[critical]\nfoo\n\n[high]\nbar\n\n[medium]\nmid\n\n[low]\nlo\n";
-        fs::write(&pattern_path, body).expect("failed to write test pattern config file");
-
+        let _guard = crate::theme::test_mutex().lock().expect("theme mutex");
+        let fixture = ConfigFixture::new();
+        std::fs::write(
+            fixture.root.path().join("pattern.conf"),
+            "[critical]\nfoo\n\n[high]\nbar\n\n[medium]\nmid\n\n[low]\nlo\n",
+        )
+        .expect("pattern overrides");
         let loaded = super::load();
         assert_eq!(loaded.critical, "foo");
         assert_eq!(loaded.high, "bar");
         assert_eq!(loaded.medium, "mid");
         assert_eq!(loaded.low, "lo");
-
-        crate::theme::set_home_config_enabled(false);
-        unsafe {
-            if let Some(v) = orig_home {
-                std::env::set_var("HOME", v);
-            } else {
-                std::env::remove_var("HOME");
-            }
-            if let Some(v) = orig_xdg {
-                std::env::set_var("XDG_CONFIG_HOME", v);
-            } else {
-                std::env::remove_var("XDG_CONFIG_HOME");
-            }
-        }
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

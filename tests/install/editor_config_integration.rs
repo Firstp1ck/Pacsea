@@ -1,80 +1,54 @@
-//! Integration tests for opening config files in the user's preferred editor (VISUAL/EDITOR).
-//!
-//! Verifies that the shell command built by `editor_open_config_command` respects VISUAL/EDITOR
-//! and passes the config path as a single argument.
+//! Verify the configured editor receives the config path as one literal argument.
 
-#![cfg(test)]
-#![cfg(not(target_os = "windows"))]
+#![cfg(unix)]
 
-use std::env;
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
-/// What: When VISUAL is set to echo, running the editor command prints the config path to stdout.
-///
-/// Inputs:
-/// - A test config path (e.g. `/tmp/editor_config_integration_test.conf`).
-/// - VISUAL=echo in the environment.
-///
-/// Output:
-/// - Running the command via bash -lc produces stdout that contains the path.
-///
-/// Details:
-/// - Confirms that VISUAL is used and the path is passed as one argument.
-/// - Does not spawn a real terminal; runs the command directly and captures output.
-#[test]
-fn integration_editor_config_visual_echo_prints_path() {
-    let path = Path::new("/tmp/editor_config_integration_test.conf");
-    let path_str = path.display().to_string();
-    let cmd = pacsea::install::editor_open_config_command(path);
-
-    let path_env = env::var("PATH").unwrap_or_default();
-    let output = Command::new("bash")
-        .arg("-lc")
-        .arg(&cmd)
+/// What: Exercise the editor command using a recorder and a path containing shell syntax.
+/// Inputs: Whether VISUAL or the EDITOR fallback selects the recorder.
+/// Output: The recorder receives exactly one unchanged path and no shell expansion runs.
+/// Details: A bounded non-login shell uses only fixture executables and no host editor.
+fn assert_editor_argument(visual: bool) {
+    let root = tempfile::tempdir().expect("editor fixture");
+    let editor = root.path().join("record-editor");
+    let captured = root.path().join("arguments");
+    let marker = root.path().join("EXPANDED");
+    std::fs::write(&editor, "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$CAPTURE\"\n")
+        .expect("record editor");
+    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755))
+        .expect("editor permissions");
+    let path = root
+        .path()
+        .join("config space ' quote $(printf x > EXPANDED) \".conf");
+    let command = pacsea::install::editor_open_config_command(&path);
+    let mut shell = Command::new("/bin/bash");
+    shell
+        .args(["--noprofile", "--norc", "-c", &command])
+        .current_dir(root.path())
         .env_clear()
-        .env("PATH", &path_env)
-        .env("VISUAL", "echo")
-        .output()
-        .expect("bash -lc must run");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.contains(path_str.as_str()),
-        "stdout should contain config path when VISUAL=echo; got: {stdout:?}"
-    );
+        .env("PATH", root.path())
+        .env("CAPTURE", &captured)
+        .env(if visual { "VISUAL" } else { "EDITOR" }, "record-editor");
+    if visual {
+        shell.env("EDITOR", "must-not-run");
+    }
+    let output = crate::command_fixture::run(&mut shell, &[]);
+    assert!(output.status.success(), "{output:?}");
+    let mut expected = path.as_os_str().as_encoded_bytes().to_vec();
+    expected.push(0);
+    assert_eq!(std::fs::read(&captured).expect("recorded argv"), expected);
+    assert!(!marker.exists());
 }
 
-/// What: When EDITOR is set to echo (and VISUAL unset), running the editor command prints the path.
-///
-/// Inputs:
-/// - A test config path.
-/// - EDITOR=echo, VISUAL unset.
-///
-/// Output:
-/// - Stdout contains the path.
-///
-/// Details:
-/// - Confirms that EDITOR is used when VISUAL is not set.
+/// VISUAL takes priority over EDITOR without reparsing the file path.
 #[test]
-fn integration_editor_config_editor_echo_prints_path() {
-    let path = Path::new("/tmp/editor_config_editor_fallback.conf");
-    let path_str = path.display().to_string();
-    let cmd = pacsea::install::editor_open_config_command(path);
+fn integration_editor_visual_preserves_literal_path() {
+    assert_editor_argument(true);
+}
 
-    let path_env = env::var("PATH").unwrap_or_default();
-    let output = Command::new("bash")
-        .arg("-lc")
-        .arg(&cmd)
-        .env_clear()
-        .env("PATH", &path_env)
-        .env("EDITOR", "echo")
-        .output()
-        .expect("bash -lc must run");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.contains(path_str.as_str()),
-        "stdout should contain config path when EDITOR=echo; got: {stdout:?}"
-    );
+/// EDITOR provides the fallback without reparsing the file path.
+#[test]
+fn integration_editor_fallback_preserves_literal_path() {
+    assert_editor_argument(false);
 }

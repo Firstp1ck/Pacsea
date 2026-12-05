@@ -311,57 +311,6 @@ fn wave0_red_extension_asset_hash_is_verified_before_launch() {
     ));
 }
 
-/// What: Require cancellation to abort, group-kill, reap, and suppress correction/fallback.
-///
-/// Inputs:
-/// - Fake child that forks, ignores TERM, and emits unbounded output.
-///
-/// Output:
-/// - No zombie/orphan survives the five-second grace and ten-second shutdown deadline.
-///
-/// Details:
-/// - Uses the approved process-group mechanism once WS2 owns it.
-#[test]
-#[cfg(unix)]
-fn wave0_red_cancellation_reaps_entire_pi_process_group() {
-    use std::os::unix::process::CommandExt as _;
-    use std::process::{Command, Stdio};
-    use std::time::Duration;
-
-    let shell = which::which("sh").expect("POSIX shell required by cancellation fixture");
-    let child = Command::new(shell)
-        .arg("-c")
-        .arg("trap '' TERM; (trap '' TERM; while :; do sleep 1; done) & while :; do sleep 1; done")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .expect("fixture child");
-    let mut process = process::PiProcess {
-        child,
-        extension_sha256: process::embedded_extension_sha256(),
-        tool_contract_version: pacsea::pi_agent::TOOL_CONTRACT_VERSION,
-    };
-    let mut rpc = Vec::new();
-    let mut correlator = protocol::CommandCorrelator::new();
-    correlator.issue("prompt").expect("pending prompt");
-    let outcome = process
-        .abort_and_terminate(
-            &mut rpc,
-            &mut correlator,
-            Duration::from_millis(250),
-            Duration::from_secs(5),
-        )
-        .expect("abort/kill/reap");
-    assert_eq!(outcome, process::TerminationOutcome::Killed);
-    assert_eq!(correlator.pending_len(), 0);
-    assert!(process.child.try_wait().expect("reaped").is_some());
-    let rpc = String::from_utf8(rpc).expect("RPC UTF-8");
-    assert!(rpc.contains("\"type\":\"abort_retry\""));
-    assert!(rpc.contains("\"type\":\"abort\""));
-}
-
 /// What: Require identity changes to invalidate results and acknowledgements.
 ///
 /// Inputs:

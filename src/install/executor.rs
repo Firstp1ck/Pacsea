@@ -787,7 +787,7 @@ mod tests {
     /// - Uses privilege abstraction so output adapts to active tool (sudo or doas).
     #[cfg(unix)]
     fn executor_build_install_command_variants() {
-        let _fixture = crate::privilege_fixture::PrivilegeFixture::new(
+        let fixture = crate::privilege_fixture::PrivilegeFixture::new(
             crate::logic::privilege::AuthMode::Prompt,
             false,
         );
@@ -841,9 +841,23 @@ mod tests {
         assert!(!cmd3.contains("Press any key to close"));
 
         // Dry run
-        let cmd4 = build_install_command_for_executor(&[official_pkg], None, true, false)
-            .expect("build install");
+        let cmd4 = build_install_command_for_executor(
+            std::slice::from_ref(&official_pkg),
+            None,
+            true,
+            false,
+        )
+        .expect("build install");
         assert!(cmd4.starts_with("echo DRY RUN:"));
+        fixture.write_command(
+            "pacman",
+            "case \"$1\" in -Qq|-Qqn) echo ripgrep;; -Qm) exit 0;; *) exit 1;; esac",
+        );
+        let reinstall = build_install_command_for_executor(&[official_pkg], None, false, false)
+            .expect("reinstall command");
+        assert!(reinstall.contains("pacman -S --noconfirm -- ripgrep"));
+        assert!(!reinstall.contains("--needed"));
+        drop(fixture);
     }
 
     #[test]

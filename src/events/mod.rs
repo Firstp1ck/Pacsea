@@ -531,7 +531,10 @@ mod tests {
     fn ui_options_update_system_enter_triggers_xfce4_args_shape() {
         let _guard = crate::global_test_mutex_lock();
         let fixture = crate::install::terminal_fixture::TerminalFixture::new("xfce4-terminal");
-        let mut app = AppState::default();
+        let mut app = AppState {
+            dry_run: true,
+            ..Default::default()
+        };
         let (qtx, _qrx) = mpsc::unbounded_channel();
         let (dtx, _drx) = mpsc::unbounded_channel();
         let (ptx, _prx) = mpsc::unbounded_channel();
