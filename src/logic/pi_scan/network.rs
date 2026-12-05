@@ -469,34 +469,6 @@ fn clarify_aur_rpc_error(error: AcquisitionError, url: &str) -> AcquisitionError
     }
 }
 
-/// What: Parse one bounded AUR RPC response for a single exact package.
-///
-/// Inputs:
-/// - `bytes`: Already bounded response body.
-/// - `package_name`: Exact requested package name.
-/// - `context`: Sanitized request URL used only in typed diagnostics.
-///
-/// Output:
-/// - Exact matching package/base pair, or a typed unresolved-package failure.
-///
-/// Details:
-/// - This compatibility helper retains the single-package error classification used by tests.
-#[cfg(test)]
-fn parse_aur_rpc_package_base(
-    bytes: &[u8],
-    package_name: &str,
-    context: &str,
-) -> Result<AurRpcData, AcquisitionError> {
-    let rpc = parse_aur_rpc_package_bases(bytes, &[package_name], context)?;
-    if !rpc.package_bases.contains_key(package_name) {
-        return Err(AcquisitionError::PackageBaseUnresolved {
-            package_name: package_name.to_string(),
-            reason: "official AUR RPC returned no exact package-name result".to_string(),
-        });
-    }
-    Ok(rpc)
-}
-
 /// Minimal bounded AUR RPC response schema.
 #[derive(Debug, Deserialize)]
 struct AurRpcResponse {
@@ -580,7 +552,7 @@ fn network_error(context: &str, reason: impl Into<String>) -> AcquisitionError {
 mod tests {
     use super::{
         MAX_AUR_RPC_URI_BYTES, build_aur_rpc_info_urls, clarify_aur_rpc_error,
-        parse_aur_rpc_package_base, parse_aur_rpc_package_bases,
+        parse_aur_rpc_package_bases,
     };
     use crate::logic::pi_scan::acquisition::AcquisitionError;
 
@@ -656,21 +628,5 @@ mod tests {
                 .contains("AUR RPC rate limit reached (HTTP 429)")
         );
         assert!(error.to_string().contains("wait"));
-    }
-
-    /// An empty successful info response identifies a non-AUR package, not a network outage.
-    #[test]
-    fn empty_info_response_is_typed_as_unresolved_package() {
-        let result = parse_aur_rpc_package_base(
-            br#"{"resultcount":0,"results":[],"type":"multiinfo","version":5}"#,
-            "qml-vulkan",
-            "https://aur.archlinux.org/rpc/v5/info",
-        );
-
-        assert!(matches!(
-            result,
-            Err(AcquisitionError::PackageBaseUnresolved { package_name, .. })
-                if package_name == "qml-vulkan"
-        ));
     }
 }

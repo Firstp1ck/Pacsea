@@ -2475,12 +2475,7 @@ async fn dynamic_authorization_enables_an_initially_disabled_background_config()
 }
 
 #[tokio::test]
-async fn observation_revocation_while_first_background_job_is_active_blocks_second() {
-    assert_unattended_revocation_stops_second_start().await;
-}
-
-#[tokio::test]
-async fn background_paid_revocation_while_first_background_job_is_active_blocks_second() {
+async fn unattended_authorization_revocation_while_first_background_job_is_active_blocks_second() {
     assert_unattended_revocation_stops_second_start().await;
 }
 

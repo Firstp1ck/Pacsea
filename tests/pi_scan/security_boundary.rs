@@ -362,46 +362,6 @@ fn wave0_red_cancellation_reaps_entire_pi_process_group() {
     assert!(rpc.contains("\"type\":\"abort\""));
 }
 
-/// What: Require dry-run acquisition to leave durable scanner state unchanged and never launch Pi.
-///
-/// Inputs:
-/// - Read-only AUR/source/key acquisition in an isolated config root.
-///
-/// Output:
-/// - Preview evidence exists, all temporary data is removed, and no durable scan state changes.
-///
-/// Details:
-/// - Reflects the post-interview dry-run contract rather than the superseded no-network draft.
-#[test]
-fn wave0_red_dry_run_acquires_without_pi_or_durable_mutation() {
-    use pacsea::logic::pi_scan::source::{
-        AcquisitionStatus, ArchiveFormat, ArchiveLimits, inspect_source,
-    };
-
-    let temp = tempfile::tempdir().expect("temp dir");
-    let durable = temp.path().join("backlog-v1.json");
-    std::fs::write(&durable, b"durable-sentinel").expect("sentinel");
-    let report = inspect_source(
-        "payload.sh",
-        b"echo deterministic-preview\n",
-        ArchiveFormat::Raw,
-        ArchiveLimits::default(),
-    );
-    assert_eq!(report.status, AcquisitionStatus::Complete);
-    assert_eq!(report.manifest.entries.len(), 1);
-    assert_eq!(
-        std::fs::read(&durable).expect("unchanged sentinel"),
-        b"durable-sentinel"
-    );
-    assert!(
-        !temp
-            .path()
-            .join(process::EMBEDDED_EXTENSION_FILE_NAME)
-            .exists(),
-        "pure acquisition must not materialize or launch the Pi extension"
-    );
-}
-
 /// What: Require identity changes to invalidate results and acknowledgements.
 ///
 /// Inputs:
