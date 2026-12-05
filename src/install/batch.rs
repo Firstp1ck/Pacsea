@@ -266,38 +266,7 @@ mod tests {
     /// Details:
     /// - Overrides `PATH` and environment variables, then restores them to avoid leaking state across tests.
     fn install_batch_uses_gnome_terminal_double_dash() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-        use std::path::PathBuf;
-
-        let mut dir: PathBuf = std::env::temp_dir();
-        dir.push(format!(
-            "pacsea_test_inst_batch_gnome_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("System time is before UNIX epoch")
-                .as_nanos()
-        ));
-        let _ = fs::create_dir_all(&dir);
-        let mut out_path = dir.clone();
-        out_path.push("args.txt");
-        let mut term_path = dir.clone();
-        term_path.push("gnome-terminal");
-        let script = "#!/bin/sh\n: > \"$PACSEA_TEST_OUT\"\nfor a in \"$@\"; do printf '%s\n' \"$a\" >> \"$PACSEA_TEST_OUT\"; done\n";
-        fs::write(&term_path, script.as_bytes()).expect("Failed to write test terminal script");
-        let mut perms = fs::metadata(&term_path)
-            .expect("Failed to read test terminal script metadata")
-            .permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&term_path, perms)
-            .expect("Failed to set test terminal script permissions");
-
-        let orig_path = std::env::var_os("PATH");
-        unsafe {
-            std::env::set_var("PATH", dir.display().to_string());
-            std::env::set_var("PACSEA_TEST_OUT", out_path.display().to_string());
-        }
+        let fixture = crate::install::terminal_fixture::TerminalFixture::new("gnome-terminal");
 
         let items = vec![
             crate::state::PackageItem {
@@ -326,23 +295,13 @@ mod tests {
             },
         ];
         super::spawn_install_all(&items, true);
-        std::thread::sleep(std::time::Duration::from_millis(50));
 
-        let body = fs::read_to_string(&out_path).expect("fake terminal args file written");
+        let body = fixture.read_args();
         let lines: Vec<&str> = body.lines().collect();
         assert!(lines.len() >= 3, "expected at least 3 args, got: {body}");
         assert_eq!(lines[0], "--");
         assert_eq!(lines[1], "bash");
         assert_eq!(lines[2], "-lc");
-
-        unsafe {
-            if let Some(v) = orig_path {
-                std::env::set_var("PATH", v);
-            } else {
-                std::env::remove_var("PATH");
-            }
-            std::env::remove_var("PACSEA_TEST_OUT");
-        }
     }
 }
 

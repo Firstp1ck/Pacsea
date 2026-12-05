@@ -24,3 +24,7 @@ mod runtime_smoke;
 mod terminals_args_shape;
 #[path = "other/ui_integration.rs"]
 mod ui_integration;
+
+#[cfg(unix)]
+#[path = "common/terminal.rs"]
+mod terminal_fixture;

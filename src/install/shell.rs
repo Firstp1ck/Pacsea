@@ -600,62 +600,16 @@ mod tests {
     /// - Rewrites `PATH` to point at a fake executable that records arguments, then restores env vars
     ///   after spawning the terminal command.
     fn shell_uses_gnome_terminal_double_dash() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-        use std::path::PathBuf;
-
-        let mut dir: PathBuf = std::env::temp_dir();
-        dir.push(format!(
-            "pacsea_test_shell_gnome_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("System time is before UNIX epoch")
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).expect("create test directory");
-        let mut out_path = dir.clone();
-        out_path.push("args.txt");
-        let mut term_path = dir.clone();
-        term_path.push("gnome-terminal");
-        let script = "#!/bin/sh\n: > \"$PACSEA_TEST_OUT\"\nfor a in \"$@\"; do printf '%s\n' \"$a\" >> \"$PACSEA_TEST_OUT\"; done\n";
-        fs::write(&term_path, script.as_bytes()).expect("failed to write test terminal script");
-        let mut perms = fs::metadata(&term_path)
-            .expect("failed to read test terminal script metadata")
-            .permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&term_path, perms)
-            .expect("failed to set test terminal script permissions");
-
-        let orig_path = std::env::var_os("PATH");
-        unsafe {
-            std::env::set_var("PATH", dir.display().to_string());
-            std::env::set_var("PACSEA_TEST_OUT", out_path.display().to_string());
-        }
+        let fixture = crate::install::terminal_fixture::TerminalFixture::new("gnome-terminal");
 
         let cmds = vec!["echo hi".to_string()];
         super::spawn_shell_commands_in_terminal(&cmds);
-        // Wait for file to be created with retries
-        let mut attempts = 0;
-        while !out_path.exists() && attempts < 50 {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            attempts += 1;
-        }
-        let body = fs::read_to_string(&out_path).expect("fake terminal args file written");
+        let body = fixture.read_args();
         let lines: Vec<&str> = body.lines().collect();
         assert!(lines.len() >= 3, "expected at least 3 args, got: {body}");
         assert_eq!(lines[0], "--");
         assert_eq!(lines[1], "bash");
         assert_eq!(lines[2], "-lc");
-
-        unsafe {
-            if let Some(v) = orig_path {
-                std::env::set_var("PATH", v);
-            } else {
-                std::env::remove_var("PATH");
-            }
-            std::env::remove_var("PACSEA_TEST_OUT");
-        }
     }
 
     #[test]
@@ -852,44 +806,12 @@ mod tests {
     /// - Guards against malformed hold-tail composition that causes bash syntax errors near line end.
     fn shell_hold_tail_for_multiline_script_has_no_leading_semicolon_line() {
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-        use std::path::PathBuf;
-
-        let mut dir: PathBuf = std::env::temp_dir();
-        dir.push(format!(
-            "pacsea_test_shell_hold_tail_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("System time is before UNIX epoch")
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).expect("create test directory");
-        let out_path = dir.join("args.txt");
-        let term_path = dir.join("gnome-terminal");
-        let recorder = "#!/bin/sh\n: > \"$PACSEA_TEST_OUT\"\nfor a in \"$@\"; do printf '%s\n' \"$a\" >> \"$PACSEA_TEST_OUT\"; done\n";
-        fs::write(&term_path, recorder.as_bytes()).expect("write fake gnome-terminal");
-        let mut perms = fs::metadata(&term_path)
-            .expect("read fake terminal metadata")
-            .permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&term_path, perms).expect("set fake terminal executable");
-
-        let orig_path = std::env::var_os("PATH");
-        unsafe {
-            std::env::set_var("PATH", dir.display().to_string());
-            std::env::set_var("PACSEA_TEST_OUT", out_path.display().to_string());
-        }
+        let fixture = crate::install::terminal_fixture::TerminalFixture::new("gnome-terminal");
 
         let cmds = vec!["set -e\nprintf 'hello\\n'".to_string()];
         super::spawn_shell_commands_in_terminal_with_hold(&cmds, true);
 
-        let mut attempts = 0;
-        while !out_path.exists() && attempts < 50 {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            attempts += 1;
-        }
-        let body = fs::read_to_string(&out_path).expect("fake terminal args file written");
+        let body = fixture.read_args();
         let lines: Vec<&str> = body.lines().collect();
         assert!(lines.len() >= 4, "expected at least 4 args, got: {body}");
         let script_exec = lines[3];
@@ -904,15 +826,6 @@ mod tests {
                 .any(|line| line.trim_start().starts_with(';')),
             "generated script must not include leading semicolon lines: {generated}"
         );
-
-        unsafe {
-            if let Some(v) = orig_path {
-                std::env::set_var("PATH", v);
-            } else {
-                std::env::remove_var("PATH");
-            }
-            std::env::remove_var("PACSEA_TEST_OUT");
-        }
     }
 }
 

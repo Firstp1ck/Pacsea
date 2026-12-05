@@ -5,23 +5,6 @@ use crossterm::event::{
 };
 use pacsea as crate_root;
 
-fn write_fake(term_name: &str, dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
-    let mut out_path = dir.to_path_buf();
-    out_path.push("args.txt");
-    let mut term_path = dir.to_path_buf();
-    term_path.push(term_name);
-    let script = "#!/bin/sh\n: > \"$PACSEA_TEST_OUT\"\nfor a in \"$@\"; do printf '%s\n' \"$a\" >> \"$PACSEA_TEST_OUT\"; done\n";
-    std::fs::write(&term_path, script.as_bytes()).expect("failed to write test terminal script");
-    let mut perms = std::fs::metadata(&term_path)
-        .expect("failed to read test terminal script metadata")
-        .permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&term_path, perms)
-        .expect("failed to set test terminal script permissions");
-    (term_path, out_path)
-}
-
 #[test]
 /// What: Test tilix terminal argument shape for system update command.
 ///
@@ -36,29 +19,8 @@ fn write_fake(term_name: &str, dir: &std::path::Path) -> (std::path::PathBuf, st
 /// - Verifies tilix terminal emulator uses "--", "bash", "-lc" argument pattern.
 /// - Tests terminal argument shape detection for system update operations.
 fn ui_options_update_system_enter_triggers_tilix_args_shape() {
-    use std::path::PathBuf;
     let _env_lock = crate::env_guard::acquire();
-    let mut dir: PathBuf = std::env::temp_dir();
-    dir.push(format!(
-        "pacsea_test_term_tilix_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("SystemTime before UNIX_EPOCH")
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    let (_term_path, out_path) = write_fake("tilix", &dir);
-    let orig_path = std::env::var_os("PATH");
-    let combined_path = std::env::var("PATH").map_or_else(
-        |_| dir.display().to_string(),
-        |p| format!("{}:{}", dir.display(), p),
-    );
-    unsafe {
-        std::env::set_var("PATH", combined_path);
-        std::env::set_var("PACSEA_TEST_OUT", out_path.display().to_string());
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
+    let fixture = crate::terminal_fixture::TerminalFixture::new("tilix");
 
     let mut app = crate_root::state::AppState::default();
     let (qtx, _qrx) = tokio::sync::mpsc::unbounded_channel();
@@ -117,21 +79,12 @@ fn ui_options_update_system_enter_triggers_tilix_args_shape() {
         &comments_tx,
         &pkgb_check_tx,
     );
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let body = std::fs::read_to_string(&out_path).expect("fake terminal args file written");
+    let body = fixture.read_args();
     let lines: Vec<&str> = body.lines().collect();
     assert!(lines.len() >= 3, "expected at least 3 args, got: {body}");
     assert_eq!(lines[0], "--");
     assert_eq!(lines[1], "bash");
     assert_eq!(lines[2], "-lc");
-    unsafe {
-        if let Some(v) = orig_path {
-            std::env::set_var("PATH", v);
-        } else {
-            std::env::remove_var("PATH");
-        }
-        std::env::remove_var("PACSEA_TEST_OUT");
-    }
 }
 
 #[test]
@@ -148,29 +101,8 @@ fn ui_options_update_system_enter_triggers_tilix_args_shape() {
 /// - Verifies mate-terminal uses "--", "bash", "-lc" argument pattern.
 /// - Tests terminal argument shape detection for system update operations.
 fn ui_options_update_system_enter_triggers_mate_terminal_args_shape() {
-    use std::path::PathBuf;
     let _env_lock = crate::env_guard::acquire();
-    let mut dir: PathBuf = std::env::temp_dir();
-    dir.push(format!(
-        "pacsea_test_term_mate_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("SystemTime before UNIX_EPOCH")
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    let (_term_path, out_path) = write_fake("mate-terminal", &dir);
-    let orig_path = std::env::var_os("PATH");
-    let combined_path = std::env::var("PATH").map_or_else(
-        |_| dir.display().to_string(),
-        |p| format!("{}:{}", dir.display(), p),
-    );
-    unsafe {
-        std::env::set_var("PATH", combined_path);
-        std::env::set_var("PACSEA_TEST_OUT", out_path.display().to_string());
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
+    let fixture = crate::terminal_fixture::TerminalFixture::new("mate-terminal");
 
     let mut app = crate_root::state::AppState::default();
     let (qtx, _qrx) = tokio::sync::mpsc::unbounded_channel();
@@ -229,21 +161,12 @@ fn ui_options_update_system_enter_triggers_mate_terminal_args_shape() {
         &comments_tx,
         &pkgb_check_tx,
     );
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let body = std::fs::read_to_string(&out_path).expect("fake terminal args file written");
+    let body = fixture.read_args();
     let lines: Vec<&str> = body.lines().collect();
     assert!(lines.len() >= 3, "expected at least 3 args, got: {body}");
     assert_eq!(lines[0], "--");
     assert_eq!(lines[1], "bash");
     assert_eq!(lines[2], "-lc");
-    unsafe {
-        if let Some(v) = orig_path {
-            std::env::set_var("PATH", v);
-        } else {
-            std::env::remove_var("PATH");
-        }
-        std::env::remove_var("PACSEA_TEST_OUT");
-    }
 }
 
 #[test]
@@ -260,25 +183,8 @@ fn ui_options_update_system_enter_triggers_mate_terminal_args_shape() {
 /// - Verifies gnome-terminal uses "--", "bash", "-lc" argument pattern.
 /// - Tests terminal argument shape detection for system update operations.
 fn ui_options_update_system_enter_triggers_gnome_terminal_args_shape() {
-    use std::path::PathBuf;
     let _env_lock = crate::env_guard::acquire();
-    let mut dir: PathBuf = std::env::temp_dir();
-    dir.push(format!(
-        "pacsea_test_term_gnome_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("SystemTime before UNIX_EPOCH")
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    let (_term_path, out_path) = write_fake("gnome-terminal", &dir);
-    let orig_path = std::env::var_os("PATH");
-    unsafe {
-        std::env::set_var("PATH", dir.display().to_string());
-        std::env::set_var("PACSEA_TEST_OUT", out_path.display().to_string());
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
+    let fixture = crate::terminal_fixture::TerminalFixture::new("gnome-terminal");
 
     let mut app = crate_root::state::AppState::default();
     let (qtx, _qrx) = tokio::sync::mpsc::unbounded_channel();
@@ -337,21 +243,12 @@ fn ui_options_update_system_enter_triggers_gnome_terminal_args_shape() {
         &comments_tx,
         &pkgb_check_tx,
     );
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let body = std::fs::read_to_string(&out_path).expect("fake terminal args file written");
+    let body = fixture.read_args();
     let lines: Vec<&str> = body.lines().collect();
     assert!(lines.len() >= 3, "expected at least 3 args, got: {body}");
     assert_eq!(lines[0], "--");
     assert_eq!(lines[1], "bash");
     assert_eq!(lines[2], "-lc");
-    unsafe {
-        if let Some(v) = orig_path {
-            std::env::set_var("PATH", v);
-        } else {
-            std::env::remove_var("PATH");
-        }
-        std::env::remove_var("PACSEA_TEST_OUT");
-    }
 }
 
 #[test]
@@ -368,25 +265,8 @@ fn ui_options_update_system_enter_triggers_gnome_terminal_args_shape() {
 /// - Verifies konsole uses "-e", "bash", "-lc" argument pattern.
 /// - Tests terminal argument shape detection for system update operations.
 fn ui_options_update_system_enter_triggers_konsole_args_shape() {
-    use std::path::PathBuf;
     let _env_lock = crate::env_guard::acquire();
-    let mut dir: PathBuf = std::env::temp_dir();
-    dir.push(format!(
-        "pacsea_test_term_konsole_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("SystemTime before UNIX_EPOCH")
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    let (_term_path, out_path) = write_fake("konsole", &dir);
-    let orig_path = std::env::var_os("PATH");
-    unsafe {
-        std::env::set_var("PATH", dir.display().to_string());
-        std::env::set_var("PACSEA_TEST_OUT", out_path.display().to_string());
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
+    let fixture = crate::terminal_fixture::TerminalFixture::new("konsole");
 
     let mut app = crate_root::state::AppState::default();
     let (qtx, _qrx) = tokio::sync::mpsc::unbounded_channel();
@@ -445,21 +325,12 @@ fn ui_options_update_system_enter_triggers_konsole_args_shape() {
         &comments_tx,
         &pkgb_check_tx,
     );
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let body = std::fs::read_to_string(&out_path).expect("fake terminal args file written");
+    let body = fixture.read_args();
     let lines: Vec<&str> = body.lines().collect();
     assert!(lines.len() >= 3, "expected at least 3 args, got: {body}");
     assert_eq!(lines[0], "-e");
     assert_eq!(lines[1], "bash");
     assert_eq!(lines[2], "-lc");
-    unsafe {
-        if let Some(v) = orig_path {
-            std::env::set_var("PATH", v);
-        } else {
-            std::env::remove_var("PATH");
-        }
-        std::env::remove_var("PACSEA_TEST_OUT");
-    }
 }
 
 #[test]
@@ -476,25 +347,8 @@ fn ui_options_update_system_enter_triggers_konsole_args_shape() {
 /// - Verifies alacritty uses "-e", "bash", "-lc" argument pattern.
 /// - Tests terminal argument shape detection for system update operations.
 fn ui_options_update_system_enter_triggers_alacritty_args_shape() {
-    use std::path::PathBuf;
     let _env_lock = crate::env_guard::acquire();
-    let mut dir: PathBuf = std::env::temp_dir();
-    dir.push(format!(
-        "pacsea_test_term_alacritty_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("SystemTime before UNIX_EPOCH")
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    let (_term_path, out_path) = write_fake("alacritty", &dir);
-    let orig_path = std::env::var_os("PATH");
-    unsafe {
-        std::env::set_var("PATH", dir.display().to_string());
-        std::env::set_var("PACSEA_TEST_OUT", out_path.display().to_string());
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
+    let fixture = crate::terminal_fixture::TerminalFixture::new("alacritty");
 
     let mut app = crate_root::state::AppState::default();
     let (qtx, _qrx) = tokio::sync::mpsc::unbounded_channel();
@@ -553,21 +407,12 @@ fn ui_options_update_system_enter_triggers_alacritty_args_shape() {
         &comments_tx,
         &pkgb_check_tx,
     );
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let body = std::fs::read_to_string(&out_path).expect("fake terminal args file written");
+    let body = fixture.read_args();
     let lines: Vec<&str> = body.lines().collect();
     assert!(lines.len() >= 3, "expected at least 3 args, got: {body}");
     assert_eq!(lines[0], "-e");
     assert_eq!(lines[1], "bash");
     assert_eq!(lines[2], "-lc");
-    unsafe {
-        if let Some(v) = orig_path {
-            std::env::set_var("PATH", v);
-        } else {
-            std::env::remove_var("PATH");
-        }
-        std::env::remove_var("PACSEA_TEST_OUT");
-    }
 }
 
 #[test]
@@ -584,25 +429,8 @@ fn ui_options_update_system_enter_triggers_alacritty_args_shape() {
 /// - Verifies kitty uses "bash", "-lc" argument pattern (no prefix flags).
 /// - Tests terminal argument shape detection for system update operations.
 fn ui_options_update_system_enter_triggers_kitty_args_shape() {
-    use std::path::PathBuf;
     let _env_lock = crate::env_guard::acquire();
-    let mut dir: PathBuf = std::env::temp_dir();
-    dir.push(format!(
-        "pacsea_test_term_kitty_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("SystemTime before UNIX_EPOCH")
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    let (_term_path, out_path) = write_fake("kitty", &dir);
-    let orig_path = std::env::var_os("PATH");
-    unsafe {
-        std::env::set_var("PATH", dir.display().to_string());
-        std::env::set_var("PACSEA_TEST_OUT", out_path.display().to_string());
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
+    let fixture = crate::terminal_fixture::TerminalFixture::new("kitty");
 
     let mut app = crate_root::state::AppState::default();
     let (qtx, _qrx) = tokio::sync::mpsc::unbounded_channel();
@@ -661,20 +489,11 @@ fn ui_options_update_system_enter_triggers_kitty_args_shape() {
         &comments_tx,
         &pkgb_check_tx,
     );
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let body = std::fs::read_to_string(&out_path).expect("fake terminal args file written");
+    let body = fixture.read_args();
     let lines: Vec<&str> = body.lines().collect();
     assert!(lines.len() >= 2, "expected at least 2 args, got: {body}");
     assert_eq!(lines[0], "bash");
     assert_eq!(lines[1], "-lc");
-    unsafe {
-        if let Some(v) = orig_path {
-            std::env::set_var("PATH", v);
-        } else {
-            std::env::remove_var("PATH");
-        }
-        std::env::remove_var("PACSEA_TEST_OUT");
-    }
 }
 
 #[test]
@@ -691,25 +510,8 @@ fn ui_options_update_system_enter_triggers_kitty_args_shape() {
 /// - Verifies xterm uses "-hold", "-e", "bash", "-lc" argument pattern.
 /// - Tests terminal argument shape detection for system update operations.
 fn ui_options_update_system_enter_triggers_xterm_args_shape() {
-    use std::path::PathBuf;
     let _env_lock = crate::env_guard::acquire();
-    let mut dir: PathBuf = std::env::temp_dir();
-    dir.push(format!(
-        "pacsea_test_term_xterm_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("SystemTime before UNIX_EPOCH")
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    let (_term_path, out_path) = write_fake("xterm", &dir);
-    let orig_path = std::env::var_os("PATH");
-    unsafe {
-        std::env::set_var("PATH", dir.display().to_string());
-        std::env::set_var("PACSEA_TEST_OUT", out_path.display().to_string());
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
+    let fixture = crate::terminal_fixture::TerminalFixture::new("xterm");
 
     let mut app = crate_root::state::AppState::default();
     let (qtx, _qrx) = tokio::sync::mpsc::unbounded_channel();
@@ -768,20 +570,11 @@ fn ui_options_update_system_enter_triggers_xterm_args_shape() {
         &comments_tx,
         &pkgb_check_tx,
     );
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let body = std::fs::read_to_string(&out_path).expect("fake terminal args file written");
+    let body = fixture.read_args();
     let lines: Vec<&str> = body.lines().collect();
     assert!(lines.len() >= 4, "expected at least 4 args, got: {body}");
     assert_eq!(lines[0], "-hold");
     assert_eq!(lines[1], "-e");
     assert_eq!(lines[2], "bash");
     assert_eq!(lines[3], "-lc");
-    unsafe {
-        if let Some(v) = orig_path {
-            std::env::set_var("PATH", v);
-        } else {
-            std::env::remove_var("PATH");
-        }
-        std::env::remove_var("PACSEA_TEST_OUT");
-    }
 }
