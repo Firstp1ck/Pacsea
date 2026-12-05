@@ -852,8 +852,26 @@ mod tests {
         let state_file = temp.path().join("baseline-v1.json");
         std::fs::write(temp.path().join(".tmp-baseline-v1.json"), b"partial").expect("stale");
 
-        save_versioned_state_atomic(&state_file, &AcceptedBaselineState::default())
+        let mut state = AcceptedBaselineState::default();
+        let entry = super::AcceptedBaselineEntry {
+            package_base: crate::logic::pi_scan::identity::PackageBase::new("example")
+                .expect("package base"),
+            accepted_commit_oid: crate::logic::pi_scan::identity::CommitOid::new(
+                "0123456789012345678901234567890123456789",
+            )
+            .expect("commit"),
+            accepted_at_unix_ts: 123,
+            evidence_fingerprint: "evidence".into(),
+            notes: None,
+        };
+        state.entries.insert("example".into(), entry);
+        save_versioned_state_atomic(&state_file, &state)
             .expect("a stale temporary file must not block the save");
+        let loaded: AcceptedBaselineState =
+            super::load_versioned_state(&state_file, state.schema_version, temp.path(), "baseline")
+                .expect("load saved state")
+                .expect("state exists");
+        assert_eq!(loaded, state);
 
         let blocked = temp.path().join("blocked-v1.json");
         std::fs::create_dir_all(blocked.join("child")).expect("non-empty directory target");

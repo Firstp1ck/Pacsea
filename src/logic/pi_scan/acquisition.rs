@@ -3272,15 +3272,14 @@ mod tests {
     /// - The exported tar contains both files with their committed bytes.
     ///
     /// Details:
-    /// - Skips when `git` is not installed, matching other real-process tests.
+    /// - Requires Git on PATH.
     fn archive_ignores_export_attributes_from_the_archived_tree() {
         use super::{archive_tree_invocation, materialize_tar, run_archive};
         use crate::logic::pi_scan::identity::CommitOid;
         use crate::logic::pi_scan::observer::SystemGitRunner;
 
-        let Some(git) = crate::install::resolve_command_on_path("git") else {
-            return;
-        };
+        let git = crate::install::resolve_command_on_path("git")
+            .expect("install Git and make it available on PATH");
         let dir = tempfile::tempdir().expect("temp dir");
         let work = dir.path();
         fixture_git(&git, work, &["init", "--quiet", "."]);

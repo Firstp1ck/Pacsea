@@ -732,14 +732,11 @@ fn fake_pi_late_cancellation_suppresses_validated_completion() {
 #[test]
 #[cfg(unix)]
 fn production_transport_cleans_private_workspace_after_fake_child_exit() {
-    let Some(executable) = ["/usr/bin/false", "/bin/false"]
+    let executable = ["/usr/bin/false", "/bin/false"]
         .into_iter()
         .map(std::path::Path::new)
         .find(|path| path.is_file())
-    else {
-        eprintln!("skipping: no absolute false executable available");
-        return;
-    };
+        .expect("install the false executable at /usr/bin/false or /bin/false");
     let fixture = Fixture::new();
     let temp = tempfile::tempdir().expect("temp root");
     let workspace_parent = temp.path().join("workspaces");
