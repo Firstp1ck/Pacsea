@@ -219,36 +219,7 @@ fn create_test_preflight_modal(
 /// - Switches to Deps tab and syncs data
 /// - Asserts both packages have dependencies
 fn test_deps_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        dependency_info,
-        dep_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Deps;
-
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let filtered: Vec<_> = app
-                .install_list_deps
-                .iter()
-                .filter(|dep| {
-                    dep.required_by
-                        .iter()
-                        .any(|req_by| item_names.contains(req_by))
-                })
-                .cloned()
-                .collect();
-            if !filtered.is_empty() {
-                *dependency_info = filtered;
-                *dep_selected = 0;
-            }
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Deps);
 
     if let crate_root::state::Modal::Preflight {
         dependency_info, ..
@@ -288,29 +259,7 @@ fn test_deps_tab(app: &mut crate_root::state::AppState) {
 /// - Switches to Files tab and syncs data
 /// - Asserts both packages have files
 fn test_files_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        tab,
-        file_info,
-        file_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Files;
-
-        let item_names: std::collections::HashSet<String> =
-            items.iter().map(|i| i.name.clone()).collect();
-        let cached_files: Vec<_> = app
-            .install_list_files
-            .iter()
-            .filter(|file_info| item_names.contains(&file_info.name))
-            .cloned()
-            .collect();
-        if !cached_files.is_empty() {
-            *file_info = cached_files;
-            *file_selected = 0;
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Files);
 
     if let crate_root::state::Modal::Preflight { file_info, .. } = &app.modal {
         assert_eq!(
@@ -343,34 +292,7 @@ fn test_files_tab(app: &mut crate_root::state::AppState) {
 /// - Switches to Services tab and syncs data
 /// - Asserts both packages have services
 fn test_services_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        service_info,
-        service_selected,
-        services_loaded,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Services;
-
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let cached_services: Vec<_> = app
-                .install_list_services
-                .iter()
-                .filter(|s| s.providers.iter().any(|p| item_names.contains(p)))
-                .cloned()
-                .collect();
-            if !cached_services.is_empty() {
-                *service_info = cached_services;
-                *services_loaded = true;
-                *service_selected = 0;
-            }
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Services);
 
     if let crate_root::state::Modal::Preflight {
         service_info,
@@ -414,35 +336,7 @@ fn test_services_tab(app: &mut crate_root::state::AppState) {
 /// - Filters to only AUR packages
 /// - Asserts only AUR package is in sandbox
 fn test_sandbox_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        sandbox_info,
-        sandbox_loaded,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Sandbox;
-
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let aur_items: Vec<_> = items
-                .iter()
-                .filter(|p| matches!(p.source, crate_root::state::Source::Aur))
-                .map(|p| p.name.clone())
-                .collect();
-            let cached_sandbox: Vec<_> = app
-                .install_list_sandbox
-                .iter()
-                .filter(|s| aur_items.contains(&s.package_name))
-                .cloned()
-                .collect();
-            if !cached_sandbox.is_empty() {
-                *sandbox_info = cached_sandbox;
-                *sandbox_loaded = true;
-            }
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Sandbox);
 
     if let crate_root::state::Modal::Preflight {
         tab,
@@ -534,10 +428,6 @@ fn verify_all_tabs(app: &crate_root::state::AppState) {
 /// - Verifies sandbox tab only displays AUR packages
 /// - Ensures other tabs display all packages regardless of source
 fn preflight_handles_aur_and_official_package_mix() {
-    unsafe {
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
-
     let mut app = crate_root::state::AppState::default();
     let test_packages = create_test_packages();
 

@@ -11,38 +11,9 @@ use pacsea as crate_root;
 /// - Updates modal to Deps tab with empty dependency info
 ///
 /// Details:
-/// - Simulates `sync_dependencies` logic for empty results
+/// - Renders the selected tab using the application UI
 fn sync_deps_tab_empty(app: &mut crate_root::state::AppState) {
-    let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        dependency_info,
-        dep_selected,
-        ..
-    } = &mut app.modal
-    else {
-        panic!("Expected Preflight modal");
-    };
-
-    *tab = crate_root::state::PreflightTab::Deps;
-
-    if matches!(*action, crate_root::state::PreflightAction::Install) {
-        let item_names: std::collections::HashSet<String> =
-            items.iter().map(|i| i.name.clone()).collect();
-        let filtered: Vec<_> = app
-            .install_list_deps
-            .iter()
-            .filter(|dep| {
-                dep.required_by
-                    .iter()
-                    .any(|req_by| item_names.contains(req_by))
-            })
-            .cloned()
-            .collect();
-        *dependency_info = filtered;
-        *dep_selected = 0;
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Deps);
 }
 
 /// What: Verify Deps tab has empty state without errors.
@@ -87,31 +58,9 @@ fn verify_deps_tab_empty(app: &crate_root::state::AppState) {
 /// - Updates modal to Files tab with empty file info
 ///
 /// Details:
-/// - Simulates `sync_files` logic for empty results
+/// - Renders the selected tab using the application UI
 fn sync_files_tab_empty(app: &mut crate_root::state::AppState) {
-    let crate_root::state::Modal::Preflight {
-        items,
-        tab,
-        file_info,
-        file_selected,
-        ..
-    } = &mut app.modal
-    else {
-        panic!("Expected Preflight modal");
-    };
-
-    *tab = crate_root::state::PreflightTab::Files;
-
-    let item_names: std::collections::HashSet<String> =
-        items.iter().map(|i| i.name.clone()).collect();
-    let cached_files: Vec<_> = app
-        .install_list_files
-        .iter()
-        .filter(|file_info| item_names.contains(&file_info.name))
-        .cloned()
-        .collect();
-    *file_info = cached_files;
-    *file_selected = 0;
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Files);
 }
 
 /// What: Verify Files tab has empty state without errors.
@@ -156,38 +105,9 @@ fn verify_files_tab_empty(app: &crate_root::state::AppState) {
 /// - Updates modal to Services tab with empty service info
 ///
 /// Details:
-/// - Simulates `sync_services` logic for empty results
+/// - Renders the selected tab using the application UI
 fn sync_services_tab_empty(app: &mut crate_root::state::AppState) {
-    let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        service_info,
-        service_selected,
-        services_loaded,
-        ..
-    } = &mut app.modal
-    else {
-        panic!("Expected Preflight modal");
-    };
-
-    *tab = crate_root::state::PreflightTab::Services;
-
-    if matches!(*action, crate_root::state::PreflightAction::Install) {
-        let item_names: std::collections::HashSet<String> =
-            items.iter().map(|i| i.name.clone()).collect();
-        let cached_services: Vec<_> = app
-            .install_list_services
-            .iter()
-            .filter(|s| s.providers.iter().any(|p| item_names.contains(p)))
-            .cloned()
-            .collect();
-        if !cached_services.is_empty() {
-            *service_info = cached_services;
-        }
-        *services_loaded = true;
-        *service_selected = 0;
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Services);
 }
 
 /// What: Verify Services tab has empty state without errors.
@@ -234,37 +154,10 @@ fn verify_services_tab_empty(app: &crate_root::state::AppState) {
 /// - Updates modal to Sandbox tab with empty sandbox info
 ///
 /// Details:
-/// - Simulates `sync_sandbox` logic for empty results
+/// - Renders the selected tab using the application UI
 /// - Note: Sandbox only applies to AUR packages, so empty is expected for official packages
 fn sync_sandbox_tab_empty(app: &mut crate_root::state::AppState) {
-    let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        sandbox_info,
-        sandbox_loaded,
-        ..
-    } = &mut app.modal
-    else {
-        panic!("Expected Preflight modal");
-    };
-
-    *tab = crate_root::state::PreflightTab::Sandbox;
-
-    if matches!(*action, crate_root::state::PreflightAction::Install) {
-        let item_names: std::collections::HashSet<String> =
-            items.iter().map(|i| i.name.clone()).collect();
-        let cached_sandbox: Vec<_> = app
-            .install_list_sandbox
-            .iter()
-            .filter(|s| item_names.contains(&s.package_name))
-            .cloned()
-            .collect();
-        if !cached_sandbox.is_empty() {
-            *sandbox_info = cached_sandbox;
-        }
-        *sandbox_loaded = true;
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Sandbox);
 }
 
 /// What: Verify Sandbox tab has empty state without errors.
@@ -360,10 +253,6 @@ fn verify_all_tabs_empty(app: &crate_root::state::AppState) {
 /// - Verifies graceful handling of empty results
 /// - Ensures UI doesn't break with empty data
 fn preflight_handles_empty_results_gracefully() {
-    unsafe {
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
-
     let mut app = crate_root::state::AppState::default();
 
     let test_packages = vec![crate_root::state::PackageItem {

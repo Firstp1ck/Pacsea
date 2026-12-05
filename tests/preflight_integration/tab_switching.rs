@@ -351,10 +351,6 @@ fn verify_mixed_state(app: &crate_root::state::AppState) {
 /// - Tests edge case where resolution completes at different times
 /// - Verifies that partial data doesn't cause issues when switching tabs
 fn preflight_handles_mixed_completion_states_when_switching_tabs() {
-    unsafe {
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
-
     let test_packages = create_test_packages();
     let mut app = setup_mixed_completion_state(&test_packages);
     initialize_preflight_modal(&mut app, &test_packages);

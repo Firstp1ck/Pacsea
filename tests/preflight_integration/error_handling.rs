@@ -122,38 +122,9 @@ fn setup_test_app_state() -> crate_root::state::AppState {
 /// - Updates modal `dependency_info` with filtered dependencies
 ///
 /// Details:
-/// - Simulates `sync_dependencies` logic
+/// - Renders the selected tab using the application UI
 fn sync_dependencies_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        action,
-        tab,
-        dependency_info,
-        dep_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Deps;
-
-        if matches!(*action, crate_root::state::PreflightAction::Install) {
-            let item_names: std::collections::HashSet<String> =
-                items.iter().map(|i| i.name.clone()).collect();
-            let filtered: Vec<_> = app
-                .install_list_deps
-                .iter()
-                .filter(|dep| {
-                    dep.required_by
-                        .iter()
-                        .any(|req_by| item_names.contains(req_by))
-                })
-                .cloned()
-                .collect();
-            if !filtered.is_empty() {
-                *dependency_info = filtered;
-                *dep_selected = 0;
-            }
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Deps);
 }
 
 /// What: Sync files tab data from app cache.
@@ -165,31 +136,9 @@ fn sync_dependencies_tab(app: &mut crate_root::state::AppState) {
 /// - Updates modal `file_info` with filtered files
 ///
 /// Details:
-/// - Simulates `sync_files` logic
+/// - Renders the selected tab using the application UI
 fn sync_files_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight {
-        items,
-        tab,
-        file_info,
-        file_selected,
-        ..
-    } = &mut app.modal
-    {
-        *tab = crate_root::state::PreflightTab::Files;
-
-        let item_names: std::collections::HashSet<String> =
-            items.iter().map(|i| i.name.clone()).collect();
-        let cached_files: Vec<_> = app
-            .install_list_files
-            .iter()
-            .filter(|file_info| item_names.contains(&file_info.name))
-            .cloned()
-            .collect();
-        if !cached_files.is_empty() {
-            *file_info = cached_files;
-            *file_selected = 0;
-        }
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Files);
 }
 
 /// What: Switch to Services tab.
@@ -203,9 +152,7 @@ fn sync_files_tab(app: &mut crate_root::state::AppState) {
 /// Details:
 /// - Only switches tab, doesn't sync data
 fn switch_to_services_tab(app: &mut crate_root::state::AppState) {
-    if let crate_root::state::Modal::Preflight { tab, .. } = &mut app.modal {
-        *tab = crate_root::state::PreflightTab::Services;
-    }
+    super::helpers::switch_preflight_tab(app, crate_root::state::PreflightTab::Services);
 }
 
 /// What: Verify Deps tab state after sync.
@@ -372,10 +319,6 @@ fn verify_final_state(app: &crate_root::state::AppState) {
 /// - Verifies error messages are shown correctly
 /// - Ensures failures don't affect other tabs
 fn preflight_handles_partial_failures_correctly() {
-    unsafe {
-        std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-    }
-
     let mut app = setup_test_app_state();
 
     // Test 1: Switch to Deps tab (successful) - should load data
