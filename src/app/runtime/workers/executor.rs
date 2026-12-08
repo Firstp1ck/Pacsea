@@ -711,7 +711,7 @@ fn send_finish_message(
 ///   input, so it never appears in argv, in output, or on disk (A.2).
 #[cfg(not(target_os = "windows"))]
 #[allow(clippy::needless_pass_by_value)] // Pass by value needed for move into closure
-fn execute_command_pty(
+pub fn execute_command_pty(
     cmd: &str,
     password: Option<crate::state::SecureString>,
     res_tx: mpsc::UnboundedSender<ExecutorOutput>,

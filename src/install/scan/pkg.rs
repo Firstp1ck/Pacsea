@@ -84,7 +84,12 @@ fn add_setup_commands(cmds: &mut Vec<String>, pkg: &str) {
     cmds.push("work=$(mktemp -d -t pacsea_scan_XXXXXXXX)".to_string());
     cmds.push("echo \"Pacsea: scanning AUR package '$pkg'\"".to_string());
     cmds.push("echo \"Working directory: $work\"".to_string());
-    cmds.push("cd \"$work\" && { export PACSEA_DEBUG_LOG=\"$(pwd)/.pacsea_debug.log\"; exec > >(tee -a \"$PACSEA_DEBUG_LOG\") 2>&1; exec 9>>\"$PACSEA_DEBUG_LOG\"; export BASH_XTRACEFD=9; set -x; echo \"Pacsea debug: $(date) start scan for '$pkg' in $PWD\"; trap 'code=$?; echo; echo \"Pacsea debug: exit code=$code\"; echo \"Log: $PACSEA_DEBUG_LOG\"; echo \"Press any key to close...\"; read -rn1 -s _' EXIT; }".to_string());
+    // The EXIT trap must not wait for a keypress: the scan runs in a PTY whose input Pacsea
+    // never feeds, so a hold `read` would keep the operation in progress forever (#178).
+    // bash is the PTY session leader, so its exit sends SIGHUP to `tee`; the trap closes
+    // stdout and waits for `tee` to copy the last lines, bounded by a 5 s watchdog in case a
+    // leaked child still holds the pipe.
+    cmds.push("cd \"$work\" && { export PACSEA_DEBUG_LOG=\"$(pwd)/.pacsea_debug.log\"; exec > >(tee -a \"$PACSEA_DEBUG_LOG\") 2>&1; pacsea_tee_pid=$!; exec 9>>\"$PACSEA_DEBUG_LOG\"; export BASH_XTRACEFD=9; set -x; echo \"Pacsea debug: $(date) start scan for '$pkg' in $PWD\"; trap 'code=$?; echo; echo \"Pacsea debug: exit code=$code\"; echo \"Log: $PACSEA_DEBUG_LOG\"; exec >&- 2>&-; { sleep 5; kill \"$pacsea_tee_pid\"; } & pacsea_tee_watchdog=$!; wait \"$pacsea_tee_pid\"; kill \"$pacsea_tee_watchdog\"' EXIT; }".to_string());
     cmds.push("if command -v git >/dev/null 2>&1 || pacman -Qi git >/dev/null 2>&1; then :; else echo 'git not found. Cannot clone AUR repo.'; false; fi".to_string());
 }
 
@@ -360,5 +365,163 @@ mod tests {
             joined.contains("Pacsea: scan finished. Working directory preserved: $work"),
             "should print final working directory note"
         );
+    }
+
+    #[test]
+    /// What: Ensure the integrated scan's exit trap never waits for a keypress.
+    ///
+    /// Inputs:
+    /// - Scan command built by `build_scan_cmds_for_pkg_without_sleuth("foobar")`.
+    ///
+    /// Output:
+    /// - No hold prompt or single-key `read` appears in the generated script.
+    ///
+    /// Details:
+    /// - The integrated scan runs in a PTY whose input Pacsea never feeds, so a hold
+    ///   prompt keeps the operation "in progress" forever (issue #178).
+    fn integrated_scan_cmds_have_no_keypress_hold() {
+        let joined = build_scan_cmds_for_pkg_without_sleuth("foobar").join(" && ");
+
+        assert!(
+            !joined.contains("Press any key to close"),
+            "integrated scan must not prompt for a keypress: {joined}"
+        );
+        assert!(
+            !joined.contains("read -rn1"),
+            "integrated scan must not block on a single-key read: {joined}"
+        );
+        assert!(
+            joined.contains("Pacsea debug: exit code=$code"),
+            "exit trap should still report the exit code"
+        );
+    }
+
+    #[test]
+    /// What: Run the scan setup and exit trap in bash with an input that never delivers a key.
+    ///
+    /// Inputs:
+    /// - Setup commands for package `foobar`, followed by `true`, run by `bash -c` with a
+    ///   private `TMPDIR` and a stdin pipe that stays open but never receives data.
+    ///
+    /// Output:
+    /// - bash exits on its own within the deadline with status 0.
+    ///
+    /// Details:
+    /// - Mirrors the PTY executor (`bash -c`, unfed input) to reproduce issue #178, where the
+    ///   exit trap's `read` waited forever. The child is killed if the deadline passes.
+    fn scan_exit_trap_finishes_without_keypress() {
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+
+        let tmp = tempfile::tempdir().expect("create temp dir");
+        let mut cmds = Vec::new();
+        add_setup_commands(&mut cmds, "foobar");
+        cmds.push("true".to_string());
+        let script = cmds.join(" && ");
+
+        let mut child = Command::new("bash")
+            .arg("-c")
+            .arg(&script)
+            .env("TMPDIR", tmp.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn bash");
+        // Holding the pipe open is what keeps a blocking `read` from seeing EOF.
+        let held_stdin = child.stdin.take().expect("child stdin");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("poll bash") {
+                break Some(status);
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        drop(held_stdin);
+
+        let status = status.expect("scan script blocked in its exit trap waiting for a key");
+        assert!(status.success(), "scan setup should exit 0, got {status}");
+    }
+
+    #[test]
+    /// What: Ensure the exit trap's last lines and exit status reach the PTY executor.
+    ///
+    /// Inputs:
+    /// - Setup commands for package `foobar`, followed by `(exit 3)`, run through the real PTY
+    ///   executor with a private `TMPDIR` and a `tee` shim that starts 0.3 s late.
+    ///
+    /// Output:
+    /// - The executor receives "Pacsea debug: exit code=3" and the "Log:" line, and reports
+    ///   the run as failed.
+    ///
+    /// Details:
+    /// - bash is the PTY session leader, so its exit sends SIGHUP to `tee`. Unless bash waits
+    ///   for `tee`, the lines `tee` has not copied yet are lost. The slow shim makes that
+    ///   race deterministic instead of load-dependent.
+    fn scan_exit_trap_output_survives_slow_tee() {
+        use crate::install::ExecutorOutput;
+        use crate::install::utils::shell_single_quote;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let tmp = tempfile::tempdir().expect("create temp dir");
+        let shim_dir = tmp.path().join("bin");
+        std::fs::create_dir(&shim_dir).expect("create shim dir");
+        let mut shim = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o700)
+            .open(shim_dir.join("tee"))
+            .expect("create tee shim");
+        std::io::Write::write_all(
+            &mut shim,
+            b"#!/bin/sh\nsleep 0.3\nPATH=\"$SHIM_REAL_PATH\"\nexec tee \"$@\"\n",
+        )
+        .expect("write tee shim");
+        drop(shim);
+
+        let mut cmds = vec![
+            format!(
+                "export TMPDIR={}",
+                shell_single_quote(&tmp.path().to_string_lossy())
+            ),
+            "export SHIM_REAL_PATH=\"$PATH\"".to_string(),
+            format!(
+                "export PATH={}:\"$PATH\"",
+                shell_single_quote(&shim_dir.to_string_lossy())
+            ),
+        ];
+        add_setup_commands(&mut cmds, "foobar");
+        cmds.push("(exit 3)".to_string());
+        let script = cmds.join(" && ");
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        crate::app::runtime::workers::executor::execute_command_pty(&script, None, tx);
+        let mut lines = Vec::new();
+        let mut success = None;
+        while let Ok(out) = rx.try_recv() {
+            match out {
+                ExecutorOutput::Line(l) | ExecutorOutput::ReplaceLastLine(l) => lines.push(l),
+                ExecutorOutput::Finished { success: ok, .. } => success = Some(ok),
+                ExecutorOutput::Error(e) => lines.push(format!("ERROR: {e}")),
+            }
+        }
+
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Pacsea debug: exit code=3")),
+            "exit code line lost: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("Log: ")),
+            "log path line lost: {lines:?}"
+        );
+        assert_eq!(success, Some(false), "failing scan must stay failed");
     }
 }

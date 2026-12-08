@@ -32,9 +32,9 @@ arch-toolkit = { version = "=0.4.0", default-features = false, features = [
 ] }
 clap = { version = "4.6.0", features = ["derive"] }
 crossterm = "0.29.0"
-ratatui = "0.30.0"
+ratatui = "0.30.2"
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.149"
+serde_json = "1.0.157"
 serde_norway = "0.9"  # Maintained fork of deprecated serde_yaml
 tokio = { version = "1.50.0", features = [
   "io-util",
