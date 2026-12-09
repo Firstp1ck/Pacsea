@@ -40,6 +40,13 @@ fallbacks:
   ja: ja-JP
   ar: ar-SA
   hu: hu-HU
+  zh: zh-CN
+  zh-Hans: zh-CN
+  # detection.rs 将 script 段解析为全大写（如 zh_Hans_CN.UTF-8 -> zh-CN-HANS），
+  # resolver 大小写敏感，因此必须同时提供大写形式的映射
+  zh-HANS: zh-CN
+  zh-HANS-CN: zh-CN
+  zh-CN-HANS: zh-CN
 
 locales:
   en-US:
@@ -395,6 +402,56 @@ locales:
         use_narrow_nbsp_before: []
         space_before_punctuation: []
         space_after_punctuation: [",", ";", ":", ".", "?", "!"]
+
+  zh-CN:
+    name: 简体中文（中国）
+    direction: ltr
+    number_format:
+      decimal: "."
+      thousand: ","
+      group: 3
+    typography:
+      sentence:
+        start: []
+        end: ["。", "！", "？"]
+      quotes:
+        primary:
+          open: "“"
+          close: "”"
+        secondary:
+          open: "‘"
+          close: "’"
+        apostrophe: "’"
+      separators:
+        comma: "，"
+        period: "。"
+        colon: "："
+        semicolon: "；"
+        question: "？"
+        exclamation: "！"
+        slash: "/"
+        backslash: "\\"
+        pipe: "|"
+      dashes:
+        hyphen: "-"
+        en: "–"
+        em: "—"
+      ellipsis: "……"
+      interpuncts:
+        middle_dot: "·"
+      brackets:
+        round: { open: "（", close: "）" }
+        square: { open: "【", close: "】" }
+        curly: { open: "{", close: "}" }
+        angle: { open: "〈", close: "〉" }
+      spacing:
+        nbsp: "\u00A0"
+        thin_nbsp: "\u202F"
+        word_joiner: "\u2060"
+        use_nbsp_inside_guillemets: false
+        use_narrow_nbsp_before: []
+        space_before_punctuation: []
+        space_after_punctuation: []
 
 # Optional normalization presets that a future formatter can use to "smartify" ASCII text
 # by locale. This does not perform any changes by itself; it documents intended behavior.

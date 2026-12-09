@@ -624,7 +624,7 @@ pub const EDITABLE_SETTINGS: &[EditableSetting] = &[
         aliases: &[],
         file: ConfigFile::Settings,
         kind: ValueKind::Enum {
-            choices: &["", "en-US", "de-DE", "hu-HU"],
+            choices: &["", "en-US", "de-DE", "hu-HU", "zh-CN"],
         },
         reload: ReloadBehavior::RequiresRestart,
         sensitivity: Sensitivity::Normal,
@@ -1013,12 +1013,12 @@ mod tests {
         assert_eq!(s.key, "sort_mode");
     }
 
-    /// The locale editor offers auto-detect followed by the three shipped locales.
+    /// The locale editor offers auto-detect followed by the four shipped locales.
     #[test]
     fn locale_uses_shipped_enum_choices() {
         let setting = find_setting("locale").expect("locale schema entry");
         assert!(
-            matches!(setting.kind, ValueKind::Enum { choices } if choices == ["", "en-US", "de-DE", "hu-HU"])
+            matches!(setting.kind, ValueKind::Enum { choices } if choices == ["", "en-US", "de-DE", "hu-HU", "zh-CN"])
         );
         assert_eq!(setting.reload, ReloadBehavior::RequiresRestart);
     }

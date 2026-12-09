@@ -4,6 +4,7 @@ use ratatui::{
     widgets::ListItem,
 };
 
+use crate::i18n;
 use crate::state::{AppState, PackageItem, Source};
 use crate::theme::{PackageMarker, Theme};
 
@@ -310,7 +311,7 @@ pub fn build_list_item(
     if installed {
         segs.push(Span::raw("  "));
         segs.push(Span::styled(
-            "[Installed]",
+            i18n::t(app, "app.labels.installed_bracketed"),
             Style::default()
                 .fg(theme.green)
                 .add_modifier(Modifier::BOLD),
