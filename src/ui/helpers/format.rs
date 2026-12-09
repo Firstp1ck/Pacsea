@@ -191,7 +191,11 @@ pub fn format_details_lines(app: &AppState, _area_width: u16, th: &Theme) -> Vec
 
     // Add a clickable helper line to Show/Hide Comments below PKGBUILD button (AUR packages only)
     if let Some(vote_state_text) = selected_aur_vote_state_text(app) {
-        lines.push(kv("AUR vote state", vote_state_text, th));
+        lines.push(kv(
+            &i18n::t(app, "app.details.aur_vote_state"),
+            vote_state_text,
+            th,
+        ));
         let comments_label = if app.comments_visible {
             i18n::t(app, "app.details.hide_comments")
         } else {

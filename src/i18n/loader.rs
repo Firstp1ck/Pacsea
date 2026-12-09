@@ -446,7 +446,7 @@ cache-test:
     fn shipped_locales_match_english_key_paths() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
         let english = load_locale_file("en-US", &dir).expect("en-US locale loads");
-        for locale in ["de-DE", "hu-HU"] {
+        for locale in ["de-DE", "hu-HU", "zh-CN"] {
             let translations = load_locale_file(locale, &dir)
                 .unwrap_or_else(|error| panic!("{locale} locale failed: {error}"));
             let mut missing: Vec<_> = english

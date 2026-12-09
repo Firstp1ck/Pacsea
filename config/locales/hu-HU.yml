@@ -810,6 +810,7 @@ hu-HU:
       loading_comments: "Megjegyzések betöltése…"
       no_comments: "Még nincsenek megjegyzések"
       comments_error: "Nem sikerült betölteni a megjegyzéseket"
+      aur_vote_state: "AUR szavazás állapota"
       footer:
         search_hint: "Keresés (Enter: következő, Esc: megszakítás)"
         confirm_installation: "Csomagtelepítés megerősítése"
@@ -1475,6 +1476,7 @@ hu-HU:
             "en-US": "English (United States)" # TODO: translate to Hungarian
             "de-DE": "German (Germany)" # TODO: translate to Hungarian
             "hu-HU": "Hungarian (Hungary)" # TODO: translate to Hungarian
+            "zh-CN": "Simplified Chinese (China)" # TODO: translate to Hungarian
           pi_scan_thinking:
             "off": "No extended thinking; fastest and cheapest" # TODO: translate to Hungarian
             minimal: "Minimal thinking" # TODO: translate to Hungarian
@@ -1609,6 +1611,9 @@ hu-HU:
         partial_upgrade_warning: "Warning: -Sy without upgrading the rest of the system is a partial upgrade. Arch Linux does not support it and it can break your system. Recommended: run a full system update (-Syu) first, then install again."
         keys: "[u/Enter] Full system update (recommended)   [r] Retry with -Sy   [Esc] Cancel"
         scroll_hint: "[j/k/↑/↓] Scroll the explanation"
+      confirm_aur_vote:
+        title_vote: "AUR szavazás megerősítése"
+        title_unvote: "AUR szavazás visszavonásának megerősítése"
       confirm_aur_update:
         title: "  - Folytatja az AUR-frissítést? "
         pacman_failed: "Nem sikerült frissíteni a csomagokat a pacman paranccsal (kilépési kód: {})."
@@ -1738,6 +1743,7 @@ hu-HU:
           config_lists_menu: "  Konfigurációk/Listák menü"
           options_menu: "  Beállítások menü"
           panels_menu: "  Panelek menü"
+          aur_vote_toggle: "AUR szavazás váltása a kiválasztott csomagnál"
         normal_mode:
           label: "Normál mód:"
           insert_mode: " Beszúrásos mód: "

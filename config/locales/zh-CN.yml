@@ -1,0 +1,2297 @@
+# Simplified Chinese (zh-CN) translation catalog for Pacsea.
+# Draft generated from en-US.yml; review before submitting upstream.
+zh-CN:
+  meta:
+    name: 简体中文（中国）
+    direction: ltr
+  app:
+    parsing:
+      pacman_depends_labels:
+      - Depends On
+      - Ist abhängig von
+      - Dépend de
+      - Depende de
+      - Dipende da
+      - Zależy od
+      - Зависит от
+      - 依存
+      pacman_optdeps_labels:
+      - Optional Deps
+      - Optionale Abhängigkeiten
+      - Dépendances optionnelles
+      - Dependencias opcionales
+      - Dipendenze opzionali
+      - Opcjonalne zależności
+      - Необязательные зависимости
+      - オプション依存
+      pacman_none_labels:
+      - None
+      - Keine
+      - Aucune
+      - Ninguna
+      - Nessuna
+      - Brak
+      - Нет
+      - なし
+    headings:
+      package_info: 软件包信息
+      normal_mode: 普通模式（聚焦搜索窗口）：
+      search: 搜索：
+      globals: 全局：
+      pkgb: PKGBUILD
+      comments: 评论
+      recent: 搜索历史：
+      install: 安装列表：
+      downgrade: 降级：
+      remove: 卸载：
+      results: 结果
+    optional_deps:
+      categories:
+        editor: 编辑器
+        terminal: 终端
+        clipboard: 剪贴板
+        aur_helper: AUR 助手
+        security: 安全
+        privilege: 权限
+        downgrade: 降级工具
+      items:
+        sudo_timestamp_setup: sudo 凭据缓存（sudoers）
+        doas_persist_setup: doas 持久化策略设置
+    search_mode_fuzzy: 匹配：模糊
+    search_mode_normal: 匹配：精确
+    search_edit_insert: 插入
+    search_edit_normal: 普通
+    pi_scan:
+      title: Pi Scan
+      tabs:
+        setup: 设置
+        overview: 状态
+        targets: 扫描
+        progress: 进度
+        results: 结果
+        details: 报告
+      tabs_short:
+        setup: 设置
+        overview: 统计
+        targets: 扫描
+        progress: 进度
+        results: 结果
+        details: 报告
+      status:
+        disabled: 未设置
+        unsupported: 此处不支持
+        missing_pi: Pi 未安装
+        disconnected: 未连接
+        connected: 就绪
+        scanning: 正在扫描 {}
+        waiting: '{} 个等待中'
+        paused: 已暂停
+      top_bar:
+        queued: '{} 个已排队'
+        running: Pi Scan：运行中
+        rescans_pending: Pi：{} 次重新扫描待处理
+        new_results: Pi Scan：{} 个新结果
+        background_on: Pi BG：开
+        background_off: Pi BG：关
+        background_finishing: Pi BG：关 · 正在完成
+        background_setup: Pi BG：设置中
+        background_pending: Pi BG：…
+      common:
+        search_shortcut: 配置的 Pi Scan 快捷键
+        confirmed: 已确认
+        not_confirmed: 未确认
+        enabled: 已启用
+        disabled: 已禁用
+        allowed: 允许
+        not_allowed: 不允许
+        none: 无
+        unlimited: 无限制
+        package_base: 软件包基础名
+        commit: 提交
+      background_toggle:
+        label: 后台扫描
+        on: 开
+        off: 关
+      coverage:
+        complete: 完整
+        incomplete: 不完整
+      priority:
+        foreground: 前台
+        background: 后台
+      target_status:
+        unbaselined: 尚未扫描
+        queued: 等待中
+        running: 扫描中
+        paused: 已暂停
+        completed: 完成
+        failed: 失败
+        interrupted: 已中断
+        cancelled: 已取消
+      setup:
+        sections:
+          runtime: 连接
+          route_cost: AI 模型与费用
+          safety: 安全
+          permissions: 权限
+        verify_action: 检查设置是否正常
+        rerun_wizard: 运行引导设置
+        availability: 下一步
+        missing_pi: 未找到 Pi。请安装 Pi，设置 pi_scan_binary，然后重启 Pacsea。
+        integration_pending: Pi 已存在，但扫描器运行时未连接。请运行引导设置，或查看报告的运行时错误。
+        enable_hint: 启用 Pi Scan 前，请运行引导设置并查看每项披露说明。
+        unsupported: 原生 Pi 扫描仅在 Arch/Linux 上运行。
+        connected: 运行时通道已连接；设置确认仍然有效。
+        readiness_unchecked: 未探测；未发起模型调用
+        readiness_warning: 警告
+        readiness_confirmed: 已确认
+        config_within_bounds: 已配置的限制在编译范围内
+        validation_issue:
+          executable: '{} 必须指向 Pi 可执行文件'
+          at_least: '{} 至少为 {}'
+          between: '{} 必须介于 1 和 {} 之间'
+          cannot_exceed: '{} 不能超过 {}'
+          native_integer: '{} 必须是不大于 {} 的非负整数'
+          exact_decimal: '{} 必须是非负小数，且小数位不超过六位'
+          exact_cost_maximum: '{} 超过了精确微美元最大值'
+          https_proxy: '{} 必须是不含凭据的 HTTPS 或留空'
+        feature_background: 功能已启用 / 付费后台已启用
+        provider_model: 供应商 / 模型
+        fallback: 有序回退
+        privacy_cost: 隐私/费用：被分析的软件包数据将发送至所选供应商；模型与回退调用可能产生费用。Pacsea 从不存储供应商密钥。
+        coverage: 覆盖范围：结果仅为建议，可能不完整；不能证明已安装的字节内容或软件包安全。
+        readiness: 就绪状态
+        config: 配置
+        effective_compiled: 生效设置 / 编译超时上限
+        effective_values: 头部 {}/15 · 观察 {}/90 · 模型 {}/300 · 逻辑 {}/720 · 启动 {} 次 · 令牌 {} · 费用 {} · 每次扫描 {}（预算 0 = 不限制）
+        thinking: 思考
+        tool_contract: 工具契约
+        verified_pi: 已验证 Pi
+        verified_route: 已验证所选路由
+        pricing_binding: 定价绑定
+        disclosure_consent: 我了解发送哪些数据以及可能产生的费用
+        observation_consent: 在后台检查软件包更新（只读）
+        paid_consent: 允许我发起的扫描使用付费 AI 模型
+        background_paid_consent: 允许后台扫描使用付费 AI 模型
+        fallback_consent: 主模型失败时允许使用备用模型
+        warning_consent: 忽略设置警告并继续
+      wizard:
+        progress: 设置
+        steps:
+          welcome: 欢迎
+          readiness: Pi 就绪状态
+          route: 路由
+          pricing: 定价与隐私
+          optional: 可选行为
+          review: 审查
+          activate: 激活
+        common:
+          on: 开
+          off: 关
+        controls:
+          back: 返回
+          next: 下一步
+          cancel: 取消
+          close: 关闭
+          retry: 重试
+          apply: 应用
+          select: 选择
+        validation:
+          ready: 仅为草稿 — 设置、运行时和授权均未更改。
+          dry_run_probe: 演练不会启动 Pi，也不会排队执行设置探测。
+          binary_required: 输入 Pi 可执行文件名称或绝对路径。
+          no_routes: Pi 未公布可用路由；请在 Pacsea 之外配置 Pi 凭据后重试。
+          dry_run_apply: 演练不会排队应用、写入设置或授权，也不会激活 Pi Scan。
+          validate_before_apply: 在应用前验证完整的候选配置。
+          dry_run_validation: 演练不会排队候选验证，也不会启动 Pi。
+          verify_first: 继续前请先验证 Pi 功能。
+          route_required: 选择一个 Pi 公布的精确供应商/模型路由。
+          thinking_required: 选择支持的思考级别。
+          disclosure_required: 确认供应商/隐私/费用/覆盖范围披露。
+          foreground_required: 单独确认前台付费模型执行。
+          fallback_required: 单独确认有序回退，或关闭回退。
+          background_paid_required: 付费后台执行需要独立授权。
+        failure_stage:
+          probe: Pi 功能探测失败
+          validation: 候选验证失败
+          activation: 运行时激活失败
+          persistence: 设置持久化失败
+        failure:
+          controller_unavailable: 设置控制器不可用。请关闭引导式设置，重新打开，然后重试。
+        failure_timeout:
+          probe: Pi 功能探测超时；请验证 Pi 可执行文件，然后重试。
+          validation: 候选验证超时；请检查路由并重试。
+          activation: 运行时激活超时；先前运行时仍为权威。准备好后重试。
+          persistence: 设置持久化超时；先前设置仍为权威。准备好后重试。
+        in_flight: 处理中
+        notices:
+          dry_run_review: 仅审查计划值；退出演练以验证 Pi。
+          verifying: 正在验证 Pi，不调用模型…
+          readiness_verified: Pi 就绪性已验证；请选择一个精确的公布路由。
+          validation_write_free: 候选验证未做任何持久更改。
+          validating: 正在验证隔离的候选配置，不进行写入…
+          route_reselected: 先前路由已不再公布；已选择 {}。继续前请审查。
+        welcome:
+          summary: 此七步向导无需编辑 settings.conf 或重启 Pacsea 即可配置 Pi Scan。
+          advisory: Pi Scan 仅供参考：它可能遗漏风险，且从不证明软件包或已安装字节是安全的。
+          data_flow: 选定的软件包配方/源码数据会发送到你所审查的精确供应商路由。
+          no_execution: 设置不会执行任何软件包，发现过程也不会调用付费模型。
+          credentials: 供应商凭据仍归 Pi 所有；Pacsea 从不请求、显示、记录或存储它们。
+          first_run: 在最终应用前，保守默认值保持选中。
+          reconfigure: 除非最终应用成功，否则已验证的运行时仍为权威。
+        readiness:
+          explanation: 选择 Pi 可执行文件，然后验证其确切版本、隔离契约、路由和定价元数据。
+          binary: Pi 可执行文件
+          verify: 不调用模型进行验证
+          version: 已验证的 Pi 版本
+          no_model: 探测仅使用版本/帮助/能力元数据；不会提交提示词。
+          credentials: 如果缺少路由，请在 Pacsea 外部的 Pi 中配置供应商凭据，然后重试。
+        route:
+          explanation: 只能从此已验证 Pi 探测所公布的精确供应商/模型标识符中选择。
+          primary: 主路由
+          thinking: 思考
+          advertised: 公布的精确路由
+          exact_only: 无法使用任意路由文本；如果 Pi 配置发生变化，请重新探测。
+        pricing:
+          selected_route: 已选路由
+          worst_case: 每次扫描最大预留
+          tokens: 令牌
+          provenance: 定价来源
+          provenance_value: Pi 已验证的实时模型目录（按量计费费率）
+          disclosure: 供应商披露：被分析的软件包数据将离开本机，模型调用可能产生费用。
+          coverage: 覆盖范围可能不完整；结果不代表授权安装。
+          confirm_disclosure: 我已审查隐私、费用和覆盖范围
+          confirm_foreground: 我单独允许前台付费执行
+          confirm_readiness: 我单独接受任何显示的就绪状态警告
+        optional:
+          observation: 只读后台观察
+          background_paid: 付费后台执行
+          fallback: 有序精确回退
+          starts: 后台启动次数/小时（0 = 不限）
+          tokens: 后台令牌数/24 小时（0 = 不限）
+          cost: 后台费用 USD/24 小时（0 = 不限）
+          retention: 结果保留天数
+          max_tokens_per_scan: 每次扫描最大令牌数（0 = 不限）
+          proxy: 无需凭据的 HTTPS 代理
+          defaults: 保守预设：观察关闭 · 后台付费关闭 · 回退关闭 · 费用不限（存储为 0.00）。
+          fallback_list: Enter：从列表中选择
+        review:
+          explanation: 审查每个生效值。验证是隔离进行的，未做任何持久化更改。
+          route: 可执行文件 · 精确路由 · 思考
+          pi_version: 已验证的 Pi 版本
+          pricing: 最坏情况令牌数 / 微美元 / 观测到的 Unix 时间 / 新鲜度秒数
+          fallback: 有序回退
+          confirmations: 披露 / 前台付费 / 观察 / 后台付费 / 回退 / 就绪状态
+          background: 后台已启用 / 每小时启动次数 / 费用 USD（0 = 不限）
+          timeouts: Head / 观察 / 模型 / 逻辑超时秒数
+          limits: 令牌数（0 = 不限） / 保留 / 原始输出 / HTTPS 代理
+          compiled: 编译后的超时上限
+          compiled_values: head≤15 / observe≤90 / model≤300 / logical≤720（预算：0 = 不限）
+          binding: 精确的定价绑定
+          transaction: 应用会重新验证、对候选配置进行健康检查、原子化持久化设置/同意信息，然后切换运行时。
+          advisory: 应用前，取消仅丢弃草稿。应用期间，Esc 会先警告，再次按 Esc 请求显式回滚。
+        activate:
+          idle: 可以激活。
+          validating: 正在重新验证精确路由、定价、限制和同意绑定…
+          activating: 正在构建候选运行时并执行健康检查…
+          persisting: 正在原子化持久化设置和与材料绑定的同意信息…
+          complete: Pi Scan 已验证并准备就绪；无需重启 Pacsea。
+          failed: 激活失败；先前的配置/运行时/授权仍然有效。
+          retry_guidance: 请修正所报告的问题；若值已更改，请选择“返回”；或重试该事务。
+          previous_authoritative: 候选事务提交前，不会显示任何队列任务。
+          no_restart: 激活成功后，将在当前进程中切换到生产运行时。
+          advisory: “就绪”仅表示已配置并已连接，并不意味着任何软件包是安全的。
+        footer:
+          notice: 在最后一步按“应用”之前，不会保存任何内容。Esc 会取消引导式设置。
+        picker:
+          title: 选择备份模型
+          search: 搜索
+          off: 关闭 — 无备份模型
+          no_match: 没有匹配“{}”的模型
+          hint: ↑↓ 移动 · 输入以搜索 · Enter 选择 · Esc 关闭
+          no_routes: 在第 2 步勾选 Pi 以列出模型 · Esc 关闭
+      overview:
+        sections:
+          activity: 当前动态
+          budget: 后台扫描限制
+          permissions: 权限
+          notices: 须知
+        active: 当前扫描
+        no_active: 没有正在进行的扫描
+        queued: 等待中
+        pauses: 暂停原因
+        starts_limit: 已启动扫描（最近一小时）
+        tokens_used: AI 用量，最近 24 小时（令牌）
+        cost_used: 费用，最近 24 小时
+        background_notice: 后台
+        observation_permission: 监视软件包更新
+        paid_permission: 允许付费 AI 扫描
+        advisory: 结果仅为建议：绝不会批准安装，并且会显示所有无法检查的内容。
+      budget_dialog:
+        title: 调整无人值守预算
+        prompt: 选择如何调整当前阻碍下一次后台扫描的每一项限制。
+        double: 将受影响的限制翻倍
+        unlimited: 将受影响的限制设为无限制
+        unlimited_warning: 无限制会移除这些支出上限；付费后台模型调用可能会持续，直到被单独暂停。
+        overflow: 无法精确翻倍
+        submitting: 正在通过 Pi Scan 运行时应用…
+        rejected: 调整被拒绝
+        hint_navigation: ←/→ 选择 · Tab/Shift+Tab 切换选项
+        hint_actions: Enter 应用 · Esc 取消
+      targets:
+        list_heading: 软件包
+        hint: 勾选要检查的 AUR 软件包，然后按 Enter 开始扫描。
+        package_base: 软件包基础名
+        commit: 版本
+        empty: 这里还没有软件包。返回搜索，高亮一个 AUR 软件包，然后按 {} 将其添加到这里。
+        new_version: 有新版本可用
+        new_version_queued: 新版本 · 等待重新扫描
+        dry_run_preview: 演练流程预览
+        dry_run_disclosure: 演练不会调用 Pi/模型，也不会更改扫描器队列、授权、预算、结果或持久化状态。
+      progress:
+        sections:
+          session: 本次会话
+          current: 当前
+          queue: 等待中
+        queue_empty: 没有等待中的任务。
+        active: 当前扫描
+        no_active: 当前没有正在进行的扫描。
+        running_for: 已运行
+        reservation: 预留上限
+        waiting: 等待下一次扫描开始…
+        paused: 已暂停
+        current_step: 当前步骤
+        working: 扫描进行中
+        cancelling: 正在取消当前扫描
+        phase:
+          preparing: 正在准备冻结的扫描目标
+          resolving_metadata: 正在解析当前 AUR 元数据
+          waiting_to_retry: 等待唯一一次允许的重试开始
+          acquiring_sources: 正在获取并校验软件包源码
+          running_model: Pi 正在分析软件包并验证其响应
+          rechecking_identity: 正在复查 AUR 身份与可变源码
+          validating_result: 正在对照冻结目标验证结果
+          finalizing: 正在保存已验证的结果并进行用量核算
+        pause:
+          user: 你暂停了它
+          service: 扫描器在出错后自行暂停；按 p 检查设置并继续
+          budget: 已达到支出限额
+        budget_limits: 当前已超出的限额
+        budget_solution: 等待滚动窗口结束，或在此按 b 为受影响的限额选择“翻倍”或“无限制”。“翻倍”仍可能使某一限额处于超出状态。
+        budget_unknown: 无法归类下一次预留
+        limit_starts: 后台启动次数/小时
+        limit_tokens: 后台令牌/24小时
+        limit_cost: 后台费用/24小时
+      results:
+        list_heading: 已扫描软件包
+        advisory: AI 辅助审查可能遗漏问题。结果干净并不能证明软件包安全。
+        empty: 尚无结果。在扫描页面 (1) 选择软件包，然后按 Enter 开始。
+        current: 已是最新
+        newer_version: 有更新版本可用
+        stale: 软件包自扫描后已变更
+        completion:
+          complete_no_findings: 未发现问题
+          incomplete_no_findings: 未发现问题，但部分文件无法检查
+          one_finding: '{} 项发现待审查'
+          many_findings: '{} 项发现待审查'
+        severity:
+          critical: 严重
+          high: 高
+          medium: 中
+          low: 低
+          info: 信息
+      details:
+        package_list_hint: 使用 ↑↓ 选择软件包。Enter 显示或隐藏其报告。Esc 返回列表。
+        selected: 已选择
+        completion: 完成情况
+        summary: 审查摘要
+        result: 结果
+        coverage: 覆盖范围
+        identity: 软件包版本
+        next_step: 下一步
+        no_findings_complete: Pi 分析的文件中未发现问题
+        no_findings_incomplete: 未发现问题，但软件包的部分内容无法检查
+        one_finding: 项发现需要审查
+        many_findings: 项发现需要审查
+        coverage_complete: 所有可用文件均已检查
+        coverage_incomplete: 部分文件无法检查
+        identity_newer_version: 有更新的版本可用
+        identity_current: 与扫描时的版本一致
+        identity_changed: 软件包在本次扫描后已变更
+        ready_to_continue: 可以继续
+        ack_required: 继续前需要确认知悉
+        limitations: 无法检查的内容
+        findings: 发现
+        untitled_finding: 审查此发现
+        location: 位置
+        evidence: 证据
+        note: 备注
+        disagreement: 各模型对此发现的评级不一致；已显示最高评级。
+        technical: 技术详情
+        technical_hidden: 已隐藏 · 按 t 显示
+        technical_visible: 已显示 · 按 t 隐藏
+        technical_hint: 确切的扫描元数据和原始校验消息已隐藏。
+        limit_tools_unavailable: 由于所需归档工具不可用，部分软件包文件无法检查。
+        limit_no_sources: 没有可供检查的源码文件。
+        limit_no_tool_reads: 模型未成功读取任何软件包文件，因此该结果并非完整审查。
+        limit_incomplete_address: 某个源码文件因下载地址不完整而无法检查。
+        limit_incomplete_address_subject: 因下载地址不完整而无法检查。
+        limit_local_source_missing: 软件包配方中引用的某个文件未包含在配方中，因此无法检查。
+        limit_local_source_missing_subject: 在软件包配方中被列为文件，但配方未包含它。
+        limit_local_source_escapes: 某个源码文件指向软件包配方之外，因此未检查。
+        limit_local_source_escapes_subject: 指向软件包配方之外的文件，因此未检查。
+        limit_archive_too_large: 某个源码归档因文件过多而仅做了部分检查。
+        limit_archive_too_large_subject: 因归档包含文件过多而仅做了部分检查。
+        limit_unsupported_entry: 软件包归档中包含不受支持的条目。
+        limit_unsupported_entry_named: 软件包归档中包含不受支持的条目：
+        stale: 标识已过期
+        raw: 规范校验数据视图：
+        breadcrumb: 报告：{}
+      continuation:
+        action: 审查并继续
+        title: 审查并继续
+        package: 软件包
+        acknowledgements: 确认后将记录：
+        ack_findings: 我已审查此次扫描结果中的高/严重风险发现。
+        ack_stale: 我接受此扫描结果使用的是较旧的软件包标识。
+        ack_none: 无需额外的风险确认。
+        next_steps: 后续流程步骤
+        step_recheck: 1. Pacsea 会重新检查当前的 AUR HEAD 以及所有可变源标识。
+        step_stop: 2. 如果任一标识发生变化，继续流程会中止，以便你审查或重新扫描。
+        step_return: 3. 如果标识一致，软件包将回到常规安装/更新列表。
+        step_preflight: 4. 仍会执行常规预检和用户确认；此操作不会安装任何内容。
+        button_confirm: '[ Enter 确认 ]'
+        button_cancel: '[ Esc 取消 ]'
+        button_confirm_compact: '[Enter]'
+        button_cancel_compact: '[Esc]'
+        hint_compact_scroll: j/k PgUp/PgDn
+        hint_compact_actions: Enter/y Esc/q/n
+        keys: j/k 或 PgUp/PgDn 滚动 · Enter/y 确认 · Esc/q/n 取消
+        open_requires_result: 打开“审查并继续”前，请先选择一个 Pi Scan 结果。
+        result_missing: Pi Scan 结果已不可用。请选择当前结果，然后再次打开“审查并继续”。
+        result_changed: 确认窗口打开期间，Pi Scan 结果发生了变化。请查看当前结果，然后再次打开“审查并继续”。
+      footer:
+        title: 状态 / 帮助
+        notice: Pi Scan 仅提供建议；已配置的运行时操作可能会使用网络、调用所选模型，并持久保存扫描器状态。
+        background: 后台
+        labels:
+          next_field: 下一字段
+          confirm_field: 确认
+          type_value: 输入值
+          activate: 选择
+          adjust: 调整
+          choose: 选择
+          focus: 聚焦
+          next: 下一个
+          back: 返回
+          apply: 应用
+          retry: 重试
+          retry_failed: 重试失败的扫描
+          previous_field: 上一字段
+          wizard: 引导式设置
+          verify: 检查设置
+          background: 后台扫描
+          pause: 暂停
+          resume: 继续
+          cancel: 取消扫描
+          budget: 提高限额
+          select: 勾选/取消勾选
+          queue: 开始扫描
+          details: 打开报告
+          acknowledge: 将发现标记为已读
+          stale: 接受软件包变更
+          continue: 审查并继续
+          baseline: 标记为已审查
+          raw: 技术详情
+          expand: 显示/隐藏报告
+          move: 移动
+          pages: 切换页面
+          scroll: 滚动
+          cancel_dialog: 取消
+          back_workspace: 关闭 Pi Scan
+          help: 帮助
+          back_results: 返回结果
+        tips:
+          scan: 勾选要检查的软件包 (Space)，然后按 Enter 开始扫描。
+          scan_empty: 暂无可扫描项：请在“搜索”中高亮一个 AUR 软件包，然后从那里打开 Pi Scan。
+          progress_running: 扫描正在进行。你可以继续使用 Pacsea；已完成的报告会显示在结果 (3) 下。
+          progress_idle: 当前没有扫描任务。在扫描页面 (1) 选择软件包即可开始。
+          results: 高亮一个软件包并按 Enter 查看其报告。
+          results_empty: 暂无结果。在扫描页面 (1) 选择软件包并按 Enter 开始。
+          details: 按 Enter 显示或隐藏报告。按 Esc 返回列表。
+          status: 一览后台扫描、支出限制和权限。
+          settings: 按 w 进行引导式设置，或按 v 检查一切是否仍然正常。
+      notices:
+        new_version_queued: '{} 有新的 AUR 版本：已加入后台重新扫描队列'
+        new_version_manual: '{} 有新的 AUR 版本：后台扫描已关闭。打开 Pi Scan › 扫描并按 Enter 立即扫描'
+        new_versions_queued: '{} 个软件包有新的 AUR 版本：已加入后台重新扫描队列'
+        new_versions_manual: '{} 个软件包有新的 AUR 版本：后台扫描已关闭。打开 Pi Scan › 扫描并按 Enter 立即扫描'
+        new_version_preview: 演练：{} 有新的 AUR 版本可用。打开 Pi Scan › 扫描并按 Enter 预览
+        new_versions_preview: 演练：{} 个软件包有新的 AUR 版本。打开 Pi Scan › 扫描并按 Enter 预览
+        confirm_cancel: 再次按 x 取消扫描
+        session_only: 同意偏好已更新；运行时会在符合条件的工作开始前应用已持久化的同意设置。
+        background_setup_required: 启用后台扫描前，请完成引导式设置并确认每项必需的同意。
+        background_enabled: 后台扫描已启用。
+        background_disabled: 后台扫描已禁用；正在进行的后台扫描可能会完成。
+        background_enable_preview: 演练预览：后台扫描将被启用；未更改任何设置或运行时策略。
+        background_disable_preview: 演练预览：后台扫描将被禁用；未更改任何设置或运行时策略。
+        background_needs_setup: 后台扫描需要引导式设置：{}
+        background_channel_closed: Pi Scan 运行时关闭了后台设置确认通道；请重试该切换。
+        background_disable_failed: 本次会话中后台扫描已关闭，但保存失败，重启后可能会恢复之前的设置：{}
+        background_toggle_failed: 无法更改后台扫描设置：{}
+        non_aur_entry: Pi Scan 分析 AUR 软件包；请在搜索中选择一个 AUR 结果，然后按 {} 添加目标。
+        settings_changed_reload: 重新加载期间 Pi Scan 设置发生了更改；引导式设置已关闭，以便你查看新的值。
+        budget_reload_requires_restart: Pi Scan 预算设置在实时运行时之外发生了更改。已连接的运行时会保留当前限制；请重启 Pacsea 以应用编辑后的值，或在限制阻止扫描时于状态或进度页面按 b。
+        select_result_continue: 继续前请选择一个经过验证的 Pi 扫描结果。
+        select_result_baseline: 接受基线前请选择一个经过验证的 Pi 扫描结果。
+        cancel_requested: 正在取消当前扫描…
+        verifying_setup: 在征得同意前，正在验证确切的 Pi 版本、路由定价和来源…
+        verify_then_toggle: 正在验证设置…完成后请再次按 Space。
+        setup_still_resolving: 之前的 Pi Scan 设置应用操作仍在处理中；请等待回滚或完成。
+        guided_setup_cancelled: 引导式设置已取消 — 按 w 重新开始，按 Esc 退出。
+        apply_abandon_warning: 正在应用 — 再次按 Esc 放弃并回滚。
+        apply_abandon_requested: 已请求放弃 Pi Scan 设置；正在等待显式回滚。
+        select_failed_target: 请至少勾选一个失败、中断或已取消的软件包以重试。
+        select_target: 请先至少勾选一个软件包 (Space)。
+        preview_only: 已创建演练预览；未启动 Pi 进程、未调用模型，也未持久更改扫描器。
+        setup_required: 开始扫描前，请在设置页面 (5) 完成引导式设置并允许付费扫描。
+        confirm_required: 开始扫描前，请在设置页面 (5) 确认备份模型和任何设置警告。
+        runtime_disconnected: Pi Scan 未连接。请打开设置 (5)，运行引导式设置，然后重试。
+        resolving_queue_intent: 扫描前正在检查所选软件包
+        already_scanned_current: '{} 已按当前 AUR 版本扫描过；请查看结果 (3)'
+        queue_intent_unresolved: 无法解析所选目标
+        queue_intent_submitted: 所选软件包现已等待扫描。
+        validated_complete: 扫描已完成；请查看结果 (3)
+        cancelled: 扫描已取消。
+        baseline_persisted: 所选完整的当前 HEAD 结果已被接受为观察基线。
+        baseline_binding_changed: 基线已持久化，但显示的结果绑定关系此后已发生变化。
+        continuation_complete: 扫描结果已接受，并继续进入软件包流程
+        runtime_rejected: Pi Scan 运行时拒绝了该请求
+        dry_run_acquired: 演练获取已完成
+        setup_complete: Pi Scan 设置完成，生产运行时已连接。
+        setup_failed: Pi Scan 设置失败
+        setup_rollback_complete: Pi Scan 设置回滚完成；原有配置仍然生效。
+        setup_rollback_failed: Pi Scan 设置回滚失败
+        setup_secondary_outcome: 次要回滚结果
+        budget_no_longer_blocked: 排队的后台扫描不再受预算限制；未更改任何限额。
+        budget_no_longer_blocked_preview: 演练预览：排队的后台扫描不再受预算限制；不会更改任何限额。
+        budget_preview: 仅为演练预览：提议的预算限额未写入，运行时状态未更改。
+        budget_applied: 预算限额已应用；不再有预算暂停。
+        budget_applied_residual: 预算限额已应用，但仍有工作因以下原因处于预算暂停状态：
+        budget_rejected: 预算调整未应用
+        policy:
+          pause:
+            requesting: 正在请求暂停…
+            queued: 暂停已排队，将在当前扫描完成后执行。
+            persisted: Pi Scan 已被用户暂停。
+            failed: 无法持久化暂停状态
+          resume:
+            requesting: 正在请求恢复…
+            queued: 恢复已排队，将在当前扫描完成后执行。
+            persisted: Pi Scan 已恢复。
+            failed: 无法持久化恢复状态
+          policy:
+            requesting: 正在请求策略更新…
+            queued: 策略更新已排队，将在当前扫描完成后执行。
+            persisted: 策略更新已保存。
+            failed: 无法持久化策略更新
+    titles:
+      search: 搜索
+      search_focused: 搜索（聚焦）
+      recent: 搜索历史
+      recent_focused: 搜索历史（聚焦）
+      news_recent: 新闻搜索历史
+      news_recent_focused: 新闻搜索历史（聚焦）
+      news_bookmarks: 书签
+      news_bookmarks_focused: 书签（聚焦）
+      install_list: 安装列表
+      install_list_focused: 安装列表（聚焦）
+      downgrade_list: 降级列表
+      downgrade_list_focused: 降级列表（聚焦）
+      remove_list: 卸载列表
+      remove_list_focused: 卸载列表（聚焦）
+      package_info: 软件包信息
+      pkgb: PKGBUILD
+      comments: 评论
+      help: 帮助
+      news: 新闻
+      update_system: 更新系统
+      configuration_error: 配置错误
+      clipboard_copy: 复制到剪贴板
+      connection_issue: 连接问题
+      optional_deps: 可选依赖
+      sudo_timestamp_setup: Sudo 凭据缓存
+      doas_persist_setup: Doas 持久化设置
+      install_gnome_terminal: 安装 GNOME Terminal
+      virustotal: VirusTotal
+      arch_linux_news: Arch Linux 新闻
+      system_update: 系统更新
+    arch_status:
+      aur_down: 状态：AUR 宕机
+      some_systems_down: 部分 Arch 系统宕机（请查看状态）
+      systems_degraded: Arch 系统降级（请查看状态）
+      systems_nominal: Arch 系统正常
+      all_systems_operational: 所有系统运行正常
+      aur_outage: AUR 中断（请查看状态）
+      aur_partial_outage: AUR 部分中断
+      aur_rpc_degraded: AUR RPC 降级
+      aur_maintenance_ongoing: AUR 正在维护
+      aur_issues_detected: 检测到 AUR 问题（请查看状态）
+      aur_degraded: AUR 降级（请查看状态）
+      service_outage: '{} 中断（请查看状态）— {} 今日：{}%'
+      service_degraded: '{} 降级（请查看状态）— {} 今日：{}%'
+      service_issues_detected: 检测到 {} 问题（请查看状态）— {} 今日：{}%
+      systems_nominal_with_service: Arch 系统正常 — {} 今日：{}%
+      aur_today_suffix: ' — AUR 今日：{}%'
+    labels:
+      open_menus: 打开菜单：
+      config: 配置
+      options: 选项
+      panels: 面板
+      url: URL：
+      loading_pkgb: 正在加载 PKGBUILD…
+      config_lists: 配置/列表
+      installed_bracketed: '[已安装]'
+      pop_prefix: 热度：
+      worldwide: 全球
+    toasts:
+      title_news: ' 新闻 '
+      title_clipboard: ' 剪贴板 '
+      title_notification: ' 通知 '
+      copying_pkgbuild: 正在复制 PKGBUILD 到剪贴板…
+      pkgbuild_not_loaded: PKGBUILD 尚未加载
+      install_list_empty: 安装列表为空
+      exported_to: 已导出到 {}
+      export_failed: 导出失败：{}
+      installing_preflight_skipped: 正在安装列表（已跳过预检）
+      removing_preflight_skipped: 正在卸载列表（已跳过预检）
+      preflight_remove_list: 预检：卸载列表
+      preflight_downgrade_list: 预检：降级列表
+      downgrade_started: 降级工具已在终端中打开
+      theme_reloaded: 主题已重新加载
+      config_reloaded: 配置已重新加载
+      exit_while_running: 仍有操作正在运行。请在 5 秒内再次按退出键强制退出；这会中断该操作。
+      results_updating: 新搜索的结果仍在更新。请稍后再次按 Enter。
+      no_terminal_found: 未找到终端模拟器，因此未执行任何操作。请安装一个（例如 alacritty、kitty 或 xterm），或在 settings.conf 中设置 preferred_terminal。
+      operation_already_running: Pacsea 仍在执行另一项操作。请等待其完成后再试。
+      no_hidden_operation: 没有可显示的隐藏操作窗口。
+      config_dir_read_only: 无法写入 {}：列表、设置和日志将不会被保存。
+      settings_unreadable: 无法读取 {}（不是有效文本）：将使用默认设置。详情见 pacsea.log。
+      theme_invalid: '{} 不是有效的主题：将使用默认配色。详情见 pacsea.log。'
+      installing_skipped: 正在安装（已跳过预检）
+      preflight_opened: 预检已打开
+      no_new_news: 今天没有新新闻
+      copied_to_clipboard: 已复制到剪贴板
+      no_services_to_restart: 没有需要重启的服务
+      systemd_missing: 未检测到 systemd：请手动重启服务
+      snapshot_placeholder: 快照（占位符）
+      dry_run_enabled: 演练模式已启用
+      dry_run_disabled: 演练模式已禁用
+      cascade_mode_enabled: 级联模式已启用
+      cascade_mode_disabled: 级联模式已禁用
+      update_check_degraded: 更新检查已降级（pacman 数据库过期或处于沙箱）。建议使用 pacman-contrib（checkupdates），或同步：sudo pacman -Sy
+      gnome_terminal_warning: 不使用 gnome-terminal 继续可能导致意外行为
+      repo_apply_wait_exec_finish: 请等待命令执行完成（日志显示完成后），然后按 Enter 进入下一步。
+      summary_wait_exec_finish: 操作仍在进行中。完成后按 Enter 查看摘要，或按 Esc 隐藏此窗口。
+      repo_overlap_no_sync_list: 仓库 "{}"：pacman 未报告任何软件包列表（同步数据库缺失、节名与 repos.conf 不符，或仓库为空）。
+      repo_overlap_no_matching_names: 你有外来安装，但没有任何安装与仓库 "{}" 共享 pkgname。已从该仓库安装的软件包属于同步安装（不会出现在 pacman -Qm 中）。
+    errors:
+      authentication_failed: 身份验证失败或已被取消。操作已中止。
+    updates_button:
+      available: 有可用更新（{}）
+      available_degraded: 有可用更新（{}）— 检查可能不完整
+      none: 没有可用更新
+      none_maybe_stale: 未检测到更新（数据库可能已过期）
+      loading: 正在检查更新...
+      locked: 🔒 已锁定
+      locked_with_time: 🔒 已锁定：{} 分钟
+      operation_running: ⏳ 操作进行中
+      operation_running_with_key: ⏳ 操作进行中 — {}：显示
+      operation_finished_with_key: 操作已完成 — {}：显示
+      operation_succeeded_with_key: ✓ 操作已完成 — {}：显示
+      operation_failed_with_key: ✗ 操作失败 — {}：显示
+    news_button:
+      ready: 新闻已就绪
+      none: 没有可用新闻
+      loading: 正在加载新闻...
+    actions:
+      exit: 退出
+      help: 帮助
+      reload_config: 重新加载配置
+      show_hide_pkgbuild: 显示/隐藏 PKGBUILD
+      show_hide_comments: 显示/隐藏评论
+      run_pkgbuild_checks: 运行 PKGBUILD 检查
+      cycle_pkgbuild_sections: 切换 PKGBUILD / ShellCheck / Namcap
+      change_sort_mode: 切换排序模式
+      import: 导入
+      export: 导出
+      install: 安装
+      add_to_install: 添加到安装
+      add_to_remove: 添加到卸载
+      add_to_downgrade: 添加到降级
+      remove_from_list: 从列表中移除
+      confirm: 确认
+      normal_mode: 普通模式
+      insert_mode: 插入模式
+      move: 移动
+      move_page: 翻页
+      select_text: 选择文本
+      delete_text: 删除文本
+      copy_pkgbuild: 复制 PKGBUILD
+      add: 添加
+      delete: 删除
+      clear: 清空
+      remove: 卸载
+      find: 查找
+      to_search: 前往搜索
+      use: 使用
+      search_hint_enter_next_esc_cancel: 搜索（Enter 下一个，Esc 取消）
+      go_to_search: 转到搜索
+      add_to_search: 添加到搜索
+      add_first_match_to_install: 将首个匹配项添加到安装列表
+      confirm_package_downgrade: 确认软件包降级
+      confirm_package_removal: 确认软件包卸载
+      show_recent: 显示最近
+      hide_recent: 隐藏最近
+      show_install_list: 显示安装列表
+      hide_install_list: 隐藏安装列表
+      show_keybinds: 显示快捷键
+      hide_keybinds: 隐藏快捷键
+      list_all_packages: 列出全部软件包
+      list_installed_packages: 列出已安装软件包
+      update_system: 更新系统
+      news: 新闻
+      tui_optional_deps: TUI 可选依赖
+      next_pane: 下一个窗格
+      focus_left: 聚焦左侧
+      focus_right: 聚焦右侧
+      open_arch_status: 打开 Arch 状态
+      install_list: 安装列表：
+      toggle: 切换
+      insert: 插入
+      page: 翻页
+    details:
+      fields:
+        repository: 仓库
+        package_name: 软件包名称
+        version: 版本
+        description: 描述
+        architecture: 架构
+        url: URL
+        licences: 许可证
+        provides: 提供
+        depends_on: 依赖
+        optional_dependencies: 可选依赖
+        required_by: 被依赖
+        optional_for: 可选用于
+        conflicts_with: 冲突于
+        replaces: 替换
+        download_size: 下载大小
+        install_size: 安装大小
+        package_owner: 软件包所有者
+        build_date: 构建日期
+        not_available: 不适用
+      show_pkgbuild: 显示 PKGBUILD
+      hide_pkgbuild: 隐藏 PKGBUILD
+      url_label: URL：
+      open_url_label: '[在浏览器中打开]'
+      loading_pkgb: 正在加载 PKGBUILD…
+      copy_pkgbuild: 复制 PKGBUILD
+      reload_pkgbuild: 重新加载 PKGBUILD
+      show_comments: 显示评论
+      hide_comments: 隐藏评论
+      loading_comments: 正在加载评论…
+      no_comments: 暂无评论
+      comments_error: 获取评论失败
+      aur_vote_state: AUR 投票状态
+      footer:
+        search_hint: 搜索（Enter 下一个，Esc 取消）
+        confirm_installation: 确认安装软件包
+        confirm_downgrade: 确认降级软件包
+        confirm_removal: 确认卸载软件包
+    results:
+      title: 结果
+      installed_title_leaf: 已安装（叶子包）— {}
+      installed_title_all: 已安装（全部）— {}
+      status_label: 状态：
+      status_with_key: 状态：{} [{}]
+      buttons:
+        sort: 排序
+        options: 选项
+        panels: 面板
+        config_lists: 配置/列表
+        menu: 菜单
+      menus:
+        config_lists:
+          first_letter: 配
+          suffix: '置/列表 '
+        panels:
+          first_letter: 面
+          suffix: '板 '
+        options:
+          first_letter: 选
+          suffix: '项 '
+        menu:
+          first_letter: 菜
+          suffix: '单 '
+      collapsed_menu:
+        options:
+          config_lists: 配置/列表
+          panels: 面板
+          options: 选项
+      filters:
+        aur: AUR
+        aur_offline: AUR 离线
+        core: core
+        extra: extra
+        multilib: multilib
+        eos: EOS
+        cachyos: CachyOS
+        artix: Artix
+        artix_omniverse: OMNI
+        artix_universe: UNI
+        artix_lib32: LIB32
+        artix_galaxy: GALAXY
+        artix_world: WORLD
+        artix_system: SYSTEM
+        custom_repos: 仓库
+        custom_repos_all: 全部自定义
+        custom_repos_menu_title: 自定义仓库筛选
+        blackarch: BlackArch
+        manjaro: Manjaro
+      sort_menu:
+        title: 排序方式
+        options:
+          alphabetical: 按字母顺序
+          aur_popularity: AUR 热度
+          best_matches: 最佳匹配
+      config_menu:
+        options:
+          settings: 设置 -> settings.conf
+          theme: 主题 -> theme.conf
+          keybindings: 快捷键 -> keybinds.conf
+          repos: 仓库 -> repos.conf
+          config_editor: 配置编辑器（TUI）
+      panels_menu:
+        show_recent: 显示最近
+        hide_recent: 隐藏最近
+        show_install_list: 显示安装列表
+        hide_install_list: 隐藏安装列表
+        show_keybinds: 显示快捷键
+        hide_keybinds: 隐藏快捷键
+        show_history: 显示历史
+        hide_history: 隐藏历史
+        show_bookmarks: 显示书签
+        hide_bookmarks: 隐藏书签
+      options_menu:
+        list_all_packages: 列出所有软件包
+        list_installed_packages: 列出已安装的软件包
+        update_system: 更新系统
+        news: 新闻
+        news_management: 新闻管理
+        package_mode: 软件包模式
+        news_age_days: 新闻时间范围：{} 天
+        news_age_all: 新闻时间范围：全部时间
+        tui_optional_deps: TUI 可选依赖
+        repositories: 仓库
+        open_pi_scan_workspace: 打开 Pi Scan 工作区
+    news:
+      filters:
+        arch: Arch
+        advisories: 安全公告
+        installed_only: 仅已安装
+    loading:
+      news: 加载新闻...
+      news_first_load_hint: （首次加载可能因速率限制需要几分钟）
+      news_pkg_impact_hint: 加载期间，来自 archlinux.org 的软件包详情可能较慢。
+    modals:
+      common:
+        close_hint: 按 Enter 或 Esc 关闭
+      config_editor:
+        title: 配置编辑器
+        tabs:
+          settings: settings.conf
+          keybinds: keybinds.conf
+          theme: theme.conf
+          starred: ★ 已收藏
+        search:
+          label: 搜索：
+          placeholder: 输入以按键、标签或描述筛选
+          count: '{} / {}'
+          recent_hint: Ctrl+R 最近
+        recent:
+          title: 最近搜索
+          empty: 暂无最近搜索。按 Enter 打开某个键后，该搜索会被记住。
+        list:
+          title: 键
+          no_matches: 没有与“{}”匹配的键。Backspace 可扩大搜索范围，Esc 可清除搜索。
+          starred_empty: 暂无已收藏的键。在其他标签页选择一个键，按 Ctrl+B 即可收藏。
+        details:
+          title: 详情
+          no_key: 未选择任何键。
+          key: 键
+          current: 当前
+          default: 默认
+          modified: 已修改
+          type: 类型
+          applies: 生效
+          file: 文件
+          extra_chords: 同时绑定
+          extra_chords_note: （额外组合键会保留；此处仅编辑第一个）
+          pi_scan_setup: 设置
+          pi_scan_setup_hint: 打开 Pi Scan 引导设置
+          starred: ★ 已收藏
+        types:
+          bool: 开/关
+          enum: '{} 个选项之一'
+          int: 整数 {}–{}
+          text: 文本
+          list: 逗号分隔的列表
+          path: 命令名称或路径
+          secret: 机密（已遮蔽）
+          days: 天数或 all
+          color: 颜色（#rrggbb 或 R,G,B）
+          pane_order: 窗格顺序（{} 种布局之一）
+          chord: 组合键 · 冲突范围：{}
+        applies:
+          auto_reload: 自动
+          on_save: 保存时
+          restart: 重启后
+        values:
+          'on': 开
+          'off': 关
+          empty: （空）
+          unbound: (未绑定)
+          secret_unset: (未设置)
+        tags:
+          current: 当前
+          default: 默认
+          auto_detect: 自动检测
+          unlimited: 无限制
+          installed: 已安装
+          detected: 已检测
+          minimum: 最小
+          maximum: 最大
+        duration:
+          seconds: '{} 秒'
+          minutes: '{} 分钟'
+          hours: '{} 小时'
+          day: '{} 天'
+          days: '{} 天'
+        popup:
+          type_chord: 按键组合
+          applies_auto_reload: 自动重载
+          applies_on_save: 保存时
+          applies_restart: 需要重启
+          title: 编辑 · {}
+          placeholder_filter: 输入以筛选
+          placeholder_text: 输入值
+          record: ● 录制（Ctrl+K）
+          record_alt: 或直接输入组合键，例如 Ctrl+R
+          recording: ● 录制中…
+          recording_prompt: 按下新的按键组合 · Esc 停止录制
+          valid: ✓ 有效
+          invalid: ✗ {}
+          saves: Enter 保存：
+          more_above: ↑ 还有 {} 项
+          more_below: ↓ 还有 {} 项
+          no_matches: 无匹配建议 — Enter 保存输入的值。
+          hint_bool: ↑↓/Space 选择 · Enter 保存 · Esc 取消
+          hint_enum: 输入以筛选 · ↑↓/Tab 选择 · Enter 保存 · Esc 取消
+          hint_int: 输入数字 · +/- 调整 · ↑↓ 选取 · Tab 补全 · Enter 保存
+          hint_text: 输入值 · ↑↓ 选取建议 · Tab 补全 · Enter 保存
+          hint_list: 逗号分隔 · Tab 补全最后一项 · ↑↓ 选取 · Enter 保存
+          hint_secret: 输入密钥 · Ctrl+R 显示 · Enter 保存 · Esc 取消
+          hint_chord: 输入组合键，或按 Ctrl+K 录制 · ↑↓ 选取 · Enter 保存
+          hint_recording: 所有按键都会被记录 · Esc 停止录制
+        popup_empty_choice: 自动检测
+        footer:
+          heading_menus: 菜单
+          heading_editor: 编辑器
+          heading_popup: 编辑
+          heading_recording: 录制
+          heading_recent: 最近搜索
+          menu_config: 配置 / 列表
+          menu_options: 选项
+          menu_panels: 面板
+          move_key: 移动选择
+          edit_key: 编辑值
+          switch_tab: 切换标签页
+          star: 星标 / 取消星标
+          recent: 最近搜索
+          export: 导出生效值
+          esc_leave: 离开编辑器
+          esc_clear: 清空搜索
+          pi_scan_setup: 打开 Pi Scan 引导设置
+          recent_choose: 选择
+          recent_apply: 应用搜索
+          recent_close: 关闭
+          popup_save: 保存
+          popup_cancel: 取消
+          popup_complete: 补全建议
+          popup_next_choice: 下一个选项
+          popup_pick: 选择建议
+          popup_reset: 重置为打开时的值
+          popup_reveal: 显示密钥
+          popup_record: 录制组合键
+          popup_adjust: 增减一
+          popup_toggle: 切换
+          popup_capture_cancel: 停止录制
+        settings:
+          pi_scan_enabled:
+            label: Pi Scan：启用
+            summary: 运行时功能开关；在明确启用并重启前保持关闭。
+          pi_scan_background_enabled:
+            label: Pi Scan：付费后台执行
+            summary: 仅在单独进行运行时同意并设定预算后，才允许无人值守的付费执行。
+          pi_scan_binary:
+            label: Pi Scan：Pi 可执行文件
+            summary: Pi 可执行文件名或绝对路径；Pacsea 永不接受供应商密钥。
+          pi_scan_provider:
+            label: Pi Scan：供应商
+            summary: 在模型执行前明确披露供应商路由。
+          pi_scan_model:
+            label: Pi Scan：主模型
+            summary: 精确的主模型标识符；留空表示不选择。
+          pi_scan_fallback_models:
+            label: Pi Scan：备用模型
+            summary: 按顺序以逗号分隔的备用列表，需要明确确认。
+          pi_scan_thinking:
+            label: Pi Scan：思考级别
+            summary: 请求的思考级别；默认中档，仅在不受支持时向下调整。
+          pi_scan_observation_interval_seconds:
+            label: Pi Scan：观测间隔（秒）
+            summary: 只读 AUR 观测间隔；最小 900 秒。
+          pi_scan_head_query_timeout_seconds:
+            label: Pi Scan：头部查询超时（秒）
+            summary: 每次查询超时；编译上限 15 秒。
+          pi_scan_observation_deadline_seconds:
+            label: Pi Scan：观测截止时间（秒）
+            summary: 整个顺序观测的截止时间；编译上限 90 秒。
+          pi_scan_model_attempt_timeout_seconds:
+            label: Pi Scan：模型尝试超时（秒）
+            summary: 每次尝试的实际耗时；编译上限 300 秒。
+          pi_scan_logical_timeout_seconds:
+            label: Pi Scan：逻辑超时（秒）
+            summary: 整个逻辑扫描的实际耗时；编译上限 720 秒。
+          pi_scan_background_starts_per_hour:
+            label: Pi Scan：后台启动次数/小时
+            summary: 滚动的无人值守启动预算；0 表示无限制。
+          pi_scan_background_token_cap_24h:
+            label: Pi Scan：后台令牌数/24 小时
+            summary: 滚动的无人值守令牌预算；0 表示无限制。
+          pi_scan_background_cost_cap_24h:
+            label: Pi Scan：后台费用/24 小时
+            summary: 非负十进制美元预算；0 或 0.00 表示无限制。
+          pi_scan_max_tokens_per_scan:
+            label: Pi Scan：每次扫描最大令牌数
+            summary: 单次扫描的令牌上限；达到后扫描停止。0 表示无限制。
+          pi_scan_result_retention_days:
+            label: Pi Scan：结果保留天数
+            summary: 被取代的详细已验证结果的保留时长。
+          pi_scan_show_raw_output:
+            label: Pi Scan：显示规范原始视图
+            summary: 显示已验证类型化数据的序列化结果，绝不显示模型的原始输出。
+          pi_scan_https_proxy:
+            label: Pi Scan：HTTPS 代理
+            summary: 可选的显式无凭据 HTTPS 代理；留空则禁用代理。
+          sort_mode:
+            label: 结果排序模式
+            summary: 应用于搜索结果面板的排序方式。
+          show_install_pane:
+            label: 显示安装面板
+            summary: 切换主视图中的安装队列面板。
+          show_search_history_pane:
+            label: 显示搜索历史面板
+            summary: 切换主视图中的最近搜索面板。
+          mirror_count:
+            label: 镜像数量
+            summary: 刷新镜像列表时获取的镜像数量。
+          news_max_age_days:
+            label: 新闻最大时效（天）
+            summary: 隐藏超过 N 天的新闻，或设为 `all` 禁用此过滤。
+          clipboard_suffix:
+            label: 剪贴板后缀
+            summary: 附加到所复制软件包命令末尾的文本。
+          preferred_terminal:
+            label: 首选终端
+            summary: 启动外部命令时使用的终端程序。
+          privilege_mode:
+            label: 提权模式
+            summary: 用于安装/卸载操作获取 root 权限的工具。
+          main_pane_order:
+            label: 主面板顺序
+            summary: 搜索/结果/详情面板的垂直排列顺序。
+          virustotal_api_key:
+            label: VirusTotal API 密钥
+            summary: 用于可选 VirusTotal 扫描的个人 API 密钥。
+          layout_left_pct:
+            label: 布局：左侧面板宽度（%）
+            summary: 中间行左列宽度（与中间/右侧合计须为 100）。
+          layout_center_pct:
+            label: 布局：中间面板宽度（%）
+            summary: 中间行中间（搜索）列宽度。
+          layout_right_pct:
+            label: 布局：右侧面板宽度（%）
+            summary: 中间行右侧（安装）列宽度。
+          vertical_min_results:
+            label: 垂直：结果最小行数
+            summary: 为结果面板保留的最小行数。
+          vertical_max_results:
+            label: 垂直：结果最大行数
+            summary: 结果面板可增长到的最大行数。
+          vertical_min_middle:
+            label: 垂直：中间最小行数
+            summary: 为中间（搜索）面板保留的最小行数。
+          vertical_max_middle:
+            label: 垂直：中间最大行数
+            summary: 中间（搜索）面板可增长到的最大行数。
+          vertical_min_package_info:
+            label: 垂直：软件包信息最小行数
+            summary: 为软件包信息/详情面板保留的最小行数。
+          app_dry_run_default:
+            label: 默认演练
+            summary: 启动时启用演练模式（会被 --dry-run 覆盖）。
+          show_keybinds_footer:
+            label: 显示快捷键底栏
+            summary: 在界面底部显示上下文快捷键底栏。
+          search_startup_mode:
+            label: 搜索启动模式
+            summary: 搜索输入是否以插入模式或普通模式启动。
+          fuzzy_search:
+            label: 模糊搜索
+            summary: 使用 fzf 风格的模糊匹配，而非纯子串搜索。
+          installed_packages_mode:
+            label: 已安装软件包筛选
+            summary: 仅显示叶子软件包，或显示所有显式安装的软件包。
+          skip_preflight:
+            label: 跳过预检弹窗
+            summary: 在执行特权操作前绕过预检确认弹窗。
+          use_passwordless_sudo:
+            label: 使用免密 sudo
+            summary: 当系统已配置免密 sudo 时允许使用。
+          auth_mode:
+            label: 认证模式
+            summary: Pacsea 处理特权认证的方式（提示 / 免密 / 交互）。
+          network_ip_preference:
+            label: 网络 IP 偏好
+            summary: AUR 及其他下载使用的地址族（系统 / 优先 IPv6 / 仅 IPv6 / 仅 IPv4）。
+          selected_countries:
+            label: 镜像国家
+            summary: 用于镜像选择的逗号分隔国家列表。
+          scan_do_clamav:
+            label: 扫描：ClamAV
+            summary: 在扫描配置弹窗中默认启用 ClamAV。
+          scan_do_trivy:
+            label: 扫描：Trivy
+            summary: 在扫描配置弹窗中默认启用 Trivy。
+          scan_do_semgrep:
+            label: 扫描：Semgrep
+            summary: 在扫描配置弹窗中默认启用 Semgrep。
+          scan_do_shellcheck:
+            label: 扫描：ShellCheck
+            summary: 在扫描配置弹窗中默认启用 ShellCheck。
+          scan_do_virustotal:
+            label: 扫描：VirusTotal
+            summary: 在扫描配置弹窗中默认启用 VirusTotal。
+          scan_do_custom:
+            label: 扫描：自定义
+            summary: 默认启用用户自定义扫描。
+          scan_do_sleuth:
+            label: 扫描：Sleuth
+            summary: 默认启用 Sleuth 扫描。
+          pkgbuild_shellcheck_exclude:
+            label: PKGBUILD ShellCheck 排除项
+            summary: 要排除的 ShellCheck 规则 ID，用逗号分隔（例如 SC2034,SC2148）。
+          pkgbuild_checks_show_raw_output:
+            label: PKGBUILD：显示检查器原始输出
+            summary: 在 PKGBUILD 查看器中显示 ShellCheck/Namcap 的原始输出。
+          news_read_symbol:
+            label: 新闻：已读符号
+            summary: 在已读新闻条目旁绘制的符号。
+          news_unread_symbol:
+            label: 新闻：未读符号
+            summary: 在未读新闻条目旁绘制的符号。
+          news_filter_show_arch_news:
+            label: 新闻筛选：Arch 新闻
+            summary: 在新闻流中包含 Arch Linux 新闻帖子。
+          news_filter_show_advisories:
+            label: 新闻筛选：安全公告
+            summary: 在新闻流中包含 Arch 安全公告。
+          news_filter_show_pkg_updates:
+            label: 新闻筛选：软件包更新
+            summary: 在新闻流中包含官方仓库的软件包更新条目。
+          news_filter_show_aur_updates:
+            label: 新闻筛选：AUR 更新
+            summary: 在新闻流中包含 AUR 软件包更新条目。
+          news_filter_show_aur_comments:
+            label: 新闻筛选：AUR 评论
+            summary: 在新闻流中包含 AUR 评论动态。
+          news_filter_installed_only:
+            label: 新闻：仅已安装软件包的公告
+            summary: 仅显示影响已安装软件包的安全公告。
+          startup_news_configured:
+            label: 启动新闻：已配置
+            summary: 将启动新闻弹窗的设置标记为已完成。
+          startup_news_show_arch_news:
+            label: 启动新闻：Arch 新闻
+            summary: 在启动弹窗中显示 Arch 新闻。
+          startup_news_show_advisories:
+            label: 启动新闻：安全公告
+            summary: 在启动弹窗中显示安全公告。
+          startup_news_show_aur_updates:
+            label: 启动新闻：AUR 更新
+            summary: 在启动弹窗中显示 AUR 更新。
+          startup_news_show_aur_comments:
+            label: 启动新闻：AUR 评论
+            summary: 在启动弹窗中显示 AUR 评论。
+          startup_news_show_pkg_updates:
+            label: 启动新闻：软件包更新
+            summary: 在启动弹窗中显示官方软件包更新。
+          startup_news_max_age_days:
+            label: 启动新闻最长时效（天）
+            summary: 隐藏超过 N 天的启动弹窗新闻，或使用 `all` 禁用。
+          package_marker:
+            label: 软件包选择标记
+            summary: 已加入队列的安装/卸载/降级行的视觉样式。
+          locale:
+            label: 区域设置
+            summary: 自动从系统检测，或选择 en-US、de-DE 或 hu-HU。需要重启。
+          updates_refresh_interval:
+            label: 更新刷新间隔（秒）
+            summary: 后台 pacman/AUR 更新检查之间的秒数。
+          use_terminal_theme:
+            label: 使用终端主题
+            summary: 通过 OSC 10/11 从终端推导颜色，而不是使用 theme.conf。
+          aur_vote_enabled:
+            label: 启用 AUR 投票
+            summary: 启用应用内通过 SSH 的 AUR 投票/取消投票操作。
+          aur_vote_ssh_timeout_seconds:
+            label: AUR 投票 SSH 超时（秒）
+            summary: AUR 投票 SSH 调用的连接超时。
+          aur_vote_ssh_command:
+            label: AUR 投票 SSH 二进制文件
+            summary: 用于 AUR 投票的 SSH 二进制文件（默认：ssh）。
+          keybind_help:
+            label: 打开帮助
+          keybind_toggle_config:
+            label: 切换配置/列表菜单
+          keybind_toggle_options:
+            label: 切换选项菜单
+          keybind_toggle_panels:
+            label: 切换面板菜单
+          keybind_reload_config:
+            label: 重新加载配置
+          keybind_exit:
+            label: 退出 Pacsea
+          keybind_show_pkgbuild:
+            label: 显示 PKGBUILD
+          keybind_comments_toggle:
+            label: 切换 AUR 评论
+          keybind_run_pkgbuild_checks:
+            label: 运行 PKGBUILD 检查
+          keybind_cycle_pkgbuild_sections:
+            label: 循环切换 PKGBUILD 段
+          keybind_show_operation:
+            label: 显示正在进行的操作
+          keybind_change_sort:
+            label: 更改排序模式
+          keybind_pane_next:
+            label: 下一个窗格
+          keybind_pane_left:
+            label: 切换到左侧窗格
+          keybind_pane_right:
+            label: 切换到右侧窗格
+          keybind_toggle_fuzzy:
+            label: 切换模糊搜索
+          keybind_search_move_up:
+            label: 搜索：上移
+          keybind_search_move_down:
+            label: 搜索：下移
+          keybind_search_page_up:
+            label: 搜索：上一页
+          keybind_search_page_down:
+            label: 搜索：下一页
+          keybind_search_add:
+            label: 搜索：添加到安装列表
+          keybind_search_install:
+            label: 搜索：立即安装
+          keybind_search_focus_left:
+            label: 搜索：聚焦左侧窗格
+          keybind_search_focus_right:
+            label: 搜索：聚焦右侧窗格
+          keybind_search_backspace:
+            label: 搜索：删除字符
+          keybind_search_insert_clear:
+            label: 搜索：清空输入
+          keybind_search_normal_toggle:
+            label: 普通模式：切换
+          keybind_search_normal_insert:
+            label: 普通模式：返回插入模式
+          keybind_search_normal_select_left:
+            label: 普通模式：向左扩展选区
+          keybind_search_normal_select_right:
+            label: 普通模式：向右扩展选区
+          keybind_search_normal_delete:
+            label: 普通模式：删除选区
+          keybind_search_normal_clear:
+            label: 普通模式：清空输入
+          keybind_search_normal_open_status:
+            label: 打开 Arch 状态页
+          keybind_search_normal_import:
+            label: 导入软件包列表
+          keybind_search_normal_export:
+            label: 导出安装列表
+          keybind_search_normal_updates:
+            label: 打开可用更新
+          keybind_search_normal_pi_scan:
+            label: 打开 Pi Scan
+          keybind_recent_move_up:
+            label: 历史记录：上移
+          keybind_recent_move_down:
+            label: 历史记录：下移
+          keybind_recent_find:
+            label: 历史记录：查找
+          keybind_recent_use:
+            label: 历史记录：再次搜索
+          keybind_recent_add:
+            label: 历史记录：添加到安装列表
+          keybind_recent_to_search:
+            label: 历史记录：返回搜索
+          keybind_recent_focus_right:
+            label: 历史记录：聚焦右侧窗格
+          keybind_recent_remove:
+            label: 历史记录：移除条目
+          keybind_recent_clear:
+            label: 历史记录：全部清空
+          keybind_install_move_up:
+            label: 安装列表：上移
+          keybind_install_move_down:
+            label: 安装列表：下移
+          keybind_install_confirm:
+            label: 安装列表：确认
+          keybind_install_remove:
+            label: 安装列表：移除条目
+          keybind_install_clear:
+            label: 安装列表：全部清空
+          keybind_install_find:
+            label: 安装列表：查找
+          keybind_install_to_search:
+            label: 安装列表：返回搜索
+          keybind_install_focus_left:
+            label: 安装列表：聚焦左侧窗格
+          keybind_news_mark_read:
+            label: 新闻：将条目标记为已读
+          keybind_news_mark_all_read:
+            label: 新闻：全部标为已读
+          keybind_news_feed_mark_read:
+            label: 新闻源：标为已读
+          keybind_news_feed_mark_unread:
+            label: 新闻源：标为未读
+          keybind_news_feed_toggle_read:
+            label: 新闻源：切换已读状态
+          background_base:
+            label: 背景：base
+            summary: 主窗口背景。
+          background_mantle:
+            label: 背景：mantle
+            summary: 弹窗、帮助和侧边窗格的背景。
+          background_crust:
+            label: 背景：crust
+            summary: 用于深度对比区域的最暗背景层。
+          surface_level1:
+            label: 表面：层级 1
+            summary: 选中高亮和凸起表面。
+          surface_level2:
+            label: 表面：层级 2
+            summary: 键帽和更明显的凸起表面。
+          overlay_primary:
+            label: 叠加层：主要
+            summary: 低对比度边框和暗淡的辅助文本。
+          overlay_secondary:
+            label: 叠加层：次要
+            summary: 分隔线和次要边框。
+          text_primary:
+            label: 文本：主色
+            summary: 主要文本颜色。
+          text_secondary:
+            label: 文本：次要色
+            summary: 描述及不太突出的文本。
+          text_tertiary:
+            label: 文本：三级色
+            summary: 字段标签和次级标题。
+          accent_interactive:
+            label: 强调色：交互
+            summary: 交互元素、链接和分组标题。
+          accent_heading:
+            label: 强调色：标题
+            summary: 标题、聚焦边框和当前标签页。
+          semantic_success:
+            label: 状态：成功
+            summary: 成功消息、已启用的值和已通过的校验。
+          semantic_warning:
+            label: 状态：警告
+            summary: 警告、编辑弹窗和已修改标记。
+          semantic_error:
+            label: 状态：错误
+            summary: 错误、无效值和需重启标记。
+          accent_emphasis:
+            label: 强调色：突出
+            summary: 突出边框和高亮。
+        choices:
+          sort_mode:
+            best_matches: 最相关的匹配项优先
+            alphabetical: 按软件包名称 A 到 Z 排序
+            official_first: 官方仓库软件包优先于 AUR
+            aur_popularity: 最热门的 AUR 软件包优先
+          privilege_mode:
+            auto: 已安装 doas 时优先使用，否则使用 sudo
+            sudo: 始终使用 sudo
+            doas: 始终使用 doas（密码输入在终端中进行）
+          auth_mode:
+            prompt: Pacsea 请求密码并将其传递给提权工具
+            passwordless_only: 仅当该工具允许免密执行时跳过提示
+            interactive: 由提权工具处理认证（支持通过 PAM 使用指纹）
+          installed_packages_mode:
+            leaf: 仅显示显式安装且无任何包依赖的软件包
+            all: 所有显式安装的软件包
+          search_startup_mode:
+            insert_mode: 立即开始输入搜索
+            normal_mode: 以 Vim 风格的普通模式启动
+          package_marker:
+            full_line: 整行着色
+            front: 标记位于行首
+            end: 标记位于行尾
+          locale:
+            _empty: 跟随系统语言（LANG/LC_ALL）
+            en-US: 英语（美国）
+            de-DE: 德语（德国）
+            hu-HU: 匈牙利语（匈牙利）
+            zh-CN: 简体中文（中国）
+          pi_scan_thinking:
+            'off': 不启用扩展思考；最快且成本最低
+            minimal: 最少思考
+            low: 轻度思考
+            medium: 均衡思考
+            high: 深度思考；更慢且成本更高
+            xhigh: 极深度思考
+            max: 模型支持的最大思考量
+          main_pane_order:
+            results, search, package_info: 从上到下：结果、搜索、详情
+            results, package_info, search: 从上到下：结果、详情、搜索
+            search, results, package_info: 从上到下：搜索、结果、详情
+            search, package_info, results: 从上到下：搜索、详情、结果
+            package_info, results, search: 从上到下：详情、结果、搜索
+            package_info, search, results: 从上到下：详情、搜索、结果
+        groups:
+          general: 常规
+          layout: 布局
+          search: 搜索
+          privileges: 权限
+          mirrors: 镜像
+          updates: 更新
+          scans: 安全扫描
+          pkgbuild: PKGBUILD 检查
+          news: 新闻
+          startup_news: 启动新闻
+          aur_voting: AUR 投票
+          pi_scan: Pi Scan
+          keybind_global: 全局快捷键
+          keybind_search: 搜索窗格
+          keybind_search_normal: 搜索普通模式
+          keybind_recent: 搜索历史窗格
+          keybind_install: 安装窗格
+          keybind_news: 新闻对话框
+          backgrounds: 背景
+          surfaces_overlays: 表面与浮层
+          text: 文本
+          accents: 强调色
+          semantic: 状态颜色
+      alert:
+        header_configuration_error: 配置错误
+        header_clipboard_copy: 复制到剪贴板
+        header_connection_issue: 连接问题
+        header_account_locked: 账户已锁定
+        header_config_directories: 配置目录
+        title_configuration_error: ' 配置错误 '
+        title_clipboard_copy: ' 复制到剪贴板 '
+        title_connection_issue: ' 连接问题 '
+        header_error: 错误
+        title_error: ' 错误 '
+        title_account_locked: ' 账户已锁定 '
+        title_config_directories: ' 配置目录 '
+        account_locked: 您的账户已被锁定。请以 root 身份通过 `su` 登录并运行 `faillock --user {} --reset` 来解锁。
+        account_locked_with_time: 您的账户已被锁定。请以 root 身份通过 `su` 登录并运行 `faillock --user {} --reset` 来解锁。锁定时长：剩余 {} 分钟。
+      password_prompt:
+        heading_install: 安装软件包需要管理员权限
+        heading_remove: 卸载软件包需要管理员权限
+        heading_update: 更新系统需要管理员权限
+        heading_downgrade: 降级软件包需要管理员权限
+        heading_file_sync: 同步文件数据库需要管理员权限
+        heading_repo_apply: 应用仓库配置需要管理员权限
+        heading_repo_foreign_migrate: 将外来软件包迁移至同步源需要管理员权限
+        heading_restart_services: 重启服务需要管理员权限
+        package_label_singular: 软件包：
+        package_label_plural: 软件包：
+        password_label: 请输入您的 sudo 密码：
+        submit_hint: Enter：提交 · Esc：取消
+        and_more: '... 以及另外 {} 项'
+        incorrect_password: 密码错误，请重试。
+        incorrect_password_attempts: 密码错误，剩余 {} 次尝试。
+        faillock_warning_timed: 还剩 {} 次尝试，之后将锁定 {} 分钟
+        faillock_warning_timed_one: 还剩 1 次尝试，之后将锁定 {} 分钟
+        faillock_warning_reset: 还剩 {} 次尝试，之后账户将锁定直至重置
+        faillock_warning_reset_one: 还剩 1 次尝试，之后账户将锁定直至重置
+        validation_failed: 密码验证失败：{}
+        fingerprint_hint: 提示：检测到指纹认证。请在 settings.conf 中设置 auth_mode = interactive
+      confirm_install:
+        title: ' 确认安装 '
+        heading: 确认安装
+        none: 没有可安装的内容
+        list_ellipsis: …
+        confirm_hint: 按 Enter 确认，按 Esc 取消
+        scan_hint: 安装前按 S 扫描 AUR 软件包
+      confirm_remove:
+        title: ' 确认卸载 '
+        heading: 确认卸载
+        warning_core: 警告：已选择核心软件包。卸载核心软件包可能导致系统损坏。
+        warning_removal: 警告：软件包及其依赖（如果其他软件包不需要）将被卸载，且不会创建系统配置备份。
+        none: 没有可卸载的内容
+        confirm_hint: 按 'y' 确认卸载，或按 Enter/Esc 取消 [y/N]
+      confirm_reinstall:
+        title: ' 重装确认 '
+        heading: 重装确认
+        message: 以下软件包已安装，将进行重装：
+        none: 没有可重装的软件包
+        confirm_hint: 按 Enter 确认重装，按 Esc 取消
+        and_more: '... 以及另外 {} 项'
+      foreign_overlap:
+        title: ' AUR 与新仓库 '
+        warn_step0_line1: 下方列出的软件包是从你系统上的 AUR 安装的，它们与现在可从 [{}] 获取的软件包同名。
+        warn_step0_line2: 更新将切换到来自 [{}] 的仓库软件包。该构建并不总与 AUR 构建相同。
+        warn_step0_detail1: ''
+        warn_step0_detail2: 跳过迁移可能导致软件包损坏。AUR 助手通常会优先使用添加到 pacman.conf 的仓库。
+        warn_step0_detail3: 仓库软件包可能与 AUR 构建不同（版本、编译选项、可选依赖）。如果你改用仓库构建，情况可能会发生变化。
+        warn_step0_detail4: 按 Esc 或 q 将关闭此向导，不会应用此处的任何内容。继续前请使用 ↑/↓ 滚动查看完整列表。
+        warn_step1_line: 迁移将从仓库重装软件包，替换你当前从 AUR 安装的软件包。
+        warn_step1_detail1: ''
+        warn_step1_detail2: 将运行以下命令：pacman -Rns --noconfirm 会卸载 AUR 安装及不再需要的依赖（如果没有任何软件包依赖它们，其他软件包也可能被卸载）。之后，pacman -S --needed --noconfirm 会从添加的仓库安装相同的软件包。
+        warn_step1_detail3: 软件包将通过 pacman -Syu 正常更新（从添加的仓库拉取软件包）。
+        warn_step1_detail4: 在执行 sudo 前，请仔细阅读软件包列表和命令摘要。仓库软件包可能与你 AUR PKGBUILD 提供的内容不一致。
+        list_heading: 受影响的软件包（从 AUR 安装；仓库也提供同名软件包）：
+        select_heading: 空格：切换迁移  •  Enter：如有选中项则打开最终确认，未选中则关闭
+        final_heading: 特权命令（摘要）：pacman -Rns --noconfirm … 然后 pacman -S --needed --noconfirm …
+        final_hint: y：确认并打开 sudo  •  Esc：返回选择
+        warn_ack_hint: Enter：继续  •  ↑/↓：滚动列表  •  Esc/q：取消
+        migrate_empty_plan: 未生成迁移命令。
+        missing_migrate_commands: 缺少迁移命令计划。
+        cancel_revert_empty_section: 无法禁用仓库：缺少配置段名称。
+        cancel_revert_failed: 取消后无法禁用仓库：{}
+      warn_aur_repo_duplicate:
+        title: ' AUR 安装与仓库条目 '
+        line1: 你选择了 AUR 安装，但相同的 pkgname 也作为同步/仓库条目出现在当前结果中。
+        line2: 助手可能优先选择仓库，除非强制使用 AUR；将来的 pacman -Syu 可能会替换 AUR 安装。
+        names_heading: 受影响的软件包名称：
+        hint: Enter：继续 AUR 安装  •  Esc/q：取消
+      sync_retry:
+        title: ' 安装失败：软件包数据库已过期 '
+        heading: pacman -S 无法安装所选的软件包。
+        pacman_error: pacman 报告：{}
+        why_failed: 原因：本地软件包数据库已过期，因此 pacman 向镜像请求了一个镜像已不再提供的软件包版本。
+        why_sy: 为什么 -Sy 可能有效：-Sy 会先刷新软件包数据库，这样 pacman 请求的就是当前版本。
+        partial_upgrade_warning: 警告：只运行 -Sy 而不升级系统其余部分属于部分升级。Arch Linux 不支持这种做法，它可能损坏你的系统。建议：先执行完整的系统更新（-Syu），然后再安装。
+        keys: '[u/Enter] 完整系统更新（推荐）   [r] 使用 -Sy 重试   [Esc] 取消'
+        scroll_hint: '[j/k/↑/↓] 滚动说明'
+      confirm_aur_vote:
+        title_vote: 确认给 AUR 投票
+        title_unvote: 确认取消 AUR 投票
+      confirm_aur_update:
+        title: ' 继续 AUR 更新？ '
+        pacman_failed: Pacman 更新失败（退出码：{}）。
+        command_failed: '{} 更新失败（退出码：{}）。'
+        continue_prompt: 仍要继续进行 AUR 更新吗？
+        warning: 如果 AUR 软件包需要更新版本的官方软件包，此操作可能会失败。
+        hint: 按 Enter/Y 继续，Esc/Q/N 取消
+      system_update:
+        title: ' 更新系统 '
+        heading: 系统更新
+        entries:
+          update_arch_mirrors: 更新 Arch 镜像
+          update_pacman: 更新 Pacman
+          update_aur: 更新 AUR（paru/yay）
+          remove_cache: 清除缓存（pacman/yay）
+        sync_mode:
+          normal: 常规（-Syu）
+          force: 强制同步（-Syyu）
+        country_label: '国家（镜像）： '
+        count_label: 数量：{}
+        worldwide: 全球
+        footer_hint: 空格：切换  •  ←/→：更改国家  •  -/+ 更改数量  •  Enter：运行  •  Esc：取消
+      help:
+        title: ' 帮助 '
+        heading: Pacsea 帮助
+        sections:
+          basics: 基础：
+          pi_scan: Pi Scan 工作区：
+          search: 搜索：
+          search_normal: 搜索（普通模式）：
+          install: 安装：
+          recent: 搜索历史：
+          mouse: 鼠标：
+          system_update_dialog: 系统更新对话框：
+          news_dialog: 新闻对话框：
+          repositories_modal: 仓库弹窗：
+          foreign_overlap_dialog: 仓库重叠 / AUR 与仓库冲突警告：
+          config_editor: 配置编辑器：
+        basics:
+          type_to_search: '  • 在搜索框中输入以查找软件包；结果会随输入实时更新'
+          queue: 将软件包加入队列
+          install: 安装软件包
+          installed: 显示已安装
+          installed_keys: '[{}] 然后 [1]'
+          clear: 清空搜索
+          close_help: 关闭帮助
+        pi_scan_lines:
+        - '  • 打开：在搜索中高亮一个 AUR 软件包并按 Pi Scan 快捷键 · Esc 关闭 Pi Scan'
+        - '  • 页面：1 扫描 · 2 进度 · 3 结果 · 4 状态 · 5 设置 · ←/→、Tab/Shift+Tab 或 [/] 切换'
+        - '  • 列表：↑/↓ 或 j/k 移动 · PgUp/PgDn 滚动 · Home/End 或 g/G 跳到顶部/底部'
+        - '  • 扫描：Space 或点击勾选软件包 · Enter 开始扫描'
+        - '  • 进度/状态：p 暂停或继续 · x x 取消扫描 · r 重试失败项（进度）· b 当限额阻止扫描时提高限额 · B 后台扫描（状态）'
+        - '  • 结果：Enter 或再次点击打开报告 · 在报告中按 Esc 或 Backspace 返回列表'
+        - '  • 报告：Enter 或点击标题显示/隐藏 · a 将发现标记为已读 · s 接受软件包变更 · c 审查并继续 · b 标记为已审查 · t 技术细节'
+        - '  • 设置：Enter 选择 · w 引导式设置 · v 检查设置 · B 后台扫描'
+        - '  • 向导：Tab/Shift+Tab 切换焦点 · Enter 确认文本字段 · 可打印按键编辑文本 · PgUp/PgDn 滚动'
+        - '  • 向导数字字段：输入数字（. 用于费用）· Backspace 删除 · ←/→ 或 h/l 调整 · Enter 确认'
+        - '  • 向导：n 下一步 · b 上一步 · a 应用 · r 仅在文本字段外重试 · Esc 取消'
+        - '  • 向导备份模型：Enter 或点击打开列表 · 输入以搜索 · ↑/↓ 移动 · Enter 选择 · Esc 关闭列表'
+        mouse_lines:
+        - '  • 使用鼠标滚轮滚动列表（结果/最近/安装）和 PKGBUILD'
+        - '  • 切换 PKGBUILD：在详情中点击“显示 PKGBUILD”'
+        - '  • 复制“复制 PKGBUILD”：点击 PKGBUILD 中的标题按钮'
+        - '  • 打开详情 URL：Ctrl+Shift+左键点击 URL'
+        - '  • 结果标题栏：点击 排序/选项/面板/配置 打开菜单'
+        - '  • 切换过滤器（AUR/core/extra/multilib/EOS/cachyos/Artix）：点击其标签'
+        - '  • 自定义 repos.conf 过滤器：点击 [Repos] v 小标签打开溢出菜单'
+        - '  • Arch 状态（右上角）：点击打开 status.archlinux.org'
+        repositories_modal_lines:
+        - '  • Space：在 repos.conf 中切换启用并应用（仅限托管的 drop-in 行；Linux）'
+        - '  • Enter：应用方案（curl/keys/drop-in/sync）'
+        - '  • o：在编辑器中打开 ~/.config/pacsea/repos.conf'
+        - '  • r：刷新所选行的签名密钥（pacman-key recv + lsign；Linux）'
+        - '  • s：打开随附的 repos.conf 模板（只读副本）以查看设置提示'
+        - '  • Up/Down/j/k、PgUp/PgDn、Home/End：导航  •  Esc 或 q：关闭'
+        foreign_overlap_help_lines:
+        - '  • 完整应用仓库后，仅在日志显示完成后按 Enter；随后可能会出现 AUR/仓库重叠向导（Linux）'
+        - '  • 向导：按两次 Enter 确认知悉警告；在第一个警告处按 Esc/q 会在 repos.conf 中关闭该仓库并排队应用；后续步骤：Space 切换迁移，y 确认 sudo（Esc 退出）'
+        - '  • 当同一 pkgname 已作为官方行存在时，从 AUR 结果行安装会先显示红色警告'
+        system_update_lines:
+        - '  • 通过 选项 → 更新系统 打开'
+        - '  • Up/Down：移动 • Space：切换 • Left/Right：更改国家 • Enter：运行 • Esc：关闭'
+        news_lines:
+        - '  • 通过 选项 → 新闻 打开 • Up/Down：选择 • Enter：打开 • Esc：关闭'
+        config_editor_lines:
+        - '  • 通过 配置/列表 → 配置编辑器（TUI）打开；选项卡：settings.conf · keybinds.conf · theme.conf · ★ 星标'
+        - '  • 输入以搜索键名、标签和描述（所有词都须匹配）• Ctrl+R：最近搜索'
+        - '  • ↑/↓ PgUp/PgDn Home/End：移动 • Tab/←/→：切换选项卡 • Enter：编辑 • Ctrl+B：加星 • Esc：清空搜索，然后离开'
+        - '  • 弹窗：↑/↓ 选择建议或输入值 • Tab 补全 • Enter/Ctrl+S 保存“Enter saves”之后显示的值 • Esc 取消 • Ctrl+Z 重置'
+        - '  • 整数：+/- 调整一档 • 机密项：Ctrl+R 显示 • 开关设置会打开一个小型选择器'
+        - '  • 快捷键行：输入组合，或按 Ctrl+K / 点击 ● 录制 并按下新的组合（Esc 停止录制）'
+        - '  • 主题颜色会在保存前校验整个文件；无效的修改绝不会写入磁盘'
+        - '  • Ctrl+E 导出所选文件的有效值（机密项已隐去）'
+        close_hint: j/k 或 ↑/↓ 滚动 • PgUp/PgDn 翻页 • Home/End • Enter、Esc 或 q 关闭
+        key_labels:
+          help_overlay: 帮助浮层
+          exit: 退出
+          reload_config: 重新加载配置
+          next_pane: 下一个窗格
+          focus_left: 聚焦左侧
+          focus_right: 聚焦右侧
+          show_pkgbuild: 显示 PKGBUILD
+          show_comments: 显示评论
+          cycle_pkgbuild_sections: 循环切换 PKGBUILD 区块
+          show_operation: 显示隐藏的操作窗口
+          change_sorting: 更改排序
+          move: '  移动'
+          page: '  翻页'
+          add: '  添加'
+          install: '  安装'
+          delete: '  删除'
+          find: '  查找'
+          to_search: '  前往搜索'
+          use: '  使用'
+          confirm: '  确认'
+          remove: '  卸载'
+          clear: '  清空'
+          clear_input: '  清空输入'
+          toggle_fuzzy: '  切换模糊搜索'
+          toggle_normal: '  切换普通搜索'
+          insert_mode: '  插入模式'
+          select_left: '  选择左侧'
+          select_right: '  选择右侧'
+          open_arch_status: '  打开 Arch 状态'
+          open_pi_scan: '  打开 Pi Scan 工作区'
+          pi_scan_setup: Pi Scan 引导设置
+          config_lists_menu: '  配置/列表菜单'
+          options_menu: '  选项菜单'
+          panels_menu: '  面板菜单'
+          aur_vote_toggle: 切换所选软件包的 AUR 投票
+        normal_mode:
+          label: 普通模式：
+          insert_mode: ' 插入模式： '
+          move: ' 移动， '
+          page: ' 翻页， '
+          select_text: ' 选择文本， '
+          delete_text: ' 删除文本， '
+          clear_input: ' 清空输入'
+          open_config_list: ' 打开配置/列表'
+          open_options: ' 打开选项'
+          open_panels: ' 打开面板'
+          install_list: '  • 安装列表：  '
+          import: ' 导入'
+          export: ' 导出'
+          updates: ' 打开可用更新'
+      news:
+        title: ' 新闻 '
+        heading: Arch Linux 新闻
+        none: 暂无新闻。
+        footer_hint: Up/Down：选择  •  Enter：打开  •  {}：标为已读  •  {}：全部标为已读  •  Esc/Q：关闭
+        keybinds_hint: Up/Down/K/J：导航  •  Enter：打开  •  {}：标为已读  •  {}：全部标为已读  •  Esc/Q：关闭
+      news_setup:
+        title: 新闻弹窗设置
+        arch_news: Arch 新闻
+        advisories: 安全公告 - 官方安全新闻
+        aur_updates: AUR 更新
+        aur_comments: AUR 评论
+        pkg_updates: 官方软件包更新
+        date_selection: 最大时间跨度
+        footer_hint: Up/Down：选择  •  Space：切换  •  Enter：保存  •  Esc：取消
+      startup_setup_selector:
+        title: 启动设置选择器
+        heading: 选择要立即运行的启动设置任务
+        disabled_suffix_already_configured: ' （已配置）'
+        disabled_suffix_requires_sudo: ' （需要 sudo）'
+        disabled_suffix_requires_doas: ' （需要 doas）'
+        items:
+          arch_news: Arch 新闻设置
+          ssh_aur_setup: 用于投票的 SSH AUR 设置
+          optional_deps_missing: 检查缺失的可选依赖
+          sudo_timestamp_setup: Sudo 凭据缓存（sudoers）
+          doas_persist_setup: Doas 持久化策略设置
+          aur_sleuth_setup: aur-sleuth 设置
+          virustotal_setup: VirusTotal API 设置
+        footer_hint: Up/Down：选择  •  Space：切换  •  Enter：运行所选  •  Esc/R：不再显示
+      announcement:
+        footer_hint: r：标记为已读 | Enter/Esc：关闭（再次显示）
+      updates_window:
+        title: ' 可用更新 '
+        heading: 可用的软件包更新
+        none: 没有可用的更新。
+      optional_deps:
+        title: ' 可选依赖 '
+        heading: TUI 可选依赖
+        wizard_button: '[向导]'
+        markers:
+          installed: ✔ 已安装
+          not_installed: ⏺ 未安装
+        footer_hint: Up/Down：选择  •  Space：切换选中  •  Enter：安装所选/当前项  •  Esc：关闭
+      repositories:
+        title: ' 仓库 '
+        heading: 已配置的仓库
+        parse_error: 'repos.conf:'
+        empty: repos.conf 中没有 [[repo]] 条目。请通过配置菜单添加定义。
+        col:
+          repo: 仓库
+          filter: 过滤
+          pacman: Pacman
+          key: 签名密钥
+        pacman:
+          absent: 不存在
+          active: 已启用
+          commented: 已注释
+        key:
+          na: —
+          trusted: 已信任
+          not_trusted: 缺失
+          unknown: 未知
+        warnings_prefix: 'pacman.conf:'
+        unsupported_platform: 仓库窗口仅在 Linux（pacman）上受支持。
+        open_config:
+          mkdir_failed: 无法为 repos.conf 创建 Pacsea 配置目录。
+          create_failed: 无法在配置目录中创建 repos.conf。
+          started: 正在编辑器中打开 {}…
+        setup_example_started: 正在编辑器中打开 {}…
+        setup_example_write_failed: 无法将 repos.conf 模板写入 Pacsea 配置目录。
+        refresh_key:
+          unsupported_platform: 密钥刷新仅在 Linux 上可用。
+        toggle:
+          unsupported_platform: 切换受管理的仓库仅在 Linux 上可用。
+          not_managed: 切换仅适用于由 pacsea-repos.conf 启用的仓库（禁用），或 repos.conf 中 enabled=false 且带有 server/mirrorlist 的行（重新启用）。其他来源请编辑 pacman.conf。
+          persist_failed: 无法更新 repos.conf：
+        footer_hint: Space：切换并应用  •  Enter：应用  •  o：编辑 repos.conf  •  r：刷新密钥  •  s：模板  •  导航  •  Esc/Q
+        apply:
+          fix_repos_conf: 应用前请先修复 repos.conf 错误（见上方消息）。
+          no_rows: 没有可应用的仓库。请先在 repos.conf 中添加 [[repo]] 行。
+          no_selection: 未选择任何行。
+          no_config_path: 无法解析 repos.conf 路径。
+          read_failed: 无法读取
+          parse_failed: 'repos.conf:'
+          empty_plan: 未生成任何应用步骤。
+          missing_commands: 未找到仓库应用命令。
+      gnome_terminal_prompt:
+        title: ' 安装 GNOME Terminal '
+        heading: 建议使用 GNOME Terminal 或 Console
+        body_line1: 检测到 GNOME，但未安装 GNOME 终端（gnome-terminal 或 gnome-console/kgx）。
+        hint: 按 Enter 安装 gnome-terminal  •  按 Esc 取消
+        warning: 取消可能导致意外行为。
+      sudo_timestamp_setup:
+        title: ' sudo 凭据缓存 '
+        select_heading: 长时间安装或更新时，默认凭据缓存过期后可能再次需要 sudo。建议在大型 AUR 构建前延长 sudoers 中的 timestamp_timeout。
+        option_10m: 10 分钟（timestamp_timeout=10）
+        option_30m: 30 分钟（timestamp_timeout=30）
+        option_infinity: 本次会话不过期（timestamp_timeout=-1；按策略直到 sudo -k 或重启）
+        option_skip: 跳过 — 我将自行配置 sudo
+        select_footer: Up/Down：选择  •  Enter：继续  •  Esc/Q：关闭
+        instructions_note_tui: Pacsea 无法在此 TUI 中编辑 sudoers。请使用下方内容，或按 T 在真实终端中运行辅助脚本（届时需输入密码）。
+        instructions_heading_ten: Sudoers：10 分钟凭据缓存
+        instructions_heading_thirty: Sudoers：30 分钟凭据缓存
+        instructions_heading_infinity: Sudoers：本次会话的凭据缓存（timestamp_timeout=-1）
+        label_dropin_contents: 建议的 drop-in 配置（全局 Defaults）：
+        label_user_scoped: 替代方案（仅当前用户）：
+        label_manual: 手动安装（启用前请先验证）：
+        manual_step_1: '  1) sudo visudo -f /etc/sudoers.d/99-pacsea-timestamp'
+        manual_step_2: '  2) 粘贴上方的全局或用户级配置行，保存并退出。'
+        manual_step_3: '  3) sudo chmod 0440 /etc/sudoers.d/99-pacsea-timestamp'
+        instructions_footer: Up/Down：滚动  •  Esc：返回  •  Enter/Q：完成  •  T：终端辅助
+        dry_run_terminal_skipped: 演练：未启动终端辅助
+      doas_persist_setup:
+        title: ' doas 持久化设置 '
+        select_heading: 使用 doas 进行长时间安装或更新时，最好在 doas.conf 中配置持久化策略。
+        option_wheel: 使用 wheel 组范围的片段（permit persist :wheel as root）
+        option_user: 使用用户范围的片段（permit persist <user> as root）
+        option_skip: 跳过 — 我将手动配置 doas
+        select_footer: Up/Down：选择  •  Enter：继续  •  Esc/Q：关闭
+        instructions_heading: doas 持久化：片段与验证清单
+        instructions_note: Pacsea 不会自动编辑 /etc/doas.conf。请复制安全的片段并在启用前验证。
+        label_snippet: 建议的 doas.conf 片段：
+        label_checks: 验证清单：
+        instructions_footer: Up/Down：滚动  •  Esc：返回  •  Enter/T：打开终端检查
+        dry_run_terminal_skipped: 演练：未启动终端检查
+        preflight_warning_1: 长时间运行鉴权警告：长时间操作期间 doas 可能需要重新认证。
+        preflight_warning_2: 配置 doas 持久化策略（并在可用时启用 PAM 指纹），以减少中断。
+        preflight_warning_3: Pacsea 将交互式认证交给终端/PAM 流程处理。
+      virustotal:
+        title: ' VirusTotal '
+        heading: VirusTotal API 设置
+        open_link: 打开链接以查看你的 API 密钥：
+        input_hint: 在下方输入/粘贴你的 API 密钥，按 Enter 保存（Esc 取消）：
+        api_key_label: API 密钥：
+        tip: 提示：保存后，扫描将按文件哈希自动查询 VirusTotal。
+      import_help:
+        title: ' 导入帮助 '
+        heading: 导入文件格式
+        description: 导入文件应每行包含一个软件包名。
+        format_label: 格式：
+        format_one_per_line: '  • 每行一个软件包名'
+        format_blank_ignored: '  • 忽略空行'
+        format_comments: '  • 以 ''#'' 开头的行视为注释'
+        example_label: 示例：
+        example_comment: '  # 这是一条注释'
+        hint_confirm: ' 确认'
+        hint_cancel: ' 取消'
+      preflight_exec:
+        title_install: ' 预检：安装 '
+        title_remove: ' 预检：卸载 '
+        title_downgrade: ' 预检：降级 '
+        title_restart_services: ' 重启服务 '
+        footer_running: 运行中… Esc 隐藏此窗口；操作将继续。
+        footer_running_with_key: 运行中… Esc 隐藏此窗口（{} 可再次显示），操作将继续。
+        footer_done: '[按 q/Esc/Enter 关闭]'
+      preflight:
+        title_install: ' 预检：安装 '
+        title_remove: ' 预检：卸载 '
+        title_downgrade: ' 预检：降级 '
+        title_target_more: '{} +{} 个'
+        title_reinstall: (重装)
+        tabs:
+          summary: 摘要
+          deps: 依赖
+          files: 文件
+          services: 服务
+          sandbox: 沙箱
+        header_chips:
+          download_label: '[下载：{}]'
+          size_label: '[大小：{}]'
+          risk_low: 低
+          risk_medium: 中
+          risk_high: 高
+          risk_label: '[风险：{} ({})]'
+        summary:
+          risk_factors: 风险因素：
+          notes: 备注：
+          per_package_overview: 各软件包概览：
+          major_bump: ' （主版本升级）'
+          downgrade: ' （降级）'
+          download: ' • 下载 {}'
+          size: ' • 大小 {}'
+          no_conflicts_or_upgrades: 无需处理冲突或升级。
+          issues: 问题：{}
+          summary_label: 摘要：{}
+          summary_no_conflicts: 摘要：无需处理冲突或升级。
+          conflict_singular: '{} 个冲突'
+          conflict_replaces_installed: '{} 与已安装的 {} 冲突：Pacsea 运行 pacman 时不会提示，因此安装很可能失败。请先卸载 {}，再重新安装。'
+          conflict_between_targets: '{} 与 {} 相互冲突：pacman 无法同时安装两者，因此安装很可能失败。请从列表中移除其中一个。'
+          conflict_unresolvable: '{}：{}。pacman 很可能会拒绝安装。'
+          conflict_confirm_proceed: 再次按 p 或 Enter 仍然安装。
+          upgrade_singular: '{} 项升级'
+          installed_singular: '{} 已安装'
+          and_more: '... 以及另外 {} 项'
+          cascade_mode: 级联模式：{}（{}）
+          no_removal_targets: 未选择卸载目标。
+          removal_plan_preview: 卸载计划预览
+          dry_run_prefix: 演练：{}
+          no_dependents: 没有已安装的软件包依赖待卸载列表。
+          dependents_unknown: 无法确定哪些已安装的软件包依赖待卸载列表。pacman 仍会拒绝不安全的卸载操作。
+          cascade_will_include: 级联将包含 {} 个依赖软件包。
+          dependents_block_removal: '{} 个依赖软件包当前阻止卸载。'
+          calculating_reverse_deps: 正在计算反向依赖...
+          removal_impact_overview: 卸载影响概览：
+          dependent_singular: '{} → {} 个依赖项'
+          direct_singular: ' （{} 个直接依赖）'
+          transitive_singular: ' （{} 个传递依赖）'
+          cascade_will_remove: 级联还将卸载以下软件包：
+          dependents_not_removed: 依赖方（当前模式下不会卸载）：
+          requires_version_change: 需要更改版本
+          already_satisfied: 已满足
+          not_currently_installed: 当前未安装
+          missing: 缺失
+          targets_label: ' （目标：{}）'
+          and_more_impacted: '... 以及另外 {} 个受影响的软件包'
+          will_be_removed_auto: 运行命令时，这些软件包将被自动卸载。
+          enable_cascade_mode: 启用级联模式（按 'm'）以自动包含它们。
+          use_deps_tab: 使用“依赖”标签页查看受影响的软件包。
+          no_items_selected: 未选择任何项目。
+          packages_selected: 已选择 {} 个软件包
+          aur_packages_included: 已包含 AUR 软件包（+2）
+          aur_packages_present: 存在 AUR 软件包；构建步骤可能有所不同。
+          resolving_deps: 依赖
+          resolving_files: 文件
+          resolving_sandbox: 沙箱
+          data_will_update: 数据仍在解析。计数将自动更新。
+        deps:
+          dependents_rely_on: 依赖方：{} 个软件包依赖于待卸载列表
+          no_deps_for_removal: 未发现反向依赖。可以安全卸载这些软件包。
+          meta_package_warning: ⚠ 注意：'{}' 是元软件包。虽然没有其他软件包直接依赖它，但卸载它可能会影响系统的基础安装状态。
+          dependencies_label: 依赖：{}
+          total: 共 {} 项
+          installed: '{} 已安装'
+          to_install: '{} 项待安装'
+          to_upgrade: '{} 项待升级'
+          conflicts: '{} 个冲突'
+          conflicts_sentence: 检测到与已安装软件包的冲突。
+          missing: '{} 个缺失'
+          error: ⚠ 错误：{}
+          retry_hint: 按 'r' 重试依赖解析
+          resolving: 正在解析依赖...
+          showing_range: '... 显示第 {}-{} 项，共 {} 项'
+          installed_version: ' (已安装：{})'
+        files:
+          updating: 正在更新文件变更...
+          error: ⚠ 错误：{}
+          retry_hint: 按 'r' 重试文件解析
+          resolving: 正在解析文件变更...
+          no_file_changes: 未找到 {} 个软件包的文件变更。
+          file_db_sync_note: 注意：文件数据库可能需要同步（pacman -Fy 需要 root 权限）。
+          sync_file_db_hint: 按 'f' 在终端中同步文件数据库。
+          aur_file_note: 注意：AUR 软件包需要构建后才能确定文件列表。
+          no_file_changes_display: 没有可显示的文件变更。
+          file_resolution_progress: 文件解析进行中...
+          file_db_stale: ⚠ 文件数据库已过期（超过 7 天）
+          sync_file_db_root: 按 'f' 同步文件数据库（需要 root 权限）
+          files_updated_on: 文件更新于 {}
+          files_label: 文件：{}
+          total: 共 {} 项
+          new: '{} 个新增'
+          changed: '{} 个变更'
+          removed: '{} 个删除'
+          config: '{} 个配置'
+          pacnew: '{} 个 pacnew'
+          pacsave: '{} 个 pacsave'
+          pacnew_label: '⚠ pacnew '
+          pacsave_label: '⚠ pacsave '
+          files_count: ({}) 个文件
+          showing_range_items: '... 显示第 {}-{} 项，共 {} 项（↑↓ 导航）'
+        services:
+          updating: 正在更新服务影响数据…
+          error: ⚠ 错误：{}
+          retry_hint: 按 'r' 重试服务解析
+          resolving: 正在收集服务影响数据…
+          no_services: 没有需要关注的 systemd 服务。
+          active: 运行中
+          active_restart_recommended: 运行中 • 建议重启
+          inactive: 未运行
+          restart: '[重启]'
+          defer: '[延后]'
+          more_services: … 还有 {} 个
+        sandbox:
+          error: 错误：{}
+          retry_hint: 按 'r' 重试
+          updating: 正在更新沙箱分析…
+          analyzing: 正在分析构建依赖…
+          no_aur_packages: 安装列表中没有 AUR 软件包
+          sandbox_only_for_aur: 沙箱分析仅适用于 AUR 软件包。官方软件包均为预构建。
+          official_packages_prebuilt: 官方软件包均为预构建，无需沙箱分析。
+          dependencies_expand_hint: '{} 个依赖（按 Space/Enter 展开）'
+          no_build_dependencies: 未找到构建依赖。
+          depends: depends
+          makedepends: makedepends
+          checkdepends: checkdepends
+          optdepends: optdepends
+          runtime_dependencies: 运行时依赖（depends）：
+          build_dependencies: 构建依赖（makedepends）：
+          test_dependencies: 测试依赖（checkdepends）：
+          optional_dependencies: 可选依赖（optdepends）：
+          new_dependency: 新增
+          upgraded_dependency: 已升级
+          unchanged_dependency: 未变
+          package_label: 软件包：{}（{}）
+          no_packages: 此事务中没有软件包。
+        footer_hints:
+          deps_with_aur: Left/Right：标签页  •  Up/Down：导航  •  Enter/Space：切换  •  a：全部展开/折叠  •  r：重试  •  ?：帮助  •  s：扫描 AUR  •  d：演练  •  p：继续  •  q：关闭
+          deps_without_aur: Left/Right：标签页  •  Up/Down：导航  •  Enter/Space：切换  •  a：全部展开/折叠  •  r：重试  •  ?：帮助  •  d：演练  •  p：继续  •  q：关闭
+          files_with_aur: Left/Right：标签页  •  Up/Down：导航  •  Enter/Space：展开/折叠  •  a：全部展开/折叠  •  r：重试  •  f：同步文件数据库  •  s：扫描 AUR  •  d：演练  •  p：继续  •  q：关闭
+          files_without_aur: Left/Right：标签页  •  Up/Down：导航  •  Enter/Space：展开/折叠  •  a：全部展开/折叠  •  r：重试  •  f：同步文件数据库  •  d：演练  •  p：继续  •  q：关闭
+          services_with_aur: Left/Right：标签页  •  Up/Down：导航  •  Space：切换重启  •  R：重启  •  Shift+D：延后  •  r：重试  •  s：扫描 AUR  •  d：演练  •  p：继续  •  q：关闭
+          services_without_aur: Left/Right：标签页  •  Up/Down：导航  •  Space：切换重启  •  R：重启  •  Shift+D：延后  •  r：重试  •  d：演练  •  p：继续  •  q：关闭
+          default_with_aur: Left/Right：标签页  •  s：扫描 AUR  •  d：演练  •  p：继续  •  q：关闭
+          default_without_aur: Left/Right：标签页  •  d：演练  •  p：继续  •  q：关闭
+          cascade_mode: '  •  m：级联模式'
+        help:
+          deps_tab: '依赖标签页帮助
+
+
+            导航：
+
+            • Up/Down - 浏览依赖列表
+
+            • Left/Right/Tab - 切换标签页
+
+            • Enter/Space - 展开/折叠软件包分组
+
+            • a - 展开/折叠所有软件包分组
+
+            • r - 重试依赖解析（如果发生错误）
+
+            • ? - 显示此帮助
+
+            • q/Esc - 关闭预检
+
+
+            导航到此标签页时会自动解析依赖。
+
+            对于 AUR 软件包，依赖从 AUR API 获取。'
+          general: '预检帮助
+
+
+            导航：
+
+            • Left/Right/Tab - 在标签页之间切换
+
+            • Up/Down - 浏览列表（依赖、文件、服务标签页）
+
+            • ? - 显示当前标签页的帮助
+
+            • q/Esc/Enter - 关闭预检（在依赖/文件标签页中，Enter 也会切换展开状态）
+
+
+            各标签页操作：
+
+            • 依赖标签页：
+
+            - Enter/Space - 展开/折叠软件包分组
+
+            - a - 展开/折叠所有软件包分组
+
+            - r - 重试依赖解析（如果发生错误）
+
+            • 文件标签页：
+
+            - Enter/Space - 展开/折叠软件包文件列表
+
+            - a - 展开/折叠所有软件包文件列表
+
+            - f - 同步 pacman 文件数据库（pacman -Fy）
+
+            - r - 重试文件解析（如果发生错误）
+
+            • 服务标签页：
+
+            - Space - 切换所选服务的重启/延后
+
+            - R - 将所选服务标记为重启
+
+            - Shift+D - 将所选服务标记为延后
+
+            - r - 重试服务解析（如果发生错误）
+
+
+            全局操作：
+
+            • s - 扫描 AUR 软件包（如果已选择 AUR 软件包）
+
+            • d - 切换演练模式
+
+            • m - 切换级联卸载模式（仅限卸载操作）
+
+            • p - 继续安装/卸载
+
+            • c - 创建快照（占位）
+
+
+            标签页：
+
+            • 摘要 - 软件包、版本、大小和风险评分概览
+
+            • 依赖 - 依赖信息与反向依赖
+
+            • 文件 - 文件更改预览及 pacnew/pacsave 预测
+
+            • 服务 - systemd 服务影响与重启计划
+
+            • 沙箱 - AUR 构建检查（占位）'
+      post_summary:
+        title: ' 事务后摘要 '
+        success: 成功
+        failed: 失败
+        changed_files: 已更改文件：{}（pacnew：{}，pacsave：{}）
+        snapshot: 快照：{}
+        services_pending: 待重启服务：
+        footer_close: Enter/Esc：关闭
+        footer_restart: s：重启服务
+        coverage_partial: 仅基于所请求的软件包；拉入的依赖可能缺失。
+      service_restart:
+        title: ' 重启服务 '
+        title_position: ' 重启服务 · {}/{} '
+        title_range: ' 重启服务 · 第 {}–{} 个，共 {} 个 '
+        too_small: 终端太小，无法显示服务
+        hint: Space：切换  •  a：全部  •  Enter：重启  •  Esc：返回
+        critical_tag: 关键
+        excluded_tag: 无法重启
+        confirm_critical: 这些服务可能中断你的会话。再次按 Enter 重启，或按 Esc 返回：
+        confirm_hint: Enter：仍然重启  •  ↑/↓：滚动  •  Esc：返回
+        more_above: ↑ 还有 {} 个
+        more_below: ↓ 还有 {} 个
+        none_selected: 未选择服务
+        discovery_failed: 服务发现失败：{}
+        reason_graphical: 可能结束你的图形会话
+        reason_ssh: 可能断开 SSH 连接
+        reason_network: 可能断开网络连接
+        reason_session: 可能结束登录会话
+        reason_unknown: 无法分类；可能中断系统
+    cli:
+      guardrails:
+        db_locked: 错误：pacman 数据库已锁定（{}）。
+        db_locked_running: 似乎有另一个包管理器（pacman/paru/yay）正在运行。请等待其结束后重试。
+        db_locked_stale: 似乎没有正在运行的包管理器进程。如果此问题持续存在，请用以下命令删除残留锁：sudo rm {}
+        low_disk: 警告：磁盘空间不足：{} MiB 可用空间，位于 {} 的文件系统（建议至少：{} MiB）。
+        low_disk_hint: 请先释放空间，例如用 'sudo pacman -Sc' 清理软件包缓存。
+        sync_stale: 警告：软件包数据库上次刷新是在 {} 天前。
+        sync_stale_hint: 请用 'sudo pacman -Sy' 刷新数据库，或运行完整系统更新，以避免部分升级问题。
+      update:
+        starting: 正在更新系统软件包（pacman -Syu）...
+        mirrors_starting: 正在更新 pacman 镜像（国家/地区：{}，数量：{}）...
+        mirrors_success: ✓ 镜像更新成功完成
+        mirrors_failed: ✗ 镜像更新失败（继续进行系统更新）
+        mirrors_exec_failed: ✗ 执行镜像更新失败
+        long_run_auth_warning: 警告：除非已配置 doas persist/PAM 策略，否则长时间运行的操作可能因需要重新认证而暂停。
+        password_prompt: '[sudo] {} 的密码： '
+        pacman_success: ✓ Pacman 更新成功完成
+        pacman_failed: ✗ Pacman 更新失败
+        pacman_exec_failed: ✗ 执行 pacman 更新失败
+        aur_starting: 正在更新 AUR 软件包（{} -Sua）...
+        aur_success: ✓ {} 更新成功完成
+        aur_failed: ✗ {} 更新失败
+        aur_exec_failed: ✗ 执行 {} 更新失败
+        no_aur_helper: 未找到 AUR 助手（paru/yay），跳过 AUR 更新
+        aur_skipped_pacman_failed: 已跳过 AUR 更新（pacman 更新失败）
+        separator: ============================================================
+        all_success: ✓ 系统更新成功完成
+        completed_with_errors: ✗ 系统更新完成，但出现错误
+        failure_summary: 失败摘要：
+        failed_commands: 失败的命令：
+        failed_packages: 失败的软件包：
+        failed_packages_log: 失败的软件包：{}
+        log_file: 日志文件：{}
+        error_prefix: 错误：{}
+        pacman_errors:
+          target_not_found: target not found
+          failed_to_commit: failed to commit transaction
+          failed_to_prepare: failed to prepare transaction
+          error_prefix: 'error:'
+          resolving: resolving
+          looking_for: looking for
+          package: package
+          packages: packages
+          error: error
+          failed: failed
+          transaction: transaction
+          conflicting: conflicting
+          files: files
+      remove:
+        no_packages: 错误：未指定要卸载的软件包。
+        no_packages_in_file: 错误：在文件 '{}' 中未找到任何软件包。
+        warning: 警告：软件包及其依赖（若其他软件包不再需要）将被卸载，且不会创建系统配置备份。
+        packages_to_remove: 要卸载的软件包：
+        prompt: 是否继续卸载？
+        cancelled: 已取消卸载。
+        success: ✓ 软件包卸载成功
+        config_dirs_found: 注意：在你的主目录中发现了配置目录：
+        config_dirs_note: 如果这些目录不再需要，你可以手动删除它们。
+        failed: ✗ 卸载软件包失败
+        exec_failed: ✗ 执行 pacman 失败：{}
+        error_prefix: 错误：{}
+      install:
+        file_open_error: 错误：无法打开文件 '{}'：{}
+        file_read_error: 错误：无法从文件 '{}' 读取第 {} 行：{}
+        lines_with_spaces: 警告：以下行包含空格，已被跳过：
+        line_item: '  第 {} 行：{}'
+        no_packages_in_file: 错误：在文件 '{}' 中未找到任何软件包。
+        packages_not_found: 警告：未找到以下软件包：
+        no_aur_helper_note: 注意：部分软件包可能来自 AUR，但没有可用的 AUR 助手（paru/yay）。
+        install_aur_helper: '      安装 paru 或 yay 以安装 AUR 软件包。'
+        no_valid_packages: 错误：没有可安装的有效软件包。
+        continue_prompt: 是否继续安装剩余的软件包？
+        cancelled: 安装已取消。
+        no_packages_specified: 错误：未指定要安装的软件包。
+        neither_helper_available: 错误：paru 和 yay 均不可用。请安装其中之一以安装 AUR 软件包。
+        official_failed: 安装官方软件包失败
+        pacman_exec_failed: 执行 pacman 失败：{}
+        aur_failed: 安装 AUR 软件包失败
+        aur_helper_exec_failed: 执行 {} 失败：{}
+        error_prefix: 错误：{}
+      cache:
+        cleared: 已清空 {} 个缓存文件
+        none_found: 未找到可清空的缓存文件
+      news:
+        runtime_error: 错误：无法创建异步运行时：{}
+        fetch_error: 错误：无法获取新闻：{}
+        no_items: 未找到新闻条目。
+        status_read: '[已读]'
+        status_unread: '[未读]'
+        url_label: '  URL：{}'
+        website_link: Arch Linux 新闻：https://archlinux.org/news/
+      package:
+        packages_not_found: 警告：未找到以下软件包：
+        no_aur_helper_note: 注意：部分软件包可能来自 AUR，但没有可用的 AUR 助手（paru/yay）。
+        install_aur_helper: '      安装 paru 或 yay 以安装 AUR 软件包。'
+        no_valid_packages: 错误：没有可安装的有效软件包。
+        error_prefix: 错误：{}
+      list:
+        query_failed: 错误：查询已安装软件包失败
+        pacman_exec_failed: 错误：执行 pacman 失败：{}
+        query_explicit_failed: 错误：查询显式安装的软件包失败
+        error_prefix: 错误：{}
+      search:
+        exec_failed: 执行搜索失败：{}
+        paru_exec_failed: 执行 paru 失败：{}
+        yay_exec_failed: 执行 yay 失败：{}
+        neither_helper_available: 错误：paru 和 yay 均不可用。请安装其中之一以使用搜索功能。
+        error_prefix: 错误：{}

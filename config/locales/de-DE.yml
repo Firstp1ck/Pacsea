@@ -807,6 +807,7 @@ de-DE:
       loading_comments: "Kommentare werden geladen…"
       no_comments: "Noch keine Kommentare"
       comments_error: "Kommentare konnten nicht abgerufen werden"
+      aur_vote_state: "AUR-Abstimmungsstatus"
       footer:
         search_hint: "Suchen (Enter nächster, Esc abbrechen)"
         confirm_installation: "Paket-Installation bestätigen"
@@ -1472,6 +1473,7 @@ de-DE:
             "en-US": "Englisch (USA)"
             "de-DE": "Deutsch (Deutschland)"
             "hu-HU": "Ungarisch (Ungarn)"
+            "zh-CN": "Chinesisch (vereinfacht, China)"
           pi_scan_thinking:
             "off": "Kein erweitertes Nachdenken; am schnellsten und günstigsten"
             minimal: "Minimales Nachdenken"
@@ -1606,6 +1608,9 @@ de-DE:
         partial_upgrade_warning: "Warnung: -Sy ohne Aktualisierung des restlichen Systems ist ein Teil-Upgrade. Arch Linux unterstützt das nicht, und es kann dein System beschädigen. Empfohlen: zuerst ein vollständiges Systemupdate (-Syu) ausführen und dann erneut installieren."
         keys: "[u/Enter] Vollständiges Systemupdate (empfohlen)   [r] Mit -Sy wiederholen   [Esc] Abbrechen"
         scroll_hint: "[j/k/↑/↓] Erklärung scrollen"
+      confirm_aur_vote:
+        title_vote: "AUR-Abstimmung bestätigen"
+        title_unvote: "AUR-Abstimmung aufheben"
       confirm_aur_update:
         title: " AUR-Update fortsetzen? "
         pacman_failed: "Pacman-Update fehlgeschlagen (Exit-Code: {})."
@@ -1735,6 +1740,7 @@ de-DE:
           config_lists_menu: "  Konfiguration/Listen-Menü"
           options_menu: "  Optionen-Menü"
           panels_menu: "  Panels-Menü"
+          aur_vote_toggle: "AUR-Abstimmung für das ausgewählte Paket umschalten"
         normal_mode:
           label: "Normalmodus:"
           insert_mode: " Einfügemodus: "

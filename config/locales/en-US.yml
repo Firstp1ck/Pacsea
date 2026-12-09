@@ -807,6 +807,7 @@ en-US:
       loading_comments: "Loading comments…"
       no_comments: "No comments yet"
       comments_error: "Failed to fetch comments"
+      aur_vote_state: "AUR vote state"
       footer:
         search_hint: "Search (Enter next, Esc cancel)"
         confirm_installation: "Confirm package Installation"
@@ -1472,6 +1473,7 @@ en-US:
             "en-US": "English (United States)"
             "de-DE": "German (Germany)"
             "hu-HU": "Hungarian (Hungary)"
+            "zh-CN": "Simplified Chinese (China)"
           pi_scan_thinking:
             "off": "No extended thinking; fastest and cheapest"
             minimal: "Minimal thinking"
@@ -1606,6 +1608,9 @@ en-US:
         partial_upgrade_warning: "Warning: -Sy without upgrading the rest of the system is a partial upgrade. Arch Linux does not support it and it can break your system. Recommended: run a full system update (-Syu) first, then install again."
         keys: "[u/Enter] Full system update (recommended)   [r] Retry with -Sy   [Esc] Cancel"
         scroll_hint: "[j/k/↑/↓] Scroll the explanation"
+      confirm_aur_vote:
+        title_vote: "Confirm AUR Vote"
+        title_unvote: "Confirm AUR Unvote"
       confirm_aur_update:
         title: " Continue AUR Update? "
         pacman_failed: "Pacman update failed (exit code: {})."
@@ -1735,6 +1740,7 @@ en-US:
           config_lists_menu: "  Config/Lists menu"
           options_menu: "  Options menu"
           panels_menu: "  Panels menu"
+          aur_vote_toggle: "Toggle AUR vote for selected package"
         normal_mode:
           label: "Normal Mode:"
           insert_mode: " Insert Mode: "
