@@ -499,6 +499,7 @@ fn handle_system_update_option(app: &mut AppState) {
         "Canada".to_string(),
         "Australia".to_string(),
         "Japan".to_string(),
+        "China".to_string(),
     ];
     let prefs = crate::theme::settings();
     let initial_country_idx = {
