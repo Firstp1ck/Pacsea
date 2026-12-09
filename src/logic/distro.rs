@@ -124,7 +124,7 @@ pub fn label_for_official(repo: &str, name: &str, owner: &str) -> String {
 /// - On Manjaro (detected via /etc/os-release), ensures pacman-mirrors exists, then:
 ///   - Worldwide: `pacman-mirrors --fasttrack {count}`
 ///   - Countries: `pacman-mirrors --method rank --country {countries_q}`
-/// - On `Artix` (detected via /etc/os-release), checks for rate-mirrors and `AUR` helper (`yay`/`paru`), prompts for installation if needed, creates backup of mirrorlist, then runs rate-mirrors with country filtering using --entry-country option (only one country allowed, global option must come before the artix command).
+/// - On `Artix` (detected via /etc/os-release), checks for rate-mirrors and `AUR` helper (`yay`/`paru`), prompts for installation if needed, creates a mirrorlist backup, then filters mirrors using the country options supported by rate-mirrors.
 /// - On `EndeavourOS`, ensures `eos-rankmirrors` is installed, runs it, then runs `reflector`.
 /// - On `CachyOS`, ensures `cachyos-rate-mirrors` is installed, runs it, then runs `reflector`.
 /// - Otherwise, attempts to use `reflector` to write `/etc/pacman.d/mirrorlist`; if not found, prints a notice.
@@ -137,6 +137,11 @@ pub fn mirror_update_command(countries: &str, count: u16) -> Result<String, Stri
     // Settings/modal input: single-quote once and interpolate the quoted value only,
     // so shell metacharacters (quotes, `$(`, backticks, newlines) cannot escape.
     let countries_q = crate::install::shell_single_quote(countries);
+    let artix_country_filter = if countries.eq_ignore_ascii_case("China") {
+        "--include-countries=CN".to_string()
+    } else {
+        format!("--entry-country={countries_q}")
+    };
     if countries.eq("Worldwide") {
         Ok(format!(
             "(if grep -q 'Manjaro' /etc/os-release 2>/dev/null; then \
@@ -177,7 +182,7 @@ pub fn mirror_update_command(countries: &str, count: u16) -> Result<String, Stri
         echo 'Please select a single country.'; \
         exit 1; \
       fi; \
-      rate-mirrors --protocol=https --allow-root --entry-country={countries_q} --country-neighbors-per-country=3 --top-mirrors-number-to-retest={count} --max-jumps=10 artix | {bin} tee /etc/pacman.d/mirrorlist || exit 1; \
+      rate-mirrors --protocol=https --allow-root {artix_country_filter} --country-neighbors-per-country=3 --top-mirrors-number-to-retest={count} --max-jumps=10 artix | {bin} tee /etc/pacman.d/mirrorlist || exit 1; \
     fi; \
   else \
     (command -v reflector >/dev/null 2>&1 && {bin} reflector --verbose --protocol https --sort rate --latest 20 --download-timeout 6 --save /etc/pacman.d/mirrorlist) || echo 'reflector not found; skipping mirror update'; \
@@ -220,7 +225,7 @@ pub fn mirror_update_command(countries: &str, count: u16) -> Result<String, Stri
       fi; \
     fi; \
     {bin} cp /etc/pacman.d/mirrorlist /etc/pacman.d/mirrorlist.backup.$(date +%Y%m%d_%H%M%S) || exit 1; \
-    rate-mirrors --protocol=https --allow-root --entry-country={countries_q} --country-neighbors-per-country=3 --top-mirrors-number-to-retest={count} --max-jumps=10 artix | {bin} tee /etc/pacman.d/mirrorlist || exit 1; \
+    rate-mirrors --protocol=https --allow-root {artix_country_filter} --country-neighbors-per-country=3 --top-mirrors-number-to-retest={count} --max-jumps=10 artix | {bin} tee /etc/pacman.d/mirrorlist || exit 1; \
   else \
     (command -v reflector >/dev/null 2>&1 && {bin} reflector --verbose --country {countries_q} --protocol https --sort rate --latest 20 --download-timeout 6 --save /etc/pacman.d/mirrorlist) || echo 'reflector not found; skipping mirror update'; \
   fi)"
@@ -499,17 +504,17 @@ mod tests {
     }
 
     #[test]
-    /// What: Verify Artix regional invocation includes country validation and rate-mirrors with --entry-country.
+    /// What: 检查 Artix 地区镜像命令包含国家校验和筛选参数。
     ///
     /// Inputs:
-    /// - `countries`: `"Germany"` representing a single country selection.
-    /// - `count`: `5` top mirrors number for rate-mirrors.
+    /// - `countries`：选择单个国家的名称。
+    /// - `count`：`rate-mirrors` 要重新测试的镜像数量。
     ///
     /// Output:
-    /// - Command string includes Artix detection, country count validation, and rate-mirrors with --entry-country.
+    /// - 命令包含 Artix 检测、单国家校验及地区筛选参数。
     ///
     /// Details:
-    /// - Confirms the Artix clause validates single country and uses --entry-country parameter.
+    /// - Germany 保留现有 entry-country 参数；China 使用 ISO 国家代码筛选。
     fn mirror_update_artix_regional_includes_country_validation() {
         let cmd = mirror_update_command("Germany", 5).expect("mirror command");
         assert!(cmd.contains("grep -q 'Artix' /etc/os-release"));
@@ -517,6 +522,20 @@ mod tests {
         assert!(cmd.contains("Only one country is allowed"));
         assert!(cmd.contains("country_count=$(echo 'Germany'"));
         assert!(cmd.contains("--top-mirrors-number-to-retest=5"));
+    }
+
+    #[test]
+    /// What: Ensure the Artix China mirror command filters mirrors using China's ISO code.
+    ///
+    /// Inputs: China and a requested mirror count.
+    ///
+    /// Output: The generated command uses the `CN` country filter.
+    ///
+    /// Details: Avoids passing a country name to the rate-mirrors entry-country option.
+    fn mirror_update_artix_china_uses_iso_country_filter() {
+        let cmd = mirror_update_command("China", 5).expect("mirror command");
+        assert!(cmd.contains("--include-countries=CN"));
+        assert!(!cmd.contains("--entry-country='China'"));
     }
 
     #[test]

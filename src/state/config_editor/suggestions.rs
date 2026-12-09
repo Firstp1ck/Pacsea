@@ -80,6 +80,7 @@ const COUNTRIES: &[&str] = &[
     "Canada",
     "Australia",
     "Japan",
+    "China",
 ];
 
 impl SuggestionContext {
