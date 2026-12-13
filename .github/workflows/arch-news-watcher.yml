@@ -10,6 +10,10 @@ jobs:
   check-and-update:
     runs-on: ubuntu-latest
     environment: Gist
+    permissions:
+      contents: read
+    env:
+      GIST_FILENAME: "announcement.json"
 
     steps:
       - name: Fetch Arch Linux RSS
@@ -26,18 +30,16 @@ jobs:
           path: rss.hash
           key: arch-rss-${{ steps.rss.outputs.hash }}
 
-      - name: Parse RSS + build JSON + update Gist
+      - name: Parse RSS and build announcement
         if: steps.cache.outputs.cache-hit != 'true'
         env:
-          GH_TOKEN: ${{ secrets.GIST_TOKEN }}
-          GIST_ID: "d2e6016b8d7a90f813a582078208e9bd"
-          GIST_FILENAME: "announcement.json"   # ← set this to the actual filename in your Gist
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PACSEA_REPO: ${{ github.repository }}
         run: |
           pip install feedparser html2text -q
 
           python3 << 'EOF'
-          import feedparser, html2text, json, re, os, urllib.error, urllib.request
+          import feedparser, html2text, json, re, os, urllib.request
           from datetime import datetime
 
           def github_request(url, token):
@@ -51,35 +53,37 @@ jobs:
               )
 
           def github_json(url, token):
-              with urllib.request.urlopen(github_request(url, token)) as resp:
+              with urllib.request.urlopen(github_request(url, token), timeout=30) as resp:
                   return json.loads(resp.read())
+
+          def package_version(tag):
+              match = re.fullmatch(r"v?([0-9]+\.[0-9]+\.[0-9]+)", tag)
+              return match[1] if match else None
 
           def resolve_version_tag(repo, token):
               override = os.environ.get("PACSEA_VERSION", "").strip()
               if override:
-                  return override.lstrip("v")
+                  version = package_version(override)
+                  if not version:
+                      raise SystemExit("Set PACSEA_VERSION to a version such as v0.8.3.")
+                  return version
 
+              # Pacsea publishes prereleases, while /releases/latest can point to walkthroughs.
               base = f"https://api.github.com/repos/{repo}"
-              try:
-                  rel = github_json(f"{base}/releases/latest", token)
-                  return rel["tag_name"].lstrip("v")
-              except urllib.error.HTTPError as e:
-                  if e.code != 404:
-                      raise
-
               releases = github_json(f"{base}/releases?per_page=30", token)
               for rel in releases:
                   if rel.get("draft"):
                       continue
-                  return rel["tag_name"].lstrip("v")
+                  if version := package_version(rel["tag_name"]):
+                      return version
 
               tags = github_json(f"{base}/tags?per_page=30", token)
-              if not tags:
-                  raise SystemExit(
-                      f"No releases or tags for {repo}; "
-                      "publish a release/tag or set PACSEA_VERSION."
-                  )
-              return tags[0]["name"].lstrip("v")
+              for tag in tags:
+                  if version := package_version(tag["name"]):
+                      return version
+              raise SystemExit(
+                  f"No version found for {repo}. Publish a vX.Y.Z tag or set PACSEA_VERSION."
+              )
 
           # ── 1. Parse latest RSS entry ──────────────────────────────────────
           feed = feedparser.parse("current.xml")
@@ -129,7 +133,12 @@ jobs:
           print(f"✔ min_version: {min_ver}  (from release {version})")
           EOF
 
-          # ── 7. Push to Gist ───────────────────────────────────────────────
-          gh gist edit "$GIST_ID" "$GIST_FILENAME"
+      - name: Publish announcement to Gist
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GIST_TOKEN }}
+          GIST_ID: "d2e6016b8d7a90f813a582078208e9bd"
+        run: |
+          gh gist edit "$GIST_ID" --filename "$GIST_FILENAME" "$GIST_FILENAME"
           # `actions/cache` post-step only saves if this path exists; write after successful push.
           echo "${{ steps.rss.outputs.hash }}" > rss.hash
