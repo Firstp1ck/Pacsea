@@ -265,7 +265,7 @@ fn reflector_success_uses_count_and_countries() {
     let (code, out) = host.run("Germany, Japan", 7);
     assert_eq!(code, 0, "{out}");
     let calls = host.calls();
-    assert!(calls.contains("--country Germany, Japan"), "{calls}");
+    assert!(calls.contains("--country Germany,Japan"), "{calls}");
     assert!(calls.contains("--latest 7 "), "{calls}");
     assert!(host.mirrorlist().contains("reflector.example"));
 }

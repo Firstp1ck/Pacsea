@@ -124,7 +124,14 @@ fn build_mirror_script(bin: &str, countries: &str, count: u16, paths: &ScriptPat
     let worldwide = countries == WORLDWIDE;
     let os = shell_path(paths.os_release);
     let mirrorlist = shell_path(paths.mirrorlist);
-    let countries_q = shell_single_quote(countries);
+    // Reflector splits on commas without trimming. Keep spaces within country names.
+    let filter = countries
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(",");
+    let countries_q = shell_single_quote(&filter);
     let reflector_filter = (!worldwide).then_some(countries_q.as_str());
     let reflector = reflector_step(bin, reflector_filter, count, &mirrorlist);
     let manjaro = manjaro_step(bin, &countries_q, worldwide, count);

@@ -56,7 +56,7 @@ fn mirror_update_worldwide_includes_fasttrack_path() {
 /// - Reflector keeps receiving the names as stored in settings.
 fn mirror_update_regional_propagates_country_argument() {
     let bin = privilege_bin();
-    let cmd = mirror_update_command("Germany,France", 5).expect("mirror command");
+    let cmd = mirror_update_command("Germany, France", 5).expect("mirror command");
     assert!(cmd.contains("pacman-mirrors --method rank --country 'Germany,France'"));
     assert!(cmd.contains("grep -q 'EndeavourOS' /etc/os-release"));
     assert!(

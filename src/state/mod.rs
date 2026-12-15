@@ -6,6 +6,8 @@
 pub mod app_state;
 pub mod config_editor;
 pub mod main_vertical_pane;
+/// Mirror drafts for System Update.
+pub mod mirrors;
 pub mod modal;
 /// Cohesive persisted and in-memory state for optional Pi-backed AUR scanning.
 pub mod pi_scan;

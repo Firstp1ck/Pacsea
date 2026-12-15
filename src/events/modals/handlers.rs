@@ -217,12 +217,12 @@ pub(super) fn handle_system_update_modal(
         ref mut force_sync,
         ref mut do_aur,
         ref mut do_cache,
-        ref mut country_idx,
-        ref countries,
+        ref mut mirrors,
         ref mut mirror_count,
         ref mut cursor,
     } = modal
     {
+        let picking = mirrors.picker.is_some();
         let should_stop = super::system_update::handle_system_update(
             ke,
             app,
@@ -231,27 +231,15 @@ pub(super) fn handle_system_update_modal(
             force_sync,
             do_aur,
             do_cache,
-            country_idx,
-            countries,
+            mirrors,
             mirror_count,
             cursor,
         );
-        return restore::restore_if_not_closed_with_option_result(
-            app,
-            &ke,
-            should_stop,
-            Modal::SystemUpdate {
-                do_mirrors: *do_mirrors,
-                do_pacman: *do_pacman,
-                force_sync: *force_sync,
-                do_aur: *do_aur,
-                do_cache: *do_cache,
-                country_idx: *country_idx,
-                countries: countries.clone(),
-                mirror_count: *mirror_count,
-                cursor: *cursor,
-            },
-        );
+        if picking {
+            app.modal = modal;
+            return true;
+        }
+        return restore::restore_if_not_closed_with_option_result(app, &ke, should_stop, modal);
     }
     false
 }
@@ -438,6 +426,7 @@ pub(super) fn handle_confirm_aur_update_modal(
                         commands: vec![aur_command],
                         password,
                         dry_run,
+                        mirror_defaults: None,
                         continues_window: true,
                     });
                 } else {
@@ -1568,6 +1557,8 @@ pub(super) fn handle_password_prompt_modal(
                 }
                 crate::state::modal::PasswordPurpose::Update => {
                     app.pending_update_commands = None;
+                    app.pending_mirror_defaults = None;
+                    app.pending_aur_update_command = None;
                 }
                 crate::state::modal::PasswordPurpose::RestartServices => {
                     super::service_restart::return_to_summary(app);
@@ -1646,6 +1637,9 @@ pub(super) fn handle_password_prompt_modal(
                             app.pending_repositories_modal_resume = None;
                             app.pending_foreign_migrate_commands = None;
                             app.pending_foreign_migrate_summary = None;
+                            app.pending_update_commands = None;
+                            app.pending_mirror_defaults = None;
+                            app.pending_aur_update_command = None;
                             app.modal = crate::state::Modal::Alert {
                                 message: lockout_msg,
                             };
@@ -1817,6 +1811,7 @@ pub(super) fn handle_password_prompt_modal(
                         commands,
                         password,
                         dry_run: app.dry_run,
+                        mirror_defaults: app.pending_mirror_defaults.take(),
                         continues_window: false,
                     });
 
@@ -1852,6 +1847,7 @@ pub(super) fn handle_password_prompt_modal(
                         commands,
                         password,
                         dry_run: app.dry_run,
+                        mirror_defaults: None,
                         continues_window: false,
                     });
                     return true;
@@ -1891,6 +1887,7 @@ pub(super) fn handle_password_prompt_modal(
                         commands,
                         password,
                         dry_run: app.dry_run,
+                        mirror_defaults: None,
                         continues_window: false,
                     });
                     return true;

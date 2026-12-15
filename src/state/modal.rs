@@ -1053,10 +1053,8 @@ pub enum Modal {
         do_aur: bool,
         /// Whether to remove caches (pacman and AUR helper).
         do_cache: bool,
-        /// Index into `countries` for the reflector `--country` argument.
-        country_idx: usize,
-        /// Available countries to choose from for reflector.
-        countries: Vec<String>,
+        /// Session filter, opt-in persistence and picker draft.
+        mirrors: crate::state::mirrors::Mirrors,
         /// Requested mirror count to fetch/rank.
         mirror_count: u16,
         /// Cursor row in the dialog (0..=4)

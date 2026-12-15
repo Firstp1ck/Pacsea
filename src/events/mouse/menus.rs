@@ -488,38 +488,7 @@ pub(in crate::events) fn handle_news_age_toggle(app: &mut AppState) {
 /// Inputs:
 /// - `app`: Mutable application state
 fn handle_system_update_option(app: &mut AppState) {
-    let countries = vec![
-        "Worldwide".to_string(),
-        "Germany".to_string(),
-        "United States".to_string(),
-        "United Kingdom".to_string(),
-        "France".to_string(),
-        "Netherlands".to_string(),
-        "Sweden".to_string(),
-        "Canada".to_string(),
-        "Australia".to_string(),
-        "Japan".to_string(),
-    ];
-    let prefs = crate::theme::settings();
-    let initial_country_idx = {
-        let sel = prefs
-            .selected_countries
-            .split(',')
-            .next()
-            .map_or_else(|| "Worldwide".to_string(), |s| s.trim().to_string());
-        countries.iter().position(|c| c == &sel).unwrap_or(0)
-    };
-    app.modal = crate::state::Modal::SystemUpdate {
-        do_mirrors: false,
-        do_pacman: true,
-        force_sync: false,
-        do_aur: true,
-        do_cache: false,
-        country_idx: initial_country_idx,
-        countries,
-        mirror_count: prefs.mirror_count,
-        cursor: 0,
-    };
+    crate::events::global::handle_options_system_update(app);
 }
 
 /// What: Opens the read-only Repositories modal (`repos.conf` merged with `/etc/pacman.conf`).
