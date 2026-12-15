@@ -1,0 +1,16 @@
+Mirror countries in System Update
+Owner and integrator: parent Codex on feat/mirror-country-picker, based on dcccd424.
+When the update dialog opens on Germany, Japan it drops the second country and can save before authentication. A user must be able to edit or cancel an entire list and save both values only after successful mirror refresh.
+This is complex because UI, settings, authenticated execution and tool outcomes cross boundaries.
+Approved: searchable multi-select, custom entries preserved, explicit Worldwide row without a shortcut, popup-only text j/k, exact code priority, stable focus with no results. Enter toggles a search match, then applies in list mode. Arrows navigate. Opt in for persistent defaults, otherwise session only.
+Assumptions: retain CSV names and 1..200 count. Preserve update actions and dry-run. No dependency, remote PR, live system update, or unrelated keymap changes. No mirror latency browser.
+Wave 1, parallel isolated implementation, write boundaries and handoffs:
+A. Provider worker owns src/logic/distro.rs and its children. Use crate::logic::mirror_countries::COUNTRIES: &[(&str,&str)] (code, name), supplied by parent. Make commands report refresh failures accurately. Tests and handoff in handoffs/mirror-provider.txt.
+B. Execution worker owns src/app, src/install/executor.rs, src/theme and any needed src/install module exports. Add mirror_defaults: Option<(String,u16)> to ExecutorRequest::Update. Some only for opt-in when first command is mirror refresh. Save together after that command succeeds, independently of later commands. Do not change unrelated executor semantics. Parent owns all src/events constructors. Tests and handoff in handoffs/mirror-execution.txt.
+C. Parent owns UI, input, locales, state, catalog, entry points, auth wiring in src/events and cross-module tests. Each worker must keep its commits on the child branch. Parent integrates with cherry-pick and adapts callers. Follow AGENTS.md. No real privileged commands or credential handling changes.
+Wave 2: verify each handoff and diff, integrate, run cargo fmt --all, cargo clippy --all-targets --all-features -- -D warnings, cargo check and cargo test -- --test-threads=1. Verify narrow and wide rendering, mouse, empty filtered search, custom entries and failed/dry-run persistence.
+Wave 3: fresh independent read-only implementation reviews including persistence and dry-run, review findings, recheck any fixes. Commit scope only. Rollback by reverting feature commits in reverse order. No schema migration.
+Risks: host Windows lacks Arch tools. Exercise Unix behavior with non-mutating fakes and report verification limits. Tool capabilities vary by provider.
+Report: ../../reports/mirror-picker-181/implementation.html
+Progress: design council reviewed prototype. Execution pending.
+## Problems
