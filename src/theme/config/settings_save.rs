@@ -306,6 +306,93 @@ pub fn save_mirror_count(value: u16) {
     save_string_key("mirror_count", &value.to_string());
 }
 
+/// Accepted spellings of the mirror-country setting besides `selected_countries`.
+const SELECTED_COUNTRIES_ALIASES: &[&str] = &["countries", "country"];
+/// Accepted spellings of the mirror-count setting besides `mirror_count`.
+const MIRROR_COUNT_ALIASES: &[&str] = &["mirrors"];
+/// Largest mirror count the settings normalizer keeps.
+const MAX_MIRROR_COUNT: u16 = 200;
+
+/// What: Normalize and validate a mirror-country list before it is persisted.
+///
+/// Inputs:
+/// - `countries`: Comma-separated country names (known names, custom entries or `Worldwide`).
+///
+/// Output:
+/// - `Ok("A, B")` in the same form the settings normalizer produces, or an actionable error.
+///
+/// Details:
+/// - Names are not checked against any catalog, so custom countries survive unchanged.
+/// - Control characters, `#` and `//` are rejected: the settings parser would treat the
+///   latter as an inline comment and silently drop part of the list.
+fn normalize_mirror_countries(countries: &str) -> Result<String, String> {
+    if countries.chars().any(char::is_control)
+        || countries.contains('#')
+        || countries.contains("//")
+    {
+        return Err(
+            "the country list contains a line break, '#' or '//', which settings.conf cannot store"
+                .to_string(),
+        );
+    }
+    let joined = countries
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if joined.is_empty() {
+        return Err("the country list is empty".to_string());
+    }
+    Ok(joined)
+}
+
+/// What: Persist the mirror countries and mirror count together in one atomic write.
+///
+/// Inputs:
+/// - `countries`: Comma-separated country list used by the successful mirror refresh.
+/// - `count`: Mirror count used by that refresh (1..=200).
+///
+/// Output:
+/// - `Ok(normalized_countries)` once both values are on disk, or an actionable error naming
+///   what failed; on error neither value was changed.
+///
+/// Details:
+/// - Both keys commit through one same-directory atomic rename, so the file never holds a new
+///   country list with an old count or the reverse.
+/// - Existing alias lines (`countries`, `country`, `mirrors`) keep their spelling and inline
+///   comments; other comments and keys are untouched.
+///
+/// # Errors
+/// - Returns `Err` for an empty or unstorable country list, a count outside 1..=200, a
+///   concurrent edit of `settings.conf`, or any read/write failure.
+pub fn save_mirror_defaults(countries: &str, count: u16) -> Result<String, String> {
+    if !(1..=MAX_MIRROR_COUNT).contains(&count) {
+        return Err(format!(
+            "mirror count {count} must be between 1 and {MAX_MIRROR_COUNT}"
+        ));
+    }
+    let countries = normalize_mirror_countries(countries)?;
+    let count_text = count.to_string();
+    crate::theme::config::patch::patch_settings_keys_atomic_preserving_aliases(
+        &[
+            crate::theme::config::patch::AliasedSettingsPatch {
+                key: "selected_countries",
+                aliases: SELECTED_COUNTRIES_ALIASES,
+                value: &countries,
+            },
+            crate::theme::config::patch::AliasedSettingsPatch {
+                key: "mirror_count",
+                aliases: MIRROR_COUNT_ALIASES,
+                value: &count_text,
+            },
+        ],
+        false,
+    )
+    .map(|_| countries)
+    .map_err(|error| error.to_string())
+}
+
 /// Persist start mode (package/news).
 pub fn save_app_start_mode(start_in_news: bool) {
     let v = if start_in_news { "news" } else { "package" };

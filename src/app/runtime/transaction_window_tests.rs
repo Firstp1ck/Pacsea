@@ -99,6 +99,7 @@ fn update_request(command: &str, continues_window: bool) -> ExecutorRequest {
         password: None,
         dry_run: false,
         continues_window,
+        mirror_defaults: None,
     }
 }
 
