@@ -769,6 +769,57 @@ zh-CN:
       toggle: 切换
       insert: 插入
       page: 翻页
+    aur_vote:
+      status:
+        loading: "加载中…"
+        voted: "已投票"
+        not_voted: "未投票"
+        error: "错误（{}）"
+      results_status:
+        loading: "[投票：加载中]"
+        voted: "[投票：已投票]"
+        not_voted: "[投票：未投票]"
+        error: "[投票：错误]"
+      not_available: "AUR 投票仅适用于 AUR 软件包。"
+      disabled: "AUR 投票已禁用。请在 settings.conf 中启用 aur_vote_enabled。"
+      request_queued: "已有一个 AUR 投票请求正在排队。"
+      confirmation_open: "已有一个 AUR 投票确认窗口打开。"
+      dry_run_notice: "演练模式已启用：不会执行任何远程修改。"
+      ssh_notice: "此操作将通过 SSH 联系 aur.archlinux.org。"
+      key_hint: "按 Enter 继续，Esc/q 取消。"
+      confirm_vote: "确认为“{}”投 AUR 票？"
+      confirm_unvote: "确认取消对“{}”的 AUR 投票？"
+      cancelled_vote: "已取消对“{}”的投票请求。"
+      cancelled_unvote: "已取消对“{}”的取消投票请求。"
+      queued_vote: "已将“{}”的投票请求加入队列。"
+      queued_unvote: "已将“{}”的取消投票请求加入队列。"
+      outcome_voted: "已为“{}”投票"
+      outcome_unvoted: "已取消对“{}”的投票"
+      dry_run_vote: "[演练] 将为“{}”投票"
+      dry_run_unvote: "[演练] 将取消对“{}”的投票"
+      already_voted: "已经为“{}”投过票。已同步本地投票状态。"
+      not_voted_synced: "“{}”没有投票记录。已同步本地投票状态。"
+      failed: "AUR 投票失败：{}\n\n下一步：{}"
+      errors:
+        already_voted: "你已经为“{}”投过票"
+        not_voted: "你尚未为“{}”投票"
+        not_found: "在 AUR 上未找到软件包基础名“{}”"
+        auth_failed: "SSH 认证失败。请确保你的 SSH 密钥已上传到 AUR 账户 https://aur.archlinux.org/account（{}）"
+        maintenance: "AUR 正在维护。请稍后重试"
+        banned: "你的 IP 的 SSH 接口已被禁用。请联系 AUR 支持"
+        timeout: "连接 aur.archlinux.org 超时。请检查网络（{}）"
+        network: "无法连接到 aur.archlinux.org。请检查网络连接（{}）"
+        ssh_not_found: "未找到 SSH 程序“{}”。请安装 openssh 或在设置中配置 aur_vote_ssh_command"
+        unexpected: "AUR 投票意外失败：{}"
+      guidance:
+        opposite_action: "请使用相反操作，或保持不变。"
+        not_found: "请确认所选软件包基础名。"
+        auth_failed: "请将 SSH 公钥上传到 https://aur.archlinux.org/account 后重试。"
+        maintenance: "请等待 AUR 维护结束后再重试。"
+        banned: "你的 IP 已被 SSH 接口屏蔽。请联系 AUR 支持。"
+        network: "请检查网络连接和 SSH 可达性。"
+        ssh_not_found: "请安装 openssh 或在 settings.conf 中配置 aur_vote_ssh_command。"
+        unexpected: "请重试一次；若问题仍然存在，请检查日志。"
     details:
       fields:
         repository: 仓库
@@ -1255,7 +1306,7 @@ zh-CN:
             summary: 已加入队列的安装/卸载/降级行的视觉样式。
           locale:
             label: 区域设置
-            summary: 自动从系统检测，或选择 en-US、de-DE 或 hu-HU。需要重启。
+            summary: 自动从系统检测，或选择 en-US、de-DE、hu-HU 或 zh-CN。需要重启。
           updates_refresh_interval:
             label: 更新刷新间隔（秒）
             summary: 后台 pacman/AUR 更新检查之间的秒数。

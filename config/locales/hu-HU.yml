@@ -777,6 +777,57 @@ hu-HU:
       insert: "beszúrás"
       page: "lapozás"
 
+    aur_vote:
+      status:
+        loading: "Loading..." # TODO: translate to Hungarian
+        voted: "Voted" # TODO: translate to Hungarian
+        not_voted: "Not voted" # TODO: translate to Hungarian
+        error: "Error ({})" # TODO: translate to Hungarian
+      results_status:
+        loading: "[Vote: loading]" # TODO: translate to Hungarian
+        voted: "[Vote: voted]" # TODO: translate to Hungarian
+        not_voted: "[Vote: not voted]" # TODO: translate to Hungarian
+        error: "[Vote: error]" # TODO: translate to Hungarian
+      not_available: "AUR vote is only available for AUR packages." # TODO: translate to Hungarian
+      disabled: "AUR voting is disabled. Enable aur_vote_enabled in settings.conf." # TODO: translate to Hungarian
+      request_queued: "An AUR vote request is already queued." # TODO: translate to Hungarian
+      confirmation_open: "An AUR vote confirmation is already open." # TODO: translate to Hungarian
+      dry_run_notice: "Dry-run enabled: no remote mutation will be performed." # TODO: translate to Hungarian
+      ssh_notice: "This action will contact aur.archlinux.org over SSH." # TODO: translate to Hungarian
+      key_hint: "Press Enter to continue, Esc/q to cancel." # TODO: translate to Hungarian
+      confirm_vote: "Confirm AUR vote for '{}'?" # TODO: translate to Hungarian
+      confirm_unvote: "Confirm AUR unvote for '{}'?" # TODO: translate to Hungarian
+      cancelled_vote: "Cancelled AUR vote request for '{}'." # TODO: translate to Hungarian
+      cancelled_unvote: "Cancelled AUR unvote request for '{}'." # TODO: translate to Hungarian
+      queued_vote: "Queued AUR vote request for '{}'." # TODO: translate to Hungarian
+      queued_unvote: "Queued AUR unvote request for '{}'." # TODO: translate to Hungarian
+      outcome_voted: "Voted for '{}'" # TODO: translate to Hungarian
+      outcome_unvoted: "Removed vote for '{}'" # TODO: translate to Hungarian
+      dry_run_vote: "[dry-run] Would vote for '{}'" # TODO: translate to Hungarian
+      dry_run_unvote: "[dry-run] Would remove vote for '{}'" # TODO: translate to Hungarian
+      already_voted: "Already voted for '{}'. Local vote state synced." # TODO: translate to Hungarian
+      not_voted_synced: "No vote exists for '{}'. Local vote state synced." # TODO: translate to Hungarian
+      failed: "AUR vote failed: {}\n\nNext step: {}" # TODO: translate to Hungarian
+      errors:
+        already_voted: "You have already voted for '{}'" # TODO: translate to Hungarian
+        not_voted: "You haven't voted for '{}'" # TODO: translate to Hungarian
+        not_found: "Package base '{}' not found on AUR" # TODO: translate to Hungarian
+        auth_failed: "SSH auth failed. Ensure your SSH key is uploaded to your AUR account at https://aur.archlinux.org/account ({})" # TODO: translate to Hungarian
+        maintenance: "AUR is under maintenance. Try again later" # TODO: translate to Hungarian
+        banned: "SSH interface disabled for your IP. Contact AUR support" # TODO: translate to Hungarian
+        timeout: "Connection to aur.archlinux.org timed out. Check network ({})" # TODO: translate to Hungarian
+        network: "Could not connect to aur.archlinux.org. Check connectivity ({})" # TODO: translate to Hungarian
+        ssh_not_found: "SSH binary '{}' not found. Install openssh or configure aur_vote_ssh_command in settings" # TODO: translate to Hungarian
+        unexpected: "AUR vote failed unexpectedly: {}" # TODO: translate to Hungarian
+      guidance:
+        opposite_action: "Use the opposite action or leave as-is." # TODO: translate to Hungarian
+        not_found: "Verify the selected package base name." # TODO: translate to Hungarian
+        auth_failed: "Upload your SSH public key to https://aur.archlinux.org/account and retry." # TODO: translate to Hungarian
+        maintenance: "Wait for AUR maintenance to end and retry later." # TODO: translate to Hungarian
+        banned: "Your IP is blocked from the SSH interface. Contact AUR support." # TODO: translate to Hungarian
+        network: "Check network connectivity and SSH reachability." # TODO: translate to Hungarian
+        ssh_not_found: "Install openssh or configure aur_vote_ssh_command in settings.conf." # TODO: translate to Hungarian
+        unexpected: "Retry once, then inspect logs if the issue persists." # TODO: translate to Hungarian
     details:
       fields:
         repository: "Tároló"
@@ -810,7 +861,7 @@ hu-HU:
       loading_comments: "Megjegyzések betöltése…"
       no_comments: "Még nincsenek megjegyzések"
       comments_error: "Nem sikerült betölteni a megjegyzéseket"
-      aur_vote_state: "AUR szavazás állapota"
+      aur_vote_state: "AUR vote state" # TODO: translate to Hungarian
       footer:
         search_hint: "Keresés (Enter: következő, Esc: megszakítás)"
         confirm_installation: "Csomagtelepítés megerősítése"
@@ -1268,7 +1319,7 @@ hu-HU:
             summary: "SSH binary used for AUR voting (default: ssh)." # TODO: translate to Hungarian
           locale:
             label: "Locale" # TODO: translate to Hungarian
-            summary: "Auto-detect from the system, or choose en-US, de-DE, or hu-HU. Requires restart." # TODO: translate to Hungarian
+            summary: "Auto-detect from the system, or choose en-US, de-DE, hu-HU, or zh-CN. Requires restart." # TODO: translate to Hungarian
           pi_scan_background_starts_per_hour:
             label: "Pi Scan: háttérindítás/óra"
             summary: "Gördülő felügyelet nélküli indítási keret; a 0 jelentése Korlátlan."
@@ -1612,8 +1663,8 @@ hu-HU:
         keys: "[u/Enter] Full system update (recommended)   [r] Retry with -Sy   [Esc] Cancel"
         scroll_hint: "[j/k/↑/↓] Scroll the explanation"
       confirm_aur_vote:
-        title_vote: "AUR szavazás megerősítése"
-        title_unvote: "AUR szavazás visszavonásának megerősítése"
+        title_vote: "Confirm AUR Vote" # TODO: translate to Hungarian
+        title_unvote: "Confirm AUR Unvote" # TODO: translate to Hungarian
       confirm_aur_update:
         title: "  - Folytatja az AUR-frissítést? "
         pacman_failed: "Nem sikerült frissíteni a csomagokat a pacman paranccsal (kilépési kód: {})."
@@ -1743,7 +1794,7 @@ hu-HU:
           config_lists_menu: "  Konfigurációk/Listák menü"
           options_menu: "  Beállítások menü"
           panels_menu: "  Panelek menü"
-          aur_vote_toggle: "AUR szavazás váltása a kiválasztott csomagnál"
+          aur_vote_toggle: "Toggle AUR vote for selected package" # TODO: translate to Hungarian
         normal_mode:
           label: "Normál mód:"
           insert_mode: " Beszúrásos mód: "

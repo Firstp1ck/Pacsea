@@ -42,6 +42,7 @@ fallbacks:
   hu: hu-HU
   zh: zh-CN
   zh-Hans: zh-CN
+  zh-Hans-CN: zh-CN
   # detection.rs 将 script 段解析为全大写（如 zh_Hans_CN.UTF-8 -> zh-CN-HANS），
   # resolver 大小写敏感，因此必须同时提供大写形式的映射
   zh-HANS: zh-CN

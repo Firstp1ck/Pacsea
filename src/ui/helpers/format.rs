@@ -27,11 +27,17 @@ fn selected_aur_vote_state_text(app: &AppState) -> Option<String> {
     }
     let pkgbase = &selected.name;
     Some(match app.aur_vote_state_by_pkgbase.get(pkgbase) {
-        Some(crate::state::app_state::AurVoteStateUi::Loading) => "Loading...".to_string(),
-        Some(crate::state::app_state::AurVoteStateUi::Voted) => "Voted".to_string(),
-        Some(crate::state::app_state::AurVoteStateUi::NotVoted) => "Not voted".to_string(),
+        Some(crate::state::app_state::AurVoteStateUi::Loading) => {
+            i18n::t(app, "app.aur_vote.status.loading")
+        }
+        Some(crate::state::app_state::AurVoteStateUi::Voted) => {
+            i18n::t(app, "app.aur_vote.status.voted")
+        }
+        Some(crate::state::app_state::AurVoteStateUi::NotVoted) => {
+            i18n::t(app, "app.aur_vote.status.not_voted")
+        }
         Some(crate::state::app_state::AurVoteStateUi::Error(message)) => {
-            format!("Error ({message})")
+            i18n::t_fmt1(app, "app.aur_vote.status.error", message)
         }
         _ => return None,
     })
