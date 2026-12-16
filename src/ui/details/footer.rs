@@ -398,7 +398,10 @@ fn build_search_section(
     }
     spans.extend([
         Span::styled("[Ctrl+E]", key_style),
-        Span::raw(" Toggle AUR vote for selected package"),
+        Span::raw(format!(
+            " {}",
+            i18n::t(app, "app.modals.help.key_labels.aur_vote_toggle")
+        )),
         Span::styled(ENTRY_SEPARATOR, sep_style),
     ]);
 

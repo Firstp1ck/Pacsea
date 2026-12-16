@@ -774,6 +774,57 @@ en-US:
       insert: "insert"
       page: "page"
 
+    aur_vote:
+      status:
+        loading: "Loading..."
+        voted: "Voted"
+        not_voted: "Not voted"
+        error: "Error ({})"
+      results_status:
+        loading: "[Vote: loading]"
+        voted: "[Vote: voted]"
+        not_voted: "[Vote: not voted]"
+        error: "[Vote: error]"
+      not_available: "AUR vote is only available for AUR packages."
+      disabled: "AUR voting is disabled. Enable aur_vote_enabled in settings.conf."
+      request_queued: "An AUR vote request is already queued."
+      confirmation_open: "An AUR vote confirmation is already open."
+      dry_run_notice: "Dry-run enabled: no remote mutation will be performed."
+      ssh_notice: "This action will contact aur.archlinux.org over SSH."
+      key_hint: "Press Enter to continue, Esc/q to cancel."
+      confirm_vote: "Confirm AUR vote for '{}'?"
+      confirm_unvote: "Confirm AUR unvote for '{}'?"
+      cancelled_vote: "Cancelled AUR vote request for '{}'."
+      cancelled_unvote: "Cancelled AUR unvote request for '{}'."
+      queued_vote: "Queued AUR vote request for '{}'."
+      queued_unvote: "Queued AUR unvote request for '{}'."
+      outcome_voted: "Voted for '{}'"
+      outcome_unvoted: "Removed vote for '{}'"
+      dry_run_vote: "[dry-run] Would vote for '{}'"
+      dry_run_unvote: "[dry-run] Would remove vote for '{}'"
+      already_voted: "Already voted for '{}'. Local vote state synced."
+      not_voted_synced: "No vote exists for '{}'. Local vote state synced."
+      failed: "AUR vote failed: {}\n\nNext step: {}"
+      errors:
+        already_voted: "You have already voted for '{}'"
+        not_voted: "You haven't voted for '{}'"
+        not_found: "Package base '{}' not found on AUR"
+        auth_failed: "SSH auth failed. Ensure your SSH key is uploaded to your AUR account at https://aur.archlinux.org/account ({})"
+        maintenance: "AUR is under maintenance. Try again later"
+        banned: "SSH interface disabled for your IP. Contact AUR support"
+        timeout: "Connection to aur.archlinux.org timed out. Check network ({})"
+        network: "Could not connect to aur.archlinux.org. Check connectivity ({})"
+        ssh_not_found: "SSH binary '{}' not found. Install openssh or configure aur_vote_ssh_command in settings"
+        unexpected: "AUR vote failed unexpectedly: {}"
+      guidance:
+        opposite_action: "Use the opposite action or leave as-is."
+        not_found: "Verify the selected package base name."
+        auth_failed: "Upload your SSH public key to https://aur.archlinux.org/account and retry."
+        maintenance: "Wait for AUR maintenance to end and retry later."
+        banned: "Your IP is blocked from the SSH interface. Contact AUR support."
+        network: "Check network connectivity and SSH reachability."
+        ssh_not_found: "Install openssh or configure aur_vote_ssh_command in settings.conf."
+        unexpected: "Retry once, then inspect logs if the issue persists."
     details:
       fields:
         repository: "Repository"
@@ -807,6 +858,7 @@ en-US:
       loading_comments: "Loading comments…"
       no_comments: "No comments yet"
       comments_error: "Failed to fetch comments"
+      aur_vote_state: "AUR vote state"
       footer:
         search_hint: "Search (Enter next, Esc cancel)"
         confirm_installation: "Confirm package Installation"
@@ -1261,7 +1313,7 @@ en-US:
             summary: "Visual style for queued install/remove/downgrade rows."
           locale:
             label: "Locale"
-            summary: "Auto-detect from the system, or choose en-US, de-DE, or hu-HU. Requires restart."
+            summary: "Auto-detect from the system, or choose en-US, de-DE, hu-HU, or zh-CN. Requires restart."
           updates_refresh_interval:
             label: "Updates refresh interval (s)"
             summary: "Seconds between background pacman/AUR update checks."
@@ -1472,6 +1524,7 @@ en-US:
             "en-US": "English (United States)"
             "de-DE": "German (Germany)"
             "hu-HU": "Hungarian (Hungary)"
+            "zh-CN": "Simplified Chinese (China)"
           pi_scan_thinking:
             "off": "No extended thinking; fastest and cheapest"
             minimal: "Minimal thinking"
@@ -1606,6 +1659,9 @@ en-US:
         partial_upgrade_warning: "Warning: -Sy without upgrading the rest of the system is a partial upgrade. Arch Linux does not support it and it can break your system. Recommended: run a full system update (-Syu) first, then install again."
         keys: "[u/Enter] Full system update (recommended)   [r] Retry with -Sy   [Esc] Cancel"
         scroll_hint: "[j/k/↑/↓] Scroll the explanation"
+      confirm_aur_vote:
+        title_vote: "Confirm AUR Vote"
+        title_unvote: "Confirm AUR Unvote"
       confirm_aur_update:
         title: " Continue AUR Update? "
         pacman_failed: "Pacman update failed (exit code: {})."
@@ -1735,6 +1791,7 @@ en-US:
           config_lists_menu: "  Config/Lists menu"
           options_menu: "  Options menu"
           panels_menu: "  Panels menu"
+          aur_vote_toggle: "Toggle AUR vote for selected package"
         normal_mode:
           label: "Normal Mode:"
           insert_mode: " Insert Mode: "

@@ -679,8 +679,11 @@ pub(super) fn handle_confirm_aur_vote_modal(
             KeyCode::Esc | KeyCode::Char('q' | 'Q' | 'n' | 'N') => {
                 app.pending_aur_vote_intent = None;
                 app.modal = crate::state::Modal::None;
-                app.toast_message =
-                    Some(format!("Cancelled AUR {action} request for '{pkgbase}'."));
+                let key = match action {
+                    crate::sources::VoteAction::Vote => "app.aur_vote.cancelled_vote",
+                    crate::sources::VoteAction::Unvote => "app.aur_vote.cancelled_unvote",
+                };
+                app.toast_message = Some(crate::i18n::t_fmt1(app, key, pkgbase));
                 app.toast_expires_at =
                     Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
                 return true;
@@ -688,13 +691,11 @@ pub(super) fn handle_confirm_aur_vote_modal(
             KeyCode::Enter | KeyCode::Char('\n' | '\r' | 'y' | 'Y') => {
                 app.pending_aur_vote_intent = None;
                 app.pending_aur_vote_request = Some((pkgbase.clone(), *action));
-                let action_label = match action {
-                    crate::sources::VoteAction::Vote => "vote",
-                    crate::sources::VoteAction::Unvote => "unvote",
+                let key = match action {
+                    crate::sources::VoteAction::Vote => "app.aur_vote.queued_vote",
+                    crate::sources::VoteAction::Unvote => "app.aur_vote.queued_unvote",
                 };
-                app.toast_message = Some(format!(
-                    "Queued AUR {action_label} request for '{pkgbase}'."
-                ));
+                app.toast_message = Some(crate::i18n::t_fmt1(app, key, pkgbase));
                 app.toast_expires_at =
                     Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
                 app.modal = crate::state::Modal::None;
