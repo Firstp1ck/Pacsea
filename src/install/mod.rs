@@ -94,7 +94,7 @@ pub use executor::{
     ExecutorOutput, ExecutorRequest, TransactionStart, build_downgrade_command_for_executor,
     build_install_command_for_executor, build_remove_command_for_executor,
     build_service_restart_command, build_service_restart_command_for_executor,
-    build_update_command_for_executor,
+    build_update_command_for_executor, build_update_command_with_checkpoint, join_update_commands,
 };
 pub use shell::{
     spawn_shell_commands_in_terminal, take_no_terminal_notice, terminal_emulator_available,

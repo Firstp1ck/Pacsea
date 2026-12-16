@@ -290,7 +290,7 @@ fn commit_settings_snapshot(
     let current = read_optional_snapshot(path)?;
     if current.as_deref() != expected {
         return Err(ConfigWriteError::Invalid(
-            "settings changed while applying the budget transaction; retry the adjustment"
+            "settings.conf changed on disk while this transaction was applied; nothing was written, retry the change"
                 .to_string(),
         ));
     }
@@ -648,28 +648,196 @@ pub fn patch_settings_keys_atomic(
     }
     let path = resolve_path(ConfigFile::Settings);
     let snapshot = read_optional_snapshot(&path)?;
-    let mut lines: Vec<String> = snapshot.as_deref().map_or_else(
-        || {
-            ConfigFile::Settings
-                .skeleton()
-                .lines()
-                .map(ToString::to_string)
-                .collect()
-        },
-        |content| {
-            if content.is_empty() {
-                ConfigFile::Settings
-                    .skeleton()
-                    .lines()
-                    .map(ToString::to_string)
-                    .collect()
-            } else {
-                content.lines().map(ToString::to_string).collect()
-            }
-        },
-    );
+    let mut lines = settings_lines_from_snapshot(snapshot.as_deref());
     for patch in patches {
         if !replace_in_place(&mut lines, patch.key, &[], patch.value) {
+            lines.push(format!("{} = {}", patch.key, patch.value));
+        }
+    }
+    let first = patches.first().ok_or_else(|| {
+        ConfigWriteError::Invalid("settings transaction unexpectedly became empty".to_string())
+    })?;
+    let content = lines_to_content(&lines, first.key, first.value);
+    if snapshot.as_deref() == Some(content.as_str()) {
+        return Ok(PatchOutcome::NoChange { path });
+    }
+    if dry_run {
+        return Ok(PatchOutcome::DryRun {
+            path,
+            proposed: content,
+        });
+    }
+    commit_settings_snapshot(&path, snapshot.as_deref(), &content)?;
+    Ok(PatchOutcome::Written { path })
+}
+
+/// What: Turn a settings-file snapshot into editable lines.
+///
+/// Inputs:
+/// - `snapshot`: Exact file content, or `None` when the file does not exist.
+///
+/// Output:
+/// - The file's lines, or the settings skeleton when the file is missing or empty.
+///
+/// Details:
+/// - Shared by the atomic settings transactions so both seed missing files identically.
+fn settings_lines_from_snapshot(snapshot: Option<&str>) -> Vec<String> {
+    match snapshot {
+        Some(content) if !content.is_empty() => content.lines().map(ToString::to_string).collect(),
+        _ => ConfigFile::Settings
+            .skeleton()
+            .lines()
+            .map(ToString::to_string)
+            .collect(),
+    }
+}
+
+/// One key/value entry, plus the alias spellings it also owns, in an alias-preserving
+/// settings transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AliasedSettingsPatch<'a> {
+    /// Canonical key, written only when no line for the key or an alias exists yet.
+    pub key: &'a str,
+    /// Accepted alternate spellings whose existing lines are updated in place.
+    pub aliases: &'a [&'a str],
+    /// Fully formatted single-line value written after `=`.
+    pub value: &'a str,
+}
+
+/// What: Return the inline comment that follows a settings value, if any.
+///
+/// Inputs:
+/// - `raw_value`: Text after the first `=` of a settings line.
+///
+/// Output:
+/// - `" # comment"` (with one leading space) or an empty string.
+///
+/// Details:
+/// - Uses the same comment rules as the settings parser, so whatever the parser ignores
+///   as a comment is kept and whatever it reads as the value is replaced.
+fn inline_comment_suffix(raw_value: &str) -> String {
+    let raw = raw_value.trim();
+    let kept = crate::theme::parsing::strip_inline_comment(raw);
+    let rest = raw.get(kept.len()..).unwrap_or("").trim_start();
+    if rest.is_empty() {
+        String::new()
+    } else {
+        format!(" {rest}")
+    }
+}
+
+/// What: Rewrite the value of every line whose key matches, keeping each line's own spelling.
+///
+/// Inputs:
+/// - `lines`: Mutable settings lines.
+/// - `key_norms`: Normalized canonical key plus aliases.
+/// - `value`: New value.
+///
+/// Output:
+/// - `true` when at least one line was rewritten.
+///
+/// Details:
+/// - Indentation, the key spelling (alias or canonical) and inline comments survive; only
+///   the value changes. Every matching line is updated because the parser lets the last one
+///   win, so a stale duplicate would otherwise override the new value.
+fn replace_values_preserving_keys(lines: &mut [String], key_norms: &[String], value: &str) -> bool {
+    let mut replaced = false;
+    for line in lines.iter_mut() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
+            continue;
+        }
+        let Some(eq) = line.find('=') else {
+            continue;
+        };
+        let (lhs, rhs) = line.split_at(eq);
+        if !key_norms.contains(&normalize_key(lhs)) {
+            continue;
+        }
+        let comment = inline_comment_suffix(rhs.get(1..).unwrap_or(""));
+        *line = format!("{} = {value}{comment}", lhs.trim_end());
+        replaced = true;
+    }
+    replaced
+}
+
+/// What: Validate an alias-preserving transaction before any file access.
+///
+/// Inputs:
+/// - `patches`: Requested entries.
+///
+/// Output:
+/// - Normalized key/alias lists in request order, or `ConfigWriteError::Invalid`.
+///
+/// Details:
+/// - Keys and aliases must be non-empty and unique across the whole transaction, and values
+///   must stay on one line so a value can never inject another settings key.
+fn validate_aliased_patches(
+    patches: &[AliasedSettingsPatch<'_>],
+) -> Result<Vec<Vec<String>>, ConfigWriteError> {
+    if patches.is_empty() {
+        return Err(ConfigWriteError::Invalid(
+            "settings transaction must contain at least one key".to_string(),
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::with_capacity(patches.len());
+    for patch in patches {
+        if patch.value.contains(['\n', '\r']) {
+            return Err(ConfigWriteError::Invalid(format!(
+                "value for {} must be a single line",
+                patch.key
+            )));
+        }
+        let mut norms = Vec::with_capacity(patch.aliases.len() + 1);
+        for name in std::iter::once(&patch.key).chain(patch.aliases.iter()) {
+            let norm = normalize_key(name);
+            if norm.is_empty() {
+                return Err(ConfigWriteError::Invalid(
+                    "settings transaction key must not be empty".to_string(),
+                ));
+            }
+            if !seen.insert(norm.clone()) {
+                return Err(ConfigWriteError::Invalid(format!(
+                    "settings transaction repeats key {name}"
+                )));
+            }
+            norms.push(norm);
+        }
+        out.push(norms);
+    }
+    Ok(out)
+}
+
+/// What: Apply several settings values in one atomic replacement, updating alias lines in place.
+///
+/// Inputs:
+/// - `patches`: Entries that must commit together, each with its accepted aliases.
+/// - `dry_run`: Whether to return proposed content without touching disk.
+///
+/// Output:
+/// - One outcome for the complete transaction.
+///
+/// Details:
+/// - Unlike [`patch_settings_keys_atomic`], an existing alias line keeps its alias spelling and
+///   inline comment; only its value changes. A key with no line at all is appended in its
+///   canonical form. Comments, unrelated keys and line order remain.
+/// - The write is skipped when the file changed on disk after it was read, so a concurrent edit
+///   is never overwritten.
+///
+/// # Errors
+/// - `ConfigWriteError::Invalid` for empty/duplicate keys or multi-line values, or when the
+///   file changed during the transaction; `ConfigWriteError::Io` for read or write failures.
+pub fn patch_settings_keys_atomic_preserving_aliases(
+    patches: &[AliasedSettingsPatch<'_>],
+    dry_run: bool,
+) -> Result<PatchOutcome, ConfigWriteError> {
+    let key_norms = validate_aliased_patches(patches)?;
+    let path = resolve_path(ConfigFile::Settings);
+    let snapshot = read_optional_snapshot(&path)?;
+    let mut lines = settings_lines_from_snapshot(snapshot.as_deref());
+    for (patch, norms) in patches.iter().zip(&key_norms) {
+        if !replace_values_preserving_keys(&mut lines, norms, patch.value) {
             lines.push(format!("{} = {}", patch.key, patch.value));
         }
     }
@@ -1114,6 +1282,178 @@ mod tests {
             0o600,
             "atomic write should leave file mode 0o600"
         );
+        drop(env);
+    }
+
+    #[test]
+    /// What: Mirror defaults keep alias spellings, inline comments, order and custom names.
+    ///
+    /// Inputs:
+    /// - `settings.conf` using the `countries` and `mirrors` aliases with comments.
+    ///
+    /// Output:
+    /// - Only the two values change; nothing is appended.
+    ///
+    /// Details:
+    /// - `Atlantis` is not a real country and must survive unchanged.
+    fn mirror_defaults_preserve_aliases_and_comments() {
+        let _g = crate::theme::test_mutex().lock().expect("mutex");
+        let env = EnvGuard::new("mirror_alias");
+        let path = env.cfg_dir.join("settings.conf");
+        fs::write(
+            &path,
+            "# Mirrors\n  countries = Germany # home\nmirrors = 20\nother = x\n",
+        )
+        .expect("write");
+
+        let stored = crate::theme::save_mirror_defaults("Germany,Japan , Atlantis", 30)
+            .expect("save mirror defaults");
+
+        assert_eq!(stored, "Germany, Japan, Atlantis");
+        assert_eq!(
+            fs::read_to_string(&path).expect("read"),
+            "# Mirrors\n  countries = Germany, Japan, Atlantis # home\nmirrors = 30\nother = x\n"
+        );
+        drop(env);
+    }
+
+    #[test]
+    /// What: Every line for a key is updated, so a stale duplicate cannot win on reload.
+    ///
+    /// Inputs:
+    /// - Both `selected_countries` and the `country` alias present; `mirror_count` missing.
+    ///
+    /// Output:
+    /// - Both country lines hold the new list; `mirror_count` is appended once.
+    ///
+    /// Details:
+    /// - The parser lets the last matching line win.
+    fn mirror_defaults_update_duplicates_and_append_missing() {
+        let _g = crate::theme::test_mutex().lock().expect("mutex");
+        let env = EnvGuard::new("mirror_dupes");
+        let path = env.cfg_dir.join("settings.conf");
+        fs::write(&path, "selected_countries = Worldwide\ncountry = France\n").expect("write");
+
+        crate::theme::save_mirror_defaults("Japan", 7).expect("save");
+
+        assert_eq!(
+            fs::read_to_string(&path).expect("read"),
+            "selected_countries = Japan\ncountry = Japan\nmirror_count = 7\n"
+        );
+        drop(env);
+    }
+
+    #[test]
+    /// What: A missing settings file is seeded from the skeleton and both keys replaced in place.
+    ///
+    /// Inputs:
+    /// - No `settings.conf`.
+    ///
+    /// Output:
+    /// - Exactly one `selected_countries` and one `mirror_count` line with the new values.
+    ///
+    /// Details:
+    /// - The skeleton already contains both keys, so nothing is appended.
+    fn mirror_defaults_seed_skeleton() {
+        let _g = crate::theme::test_mutex().lock().expect("mutex");
+        let env = EnvGuard::new("mirror_seed");
+        let path = env.cfg_dir.join("settings.conf");
+
+        crate::theme::save_mirror_defaults("Germany, Japan", 25).expect("save");
+
+        let after = fs::read_to_string(&path).expect("read");
+        let values: Vec<&str> = after
+            .lines()
+            .filter(|l| l.starts_with("selected_countries") || l.starts_with("mirror_count"))
+            .collect();
+        assert_eq!(
+            values,
+            ["selected_countries = Germany, Japan", "mirror_count = 25"]
+        );
+        drop(env);
+    }
+
+    #[test]
+    /// What: Invalid mirror defaults are rejected without touching the file.
+    ///
+    /// Inputs:
+    /// - Counts 0 and 201, an empty list, a list with `#`, `//` or a newline.
+    ///
+    /// Output:
+    /// - `Err` with a reason each time; the file content is unchanged.
+    ///
+    /// Details:
+    /// - `#` and `//` would be read back as an inline comment and lose countries.
+    fn mirror_defaults_reject_invalid_input() {
+        let _g = crate::theme::test_mutex().lock().expect("mutex");
+        let env = EnvGuard::new("mirror_invalid");
+        let path = env.cfg_dir.join("settings.conf");
+        let original = "selected_countries = Worldwide\nmirror_count = 20\n";
+        fs::write(&path, original).expect("write");
+
+        for (countries, count) in [
+            ("Germany", 0),
+            ("Germany", 201),
+            (" , ", 10),
+            ("Germany # x", 10),
+            ("Germany // x", 10),
+            ("Germany\nmirror_count = 1", 10),
+        ] {
+            let err = crate::theme::save_mirror_defaults(countries, count)
+                .expect_err("invalid input must fail");
+            assert!(!err.is_empty());
+        }
+        assert_eq!(fs::read_to_string(&path).expect("read"), original);
+        drop(env);
+    }
+
+    #[test]
+    /// What: The alias-preserving transaction honors dry-run and rejects overlapping aliases.
+    ///
+    /// Inputs:
+    /// - A dry-run request, and a request whose alias repeats another entry's key.
+    ///
+    /// Output:
+    /// - `DryRun` with proposed content and an unchanged file; `Invalid` for the overlap.
+    ///
+    /// Details:
+    /// - Validation happens before any I/O.
+    fn aliased_transaction_dry_run_and_overlap() {
+        let _g = crate::theme::test_mutex().lock().expect("mutex");
+        let env = EnvGuard::new("aliased_dry");
+        let path = env.cfg_dir.join("settings.conf");
+        let original = "mirrors = 20\n";
+        fs::write(&path, original).expect("write");
+
+        let outcome = patch_settings_keys_atomic_preserving_aliases(
+            &[AliasedSettingsPatch {
+                key: "mirror_count",
+                aliases: &["mirrors"],
+                value: "5",
+            }],
+            true,
+        )
+        .expect("dry run");
+        assert!(
+            matches!(&outcome, PatchOutcome::DryRun { proposed, .. } if proposed == "mirrors = 5\n")
+        );
+        let overlap = patch_settings_keys_atomic_preserving_aliases(
+            &[
+                AliasedSettingsPatch {
+                    key: "mirror_count",
+                    aliases: &[],
+                    value: "5",
+                },
+                AliasedSettingsPatch {
+                    key: "selected_countries",
+                    aliases: &["mirror-count"],
+                    value: "x",
+                },
+            ],
+            false,
+        );
+        assert!(matches!(overlap, Err(ConfigWriteError::Invalid(_))));
+        assert_eq!(fs::read_to_string(&path).expect("read"), original);
         drop(env);
     }
 }
