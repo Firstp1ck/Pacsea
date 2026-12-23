@@ -691,7 +691,7 @@ mod tests {
         let status = evaluate_faillock_status(&failures_ago(now, &[80, 70, 60]), &config, now);
         assert!(status.is_locked);
         let until = status.lockout_until().expect("timed lock");
-        assert_eq!(until, now + Duration::from_secs(540));
+        assert_eq!(until, now + Duration::from_mins(9));
         assert_eq!(remaining_lockout_minutes(until, now), Some(9));
 
         let status = evaluate_faillock_status(&failures_ago(now, &[621, 611, 601]), &config, now);
@@ -788,7 +788,7 @@ mod tests {
             Some(2)
         );
         assert_eq!(
-            remaining_lockout_minutes(now + Duration::from_secs(60), now),
+            remaining_lockout_minutes(now + Duration::from_mins(1), now),
             Some(1)
         );
         assert_eq!(remaining_lockout_minutes(now, now), None);

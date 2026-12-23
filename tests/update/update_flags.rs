@@ -20,7 +20,8 @@ fn verify_update_flag(flag: &str) {
     let binary_path = Path::new(env!("CARGO_BIN_EXE_pacsea"));
     assert!(
         binary_path.is_file(),
-        "pacsea binary missing: {binary_path:?}"
+        "pacsea binary missing: {}",
+        binary_path.display()
     );
     let root = tempfile::tempdir().expect("private update test directory");
     let mut child = Command::new(binary_path)
