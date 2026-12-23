@@ -613,65 +613,103 @@ mod tests {
     /// - Drives the Options menu to render optional dependencies while observing row attributes.
     fn optional_deps_rows_reflect_installed_and_x11_and_reflector() {
         let _guard = crate::global_test_mutex_lock();
-        let (dir, orig_path, orig_wl) = setup_test_executables();
+        let _env = OptionalDepsEnv::new(&["nvim", "kitty"], &[]);
         let (mut app, channels) = setup_app_with_translations();
         open_optional_deps_modal(&mut app, &channels);
+        wait_for_ssh_check_without_ssh(&app);
 
         verify_optional_deps_rows(&app.modal);
-        teardown_test_environment(orig_path, orig_wl, &dir);
     }
 
-    /// What: Setup test executables and environment for optional deps test.
-    ///
-    /// Inputs: None.
-    ///
-    /// Output:
-    /// - Returns (`temp_dir`, `original_path`, `original_wayland_display`) for cleanup.
+    /// What: Isolated process environment for the optional deps tests.
     ///
     /// Details:
-    /// - Creates `nvim` and `kitty` executables, sets `PATH`, clears `WAYLAND_DISPLAY`.
-    fn setup_test_executables() -> (
-        std::path::PathBuf,
-        Option<std::ffi::OsString>,
-        Option<std::ffi::OsString>,
-    ) {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-        use std::path::PathBuf;
+    /// - Restores the environment on drop, so a failing assertion cannot leave the fake
+    ///   `PATH` behind and break every later test in the process.
+    struct OptionalDepsEnv {
+        /// Temporary directory that is the only `PATH` entry.
+        dir: std::path::PathBuf,
+        /// Original values of all variables in `Self::VARS`.
+        original: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
 
-        let mut dir: PathBuf = std::env::temp_dir();
-        dir.push(format!(
-            "pacsea_test_optional_deps_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("System time is before UNIX epoch")
-                .as_nanos()
-        ));
-        let _ = fs::create_dir_all(&dir);
+    impl OptionalDepsEnv {
+        /// Variables that decide which optional deps rows are built.
+        const VARS: [&'static str; 5] = [
+            "PATH",
+            "PACSEA_TEST_HEADLESS",
+            "WAYLAND_DISPLAY",
+            "KDE_FULL_SESSION",
+            "XDG_CURRENT_DESKTOP",
+        ];
 
-        let make_exec = |name: &str| {
-            let mut p = dir.clone();
-            p.push(name);
-            fs::write(&p, b"#!/bin/sh\nexit 0\n").expect("Failed to write test executable stub");
-            let mut perms = fs::metadata(&p)
-                .expect("Failed to read test executable stub metadata")
-                .permissions();
-            perms.set_mode(0o755);
-            fs::set_permissions(&p, perms).expect("Failed to set test executable stub permissions");
-        };
+        /// What: Replace the session environment with a controlled one.
+        ///
+        /// Inputs:
+        /// - `executables`: Names of stub executables to expose on `PATH`.
+        /// - `session`: Session variables to set; all other session variables are cleared.
+        ///
+        /// Output:
+        /// - Guard that restores the environment and removes the directory on drop.
+        ///
+        /// Details:
+        /// - The caller must hold the global test mutex for the guard's lifetime.
+        fn new(executables: &[&str], session: &[(&'static str, &[u8])]) -> Self {
+            use std::ffi::OsStr;
+            use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
 
-        make_exec("nvim");
-        make_exec("kitty");
+            let dir = std::env::temp_dir().join(format!(
+                "pacsea_test_optional_deps_{}_{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .expect("System time is before UNIX epoch")
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&dir).expect("Failed to create test directory");
+            for name in executables {
+                let path = dir.join(name);
+                std::fs::write(&path, b"#!/bin/sh\nexit 0\n")
+                    .expect("Failed to write test executable stub");
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                    .expect("Failed to set test executable stub permissions");
+            }
 
-        let orig_path = std::env::var_os("PATH");
-        unsafe {
-            std::env::set_var("PATH", dir.display().to_string());
-            std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-        };
-        let orig_wl = std::env::var_os("WAYLAND_DISPLAY");
-        unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
-        (dir, orig_path, orig_wl)
+            let env = Self {
+                original: Self::VARS
+                    .iter()
+                    .map(|name| (*name, std::env::var_os(name)))
+                    .collect(),
+                dir,
+            };
+            unsafe {
+                for name in Self::VARS {
+                    std::env::remove_var(name);
+                }
+                std::env::set_var("PATH", &env.dir);
+                std::env::set_var("PACSEA_TEST_HEADLESS", "1");
+                for (name, value) in session {
+                    assert!(Self::VARS.contains(name), "{name} would not be restored");
+                    std::env::set_var(name, OsStr::from_bytes(value));
+                }
+            }
+            env
+        }
+    }
+
+    impl Drop for OptionalDepsEnv {
+        fn drop(&mut self) {
+            for (name, value) in &self.original {
+                unsafe {
+                    if let Some(value) = value {
+                        std::env::set_var(name, value);
+                    } else {
+                        std::env::remove_var(name);
+                    }
+                }
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 
     /// Type alias for application communication channels tuple.
@@ -845,172 +883,100 @@ mod tests {
         }
     }
 
-    /// What: Restore environment and cleanup test directory.
+    /// What: Wait until the SSH check started by the optional deps modal has finished.
     ///
     /// Inputs:
-    /// - `orig_path`: Original `PATH` value to restore
-    /// - `orig_wl`: Original `WAYLAND_DISPLAY` value to restore
-    /// - `dir`: Temporary directory to remove
+    /// - `app`: State after opening the modal while `PATH` has no `ssh`.
     ///
-    /// Output: None.
+    /// Output: None (panics when the check succeeds or takes too long).
     ///
     /// Details:
-    /// - Restores `PATH` and `WAYLAND_DISPLAY`, removes temp directory.
-    fn teardown_test_environment(
-        orig_path: Option<std::ffi::OsString>,
-        orig_wl: Option<std::ffi::OsString>,
-        dir: &std::path::PathBuf,
-    ) {
-        unsafe {
-            if let Some(v) = orig_path {
-                std::env::set_var("PATH", v);
-            } else {
-                std::env::remove_var("PATH");
+    /// - The check runs on its own thread. If `PATH` were restored first, it would find the
+    ///   host's `ssh` and contact the AUR from a unit test.
+    fn wait_for_ssh_check_without_ssh(app: &AppState) {
+        let check = app
+            .pending_aur_ssh_help_check_result
+            .as_ref()
+            .expect("opening the modal starts the SSH check");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let result = *check.lock().expect("SSH check result lock");
+            if let Some(ready) = result {
+                assert!(!ready, "the SSH check must not reach a real ssh");
+                return;
             }
-            if let Some(v) = orig_wl {
-                std::env::set_var("WAYLAND_DISPLAY", v);
-            } else {
-                std::env::remove_var("WAYLAND_DISPLAY");
-            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "SSH check did not finish"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// What: Build the clipboard rows of the optional deps list for a session.
+    ///
+    /// Inputs:
+    /// - `session`: Session variables to set; `PATH` holds no executables.
+    ///
+    /// Output:
+    /// - Label and note of every clipboard row, after checking each is selectable.
+    ///
+    /// Details:
+    /// - Builds the rows directly because opening the modal also starts an SSH check.
+    fn clipboard_rows_for_session(
+        session: &[(&'static str, &[u8])],
+    ) -> Vec<(String, Option<String>)> {
+        let _env = OptionalDepsEnv::new(&[], session);
+        let (app, _channels) = setup_app_with_translations();
+        crate::events::mouse::menu_options::build_optional_deps_rows(&app)
+            .into_iter()
+            .filter(|row| row.label.starts_with("Clipboard: "))
+            .map(|row| {
+                assert!(!row.installed, "{} should not be installed", row.label);
+                assert!(row.selectable, "{} should be selectable", row.label);
+                (row.label, row.note)
+            })
+            .collect()
     }
 
     #[test]
     /// What: Optional Deps shows Wayland clipboard (`wl-clipboard`) when `WAYLAND_DISPLAY` is set
     ///
     /// - Setup: Empty PATH; set `WAYLAND_DISPLAY`
-    /// - Expect: A row "Clipboard: wl-clipboard" with note "Wayland", not installed and selectable
+    /// - Expect: Only "Clipboard: wl-clipboard" with note "Wayland", not installed and selectable
     fn optional_deps_rows_wayland_shows_wl_clipboard() {
-        use std::collections::HashMap;
-        use std::fs;
-        use std::path::PathBuf;
         let _guard = crate::global_test_mutex_lock();
+        assert_eq!(
+            clipboard_rows_for_session(&[("WAYLAND_DISPLAY", b"1")]),
+            [(
+                "Clipboard: wl-clipboard".to_string(),
+                Some("Wayland".to_string())
+            )]
+        );
+    }
 
-        // Temp PATH directory (empty)
-        let mut dir: PathBuf = std::env::temp_dir();
-        dir.push(format!(
-            "pacsea_test_optional_deps_wl_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("System time is before UNIX epoch")
-                .as_nanos()
-        ));
-        let _ = fs::create_dir_all(&dir);
-
-        let orig_path = std::env::var_os("PATH");
-        unsafe {
-            std::env::set_var("PATH", dir.display().to_string());
-            std::env::set_var("PACSEA_TEST_HEADLESS", "1");
-        };
-        let orig_wl = std::env::var_os("WAYLAND_DISPLAY");
-        unsafe { std::env::set_var("WAYLAND_DISPLAY", "1") };
-
-        let mut app = AppState::default();
-        // Initialize i18n translations for optional deps
-        let mut translations = HashMap::new();
-        translations.insert(
-            "app.optional_deps.categories.editor".to_string(),
-            "Editor".to_string(),
-        );
-        translations.insert(
-            "app.optional_deps.categories.terminal".to_string(),
-            "Terminal".to_string(),
-        );
-        translations.insert(
-            "app.optional_deps.categories.clipboard".to_string(),
-            "Clipboard".to_string(),
-        );
-        translations.insert(
-            "app.optional_deps.categories.aur_helper".to_string(),
-            "AUR Helper".to_string(),
-        );
-        translations.insert(
-            "app.optional_deps.categories.security".to_string(),
-            "Security".to_string(),
-        );
-        app.translations.clone_from(&translations);
-        app.translations_fallback = translations;
-        let (qtx, _qrx) = mpsc::unbounded_channel();
-        let (dtx, _drx) = mpsc::unbounded_channel();
-        let (ptx, _prx) = mpsc::unbounded_channel();
-        let (atx, _arx) = mpsc::unbounded_channel();
-        let (pkgb_tx, _pkgb_rx) = mpsc::unbounded_channel();
-        let (pkgb_check_tx, _pkgb_check_rx) = mpsc::unbounded_channel::<PkgbuildCheckRequest>();
-
-        // Open Options via click
-        app.options_button_rect = Some((5, 5, 12, 1));
-        let click_options = CEvent::Mouse(crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: 6,
-            row: 5,
-            modifiers: KeyModifiers::empty(),
-        });
-        let (comments_tx, _comments_rx) = mpsc::unbounded_channel::<String>();
-        let _ = super::handle_event(
-            &click_options,
-            &mut app,
-            &qtx,
-            &dtx,
-            &ptx,
-            &atx,
-            &pkgb_tx,
-            &comments_tx,
-            &pkgb_check_tx,
-        );
-        assert!(app.options_menu_open);
-
-        // Press '3' to open Optional Deps (Package mode: List installed=1, Update system=2, TUI Optional Deps=3, News management=4)
-        let mut key_three_event =
-            crossterm::event::KeyEvent::new(KeyCode::Char('3'), KeyModifiers::empty());
-        key_three_event.kind = KeyEventKind::Press;
-        let key_three = CEvent::Key(key_three_event);
-        let (comments_tx, _comments_rx) = mpsc::unbounded_channel::<String>();
-        let _ = super::handle_event(
-            &key_three,
-            &mut app,
-            &qtx,
-            &dtx,
-            &ptx,
-            &atx,
-            &pkgb_tx,
-            &comments_tx,
-            &pkgb_check_tx,
-        );
-
-        match &app.modal {
-            crate::state::Modal::OptionalDeps { rows, .. } => {
-                let clip = rows
-                    .iter()
-                    .find(|r| r.label.starts_with("Clipboard: wl-clipboard"))
-                    .expect("wl-clipboard row");
-                assert_eq!(clip.note.as_deref(), Some("Wayland"));
-                assert!(!clip.installed);
-                assert!(clip.selectable);
-                // Ensure xclip is not presented when Wayland is active
-                assert!(
-                    !rows.iter().any(|r| r.label.starts_with("Clipboard: xclip")),
-                    "xclip should not be listed on Wayland"
-                );
-            }
-            other => panic!("Expected OptionalDeps modal, got {other:?}"),
+    #[test]
+    /// What: Plasma sessions get the Klipper row, with or without `XDG_CURRENT_DESKTOP`.
+    ///
+    /// - Setup: `XDG_CURRENT_DESKTOP=KDE`, then `KDE_FULL_SESSION` with it unset or empty
+    /// - Expect: Only the Klipper row each time
+    fn optional_deps_rows_kde_shows_klipper() {
+        let _guard = crate::global_test_mutex_lock();
+        let sessions: [&[(&'static str, &[u8])]; 3] = [
+            &[("WAYLAND_DISPLAY", b"1"), ("XDG_CURRENT_DESKTOP", b"KDE")],
+            &[("WAYLAND_DISPLAY", b"1"), ("KDE_FULL_SESSION", b"true")],
+            &[("XDG_CURRENT_DESKTOP", b""), ("KDE_FULL_SESSION", b"true")],
+        ];
+        for (index, session) in sessions.into_iter().enumerate() {
+            assert_eq!(
+                clipboard_rows_for_session(session),
+                [(
+                    "Clipboard: Klipper (KDE)".to_string(),
+                    Some("KDE Plasma".to_string())
+                )],
+                "session {index}"
+            );
         }
-
-        // Restore env and cleanup
-        unsafe {
-            if let Some(v) = orig_path {
-                std::env::set_var("PATH", v);
-            } else {
-                std::env::remove_var("PATH");
-            }
-            if let Some(v) = orig_wl {
-                std::env::set_var("WAYLAND_DISPLAY", v);
-            } else {
-                std::env::remove_var("WAYLAND_DISPLAY");
-            }
-        }
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
