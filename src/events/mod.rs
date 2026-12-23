@@ -956,6 +956,32 @@ mod tests {
     }
 
     #[test]
+    /// What: Leftover Plasma variables do not make another desktop count as KDE.
+    ///
+    /// - Setup: Hyprland on Wayland with an inherited `KDE_FULL_SESSION`; once with a desktop
+    ///   list that is not valid UTF-8
+    /// - Expect: Only the `wl-clipboard` row each time
+    fn optional_deps_rows_current_desktop_beats_inherited_kde_session() {
+        let _guard = crate::global_test_mutex_lock();
+        let desktops: [&[u8]; 2] = [b"Hyprland", b"Hyprland:\xff"];
+        for desktop in desktops {
+            assert_eq!(
+                clipboard_rows_for_session(&[
+                    ("WAYLAND_DISPLAY", b"1"),
+                    ("XDG_CURRENT_DESKTOP", desktop),
+                    ("KDE_FULL_SESSION", b"true"),
+                ]),
+                [(
+                    "Clipboard: wl-clipboard".to_string(),
+                    Some("Wayland".to_string())
+                )],
+                "{}",
+                desktop.escape_ascii()
+            );
+        }
+    }
+
+    #[test]
     /// What: Plasma sessions get the Klipper row, with or without `XDG_CURRENT_DESKTOP`.
     ///
     /// - Setup: `XDG_CURRENT_DESKTOP=KDE`, then `KDE_FULL_SESSION` with it unset or empty

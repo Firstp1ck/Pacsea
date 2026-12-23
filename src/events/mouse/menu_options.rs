@@ -230,14 +230,18 @@ fn build_terminal_rows(app: &AppState, rows: &mut Vec<crate::state::types::Optio
 /// - `true` if KDE session is detected
 ///
 /// Details:
-/// - Checks `KDE_FULL_SESSION`, `XDG_CURRENT_DESKTOP`, and `klipper` command
+/// - A non-empty `XDG_CURRENT_DESKTOP` decides on its own; `KDE_FULL_SESSION` and the
+///   `klipper` command are only fallbacks when it is unset or empty.
 fn is_kde_session() -> bool {
-    std::env::var("KDE_FULL_SESSION").is_ok()
-        || std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| {
-            let u = v.to_uppercase();
-            u.contains("KDE") || u.contains("PLASMA")
-        })
-        || crate::install::command_on_path("klipper")
+    // Compositors started from a Plasma login inherit KDE_FULL_SESSION, and klipper can be
+    // installed without Plasma running, so neither may override the desktop's own name.
+    if let Some(desktop) = std::env::var_os("XDG_CURRENT_DESKTOP")
+        && !desktop.is_empty()
+    {
+        let desktop = desktop.to_string_lossy().to_uppercase();
+        return desktop.contains("KDE") || desktop.contains("PLASMA");
+    }
+    std::env::var("KDE_FULL_SESSION").is_ok() || crate::install::command_on_path("klipper")
 }
 
 /// What: Build clipboard rows for the optional deps modal.
