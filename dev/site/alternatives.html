@@ -1,0 +1,55 @@
+<section class="wrap inspector">
+  <div>
+    <h1>Read the recipe before you build.</h1>
+    <p>Found a package in the Arch User Repository? Open its PKGBUILD in Pacsea and check what the build script runs.</p>
+    {install_link}
+  </div>
+  <div class="inspection">
+    <p class="mono">AUR / ripgrep-git</p>
+    <div class="choices" role="group" aria-label="Inspection views">{views}</div>
+    <div class="terminal">
+      <a href="{base}assets/recipe.svg" aria-label="Open full-size preview">
+        <img width="1856" height="986" src="{base}assets/recipe.svg" alt="Example PKGBUILD for ripgrep-git">
+      </a>
+    </div>
+    <p class="caption" aria-live="polite">Ctrl+X opens the build script for the selected package.</p>
+  </div>
+</section>
+<!-- next -->
+<section class="wrap review">
+  <h1>What changes when you install a package?</h1>
+  <p>Pacsea shows you the transaction before you confirm it. Try this example from the Arch package walkthrough.</p>
+  <article>
+    <div class="receipt"><strong>Preflight</strong><span>Install · 1 package</span></div>
+    <h2>ripgrep-all</h2>
+    <p>extra / Search text in PDFs, e-books and ZIP archives</p>
+    <dl><dt>Download</dt><dd>2.1 MiB</dd><dt>Disk usage</dt><dd>+6.5 MiB</dd></dl>
+    <details><summary>Review dependencies</summary>No conflicts or upgrades are required in this example. In Pacsea, open the Deps tab to see which packages the transaction needs.</details>
+  </article>
+  {install_link}
+</section>
+<!-- next -->
+<section class="wrap reader">
+  <div class="mast"><h1>Before the next Arch update</h1>{install_link}</div>
+  <p>Read Arch announcements in Pacsea and check whether an advisory affects an installed package. Bookmark anything you need to revisit offline.</p>
+  <div class="news">
+    <div>
+      <details open name="feed"><summary>Arch news</summary>Check for manual steps before a system upgrade. Search older announcements by keyword.</details>
+      <details name="feed"><summary>Security advisories</summary>Filter advisories to installed packages and compare installed and fixed versions.</details>
+      <details name="feed"><summary>AUR comments</summary>Read other users’ build reports before updating an AUR package.</details>
+    </div>
+    <a href="{base}assets/news.png"><img src="{base}assets/news.png" alt="Pacsea news feed with filter controls and article details"></a>
+  </div>
+</section>
+<!-- next -->
+<section class="wrap shell">
+  <div>
+    <h1>Pacsea<span> CLI</span></h1>
+    <p>Query Arch packages from a shell script. Pick a command to copy, or start Pacsea without arguments to browse in your terminal.</p>
+    {install_link}
+  </div>
+  <div class="commands">
+    <h2>What do you need?</h2>
+    {commands}
+  </div>
+</section>

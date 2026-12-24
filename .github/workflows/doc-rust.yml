@@ -1,4 +1,4 @@
-name: Build Docs
+name: Build site and Rust docs
 
 on:
   push:
@@ -22,10 +22,14 @@ jobs:
       - uses: actions/configure-pages@v5
       - uses: dtolnay/rust-toolchain@stable
       - name: Build docs
+        run: cargo doc --all-features --no-deps
+      - name: Build Pacsea site with captioned walkthroughs
+        timeout-minutes: 5
         run: |
-          cargo doc --all-features --no-deps
-          # Add a root index that redirects to the crate docs
-          echo '<!doctype html><meta http-equiv="refresh" content="0; url=pacsea/index.html">' > target/doc/index.html
+          wget --https-only --timeout=30 --tries=3 -O "$RUNNER_TEMP/videos.zip" \
+            https://github.com/Firstp1ck/Pacsea/releases/download/walkthroughs-1/pacsea-walkthroughs-1.zip
+          python3 dev/site/build.py target/doc --archive "$RUNNER_TEMP/videos.zip"
+          test -s target/doc/pacsea/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: target/doc
