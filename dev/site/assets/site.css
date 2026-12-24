@@ -50,12 +50,18 @@ nav a[aria-current] { color: var(--accent) }
 .menu { display: none }
 .page-1 header { background: #080e22eb; border-color: #ffffff16 }
 .page-1 .github { background: #ffffff08; border-color: #ffffff36 }
-.seascape {
-  margin-top: -83px;
-  padding: clamp(142px, 11.2vw, 198px) 0 clamp(96px, 9vw, 165px);
-  background: linear-gradient(0deg,var(--night),transparent 17%),
-    linear-gradient(90deg,#080e23b5 0%,#080e23aa 36%,transparent 59%),
-    url(coast.png) center / 100% 100% no-repeat;
+.hero {
+  display: grid;
+  grid-template-columns: 46% 54%;
+  align-items: center;
+  padding-block: clamp(28px, 2.2vw, 42px) clamp(20px, 1.7vw, 32px);
+}
+.intro { position: relative; z-index: 1 }
+.packages {
+  width: 112%;
+  max-width: none;
+  justify-self: center;
+  mask-image: radial-gradient(ellipse, black 58%, transparent 73%);
 }
 .release { width: fit-content; gap: 10px; font: .81rem var(--mono); color: var(--accent); background: #191b33bc; border: 1px solid #ffffff29; border-radius: 30px; padding: 7px 13px }
 .release:before { content: ""; background: var(--accent); width: 7px; height: 7px; border-radius: 50% }
@@ -63,7 +69,7 @@ nav a[aria-current] { color: var(--accent) }
 .intro h1 { font-size: clamp(6rem, 8.6vw, 9rem); letter-spacing: -.037em; margin: 19px 0 17px; font-weight: 700; line-height: 1 }
 .intro h1 span { color: var(--accent); margin-left: .04em; font-weight: 620 }
 .intro h2 { font-size: clamp(1.32rem, 2vw, 1.78rem); font-weight: 550; letter-spacing: -.033em }
-.intro p { color: #d2daef; font-size: clamp(1rem, 1.32vw, 1.18rem); max-width: 27em; margin-top: 15px; line-height: 1.58 }
+.intro p { color: #d2daef; font-size: clamp(1rem, 1.32vw, 1.18rem); max-width: 27em; text-wrap: pretty; margin-top: 15px; line-height: 1.58 }
 .actions { gap: 14px; flex-wrap: wrap; margin-top: 30px }
 .cta { width: fit-content; justify-content: center; gap: 10px; background: var(--accent); color: var(--night); border-radius: 9px; padding: 0 21px; height: 52px; font-weight: 650; white-space: nowrap }
 .cta:hover { background: var(--ink); color: var(--night) }
@@ -74,7 +80,7 @@ nav a[aria-current] { color: var(--accent) }
 .copy button:hover { color: var(--accent) }
 .actions .copy { background: #0c1128c9; border-color: #ffffff4f }
 [role=status]:not(:empty) { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 90%; background: var(--ink); color: var(--night); padding: 14px 20px; border-radius: 10px; z-index: 3 }
-.showcase { margin-top: clamp(-116px, -6vw, -54px); padding-bottom: 80px; position: relative; max-width: 1070px }
+.showcase { padding-bottom: 80px; position: relative; max-width: 1070px }
 .terminal { background: #1e1e2e; box-shadow: 0 25px 65px #0006; border: 1px solid #515472; border-radius: 16px; overflow: hidden }
 .terminal img { width: 100% }
 .showcase .terminal img { padding: 14px 17px 19px }
@@ -186,10 +192,10 @@ dd { text-align: right; margin: 0 }
   .wrap { width: 90% }
   .people { grid-template-columns: repeat(2,1fr) }
   .section { gap: 6% }
-  .seascape { background-size: 100% 100%,100% 100%,auto 100%; background-position: center,center,65% center }
-  .intro p { width: 46% }
-  .intro h2, .intro p { text-shadow: 0 1px 5px #070d20 }
-  .seascape { background-image: linear-gradient(0deg,var(--night),transparent 17%), linear-gradient(90deg,#080e23e8 5%,#080e23ba 47%,transparent 74%),url(coast.png) }
+  .hero { grid-template-columns: 50% 50% }
+  .intro h1 { font-size: 9.5vw }
+  .intro .actions { gap: 10px }
+  .intro .actions > * { flex: 1 0 auto }
   .intro h2 { max-width: 19em; line-height: 1.23 }
   .inspector { grid-template-columns: 1fr 1.25fr }
   .choices button { padding-inline: 10px }
@@ -204,8 +210,8 @@ dd { text-align: right; margin: 0 }
   }
   .menu[aria-expanded=false] + nav { display: none }
   .menu[aria-expanded=true] + nav { display: grid; gap: 2px }
-  .seascape { margin-top: -71px; padding-top: 115px; background-position: center,center,67% center }
-  .intro p { width: 51% }
+  .intro h2 { text-wrap: balance }
+  .intro .actions { max-width: 320px }
   .section, .inspector, .news, .shell .commands > div { grid-template-columns: 1fr; gap: 30px }
   .shell .commands > div { gap: 6px }
   .mast { flex-direction: column; align-items: start }
@@ -222,19 +228,15 @@ dd { text-align: right; margin: 0 }
   .brand { font-size: 1.25rem; gap: 6px }
   .brand img { width: 34px; height: 34px }
   .github { padding: 7px 10px; font-size: .85rem; gap: 6px }
-  .seascape {
-    margin-top: 0; padding: 32px 0 clamp(256px,66vw,366px);
-    background: linear-gradient(0deg,var(--night),transparent 11%),
-      linear-gradient(0deg,transparent 71%,var(--night)) center bottom / 100% clamp(280px,73vw,408px) no-repeat,
-      url(coast.png) right bottom / auto clamp(280px,73vw,408px) no-repeat;
-  }
+  .hero { grid-template-columns: 100%; padding: 32px 0 12px }
+  .packages { width: 106%; margin-top: 14px }
   .intro h1 { font-size: clamp(4.5rem,19vw,6.2rem); margin: 18px 0 14px }
   .intro h2 { font-size: 1.46rem; max-width: 17em; text-wrap: balance }
   .intro p { width: auto; margin-top: 12px }
   .actions { margin-top: 22px; gap: 12px }
+  .intro .actions { max-width: none }
   .intro .cta { width: 100% }
   .intro .copy { width: 100%; background: #0c1128 }
-  .showcase { margin-top: -38px }
   .showcase .terminal img { padding: 6px }
   .terminal { border-radius: 10px }
   .titlebar { height: 38px; padding-inline: 12px 1px }
