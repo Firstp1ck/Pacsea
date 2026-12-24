@@ -36,7 +36,12 @@ class SiteTests(unittest.TestCase):
         docs.write_text("Rust API")
         build.build(self.root)
         self.assertEqual(docs.read_text(), "Rust API")
-        for route in ("", "1", "2", "3", "4", "5", "videos", "contributors", "social"):
+        routes = ("", "videos", "contributors", "social")
+        self.assertEqual(
+            {path.parent for path in self.root.rglob("index.html")},
+            {self.root / route for route in (*routes, "pacsea")},
+        )
+        for route in routes:
             folder = self.root / route
             page = Page(folder / "index.html")
             for url in page.links:
@@ -50,8 +55,7 @@ class SiteTests(unittest.TestCase):
                 self.assertTrue(target.is_file(), target)
                 if url.fragment:
                     self.assertIn(url.fragment, Page(target).ids)
-            for number in range(1, 6):
-                self.assertTrue(any(url.path.endswith(f"/{number}/") for url in page.links))
+            self.assertNotIn("Concept", (folder / "index.html").read_text())
         self.assertIn(build.ARCHIVE, (self.root / "videos/index.html").read_text())
 
     def test_reject_wrong_video_release(self):

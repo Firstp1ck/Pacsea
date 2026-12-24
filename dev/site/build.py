@@ -18,7 +18,6 @@ REPO = "https://github.com/Firstp1ck/Pacsea"
 ARCHIVE = f"{REPO}/releases/download/walkthroughs-1/pacsea-walkthroughs-1.zip"
 DIGEST = "9656647ecf420f3fc4d9a02c620b9a5111d5c92292005f539059afc62519783c"
 DESCRIPTION = "Search, review and install Arch Linux and AUR packages in your terminal with Pacsea."
-CONCEPTS = ["Overview", "AUR inspection", "Preflight", "Arch news", "Command line"]
 PAGES = {"videos": "Videos", "contributors": "Contributors", "social": "Social"}
 EPISODES = [
     ("01-discovery", "Find and review Arch packages", "3:30"),
@@ -45,7 +44,6 @@ VIEWS = {
     "matches": ("Search", "Compare ripgrep from the extra repository with development builds from the AUR."),
     "recipe": ("PKGBUILD", "Ctrl+X opens the build script for the selected package."),
     "comments": ("AUR comments", "Ctrl+T shows comments from AUR users about the selected package."),
-    "shellcheck": ("Checks", "Run checks with Ctrl+K. Press Ctrl+D to see the ShellCheck and Namcap results."),
     "preflight": ("Preflight", "Review download size, disk space and dependencies before you confirm."),
 }
 INSTALL = [
@@ -54,11 +52,6 @@ INSTALL = [
     ("Cargo", "cargo install pacsea"),
     ("Launch", "pacsea"),
     ("Dry run", "pacsea --dry-run"),
-]
-QUERIES = [
-    ("Search for ripgrep", "pacsea --search ripgrep --json"),
-    ("List installed packages", "pacsea --list --all --json"),
-    ("Show unread Arch news", "pacsea --news --unread"),
 ]
 
 
@@ -74,12 +67,11 @@ def commands(items):
     return "".join(f"<div><strong>{label}</strong>{copy_field(command)}</div>" for label, command in items)
 
 
-def views(page):
-    keys = ["recipe", "comments", "shellcheck"] if page == "2" else ["matches", "recipe", "comments", "preflight"]
+def views():
     return "".join(
-        f'<button data-view="{key}" data-caption="{VIEWS[key][1]}" '
-        f'aria-pressed="{str(i == 0).lower()}">{VIEWS[key][0]}</button>'
-        for i, key in enumerate(keys)
+        f'<button data-view="{key}" data-caption="{caption}" '
+        f'aria-pressed="{str(i == 0).lower()}">{label}</button>'
+        for i, (key, (label, caption)) in enumerate(VIEWS.items())
     )
 
 
@@ -105,39 +97,28 @@ def film(base, episode, playable):
         <a href="{transcript}">Captions ↗</a></figcaption></figure>"""
 
 
-def link(href, label, current=False, title=""):
+def link(href, label, current=False):
     state = ' aria-current="page"' if current else ""
-    hint = f' title="{title}" aria-label="{label} · {title}"' if title else ""
-    return f'<a href="{href}"{state}{hint}>{label}</a>'
+    return f'<a href="{href}"{state}>{label}</a>'
 
 
 def render(route, template, version, playable):
     base = "../" if route else "./"
-    page = route or "1"
-    concept = page not in PAGES
-    title = CONCEPTS[int(page) - 1] if concept else PAGES[page]
-    navigation = link(base, "Overview", concept)
-    features = "#features" if page == "1" else "#tools"
-    navigation += link(features if concept else base + "#features", "Features")
-    navigation += "".join(link(f"{base}{key}/", name, key == page) for key, name in PAGES.items())
-    switcher = "".join(link(f"{base}{i}/", str(i), str(i) == page, name)
-                       for i, name in enumerate(CONCEPTS, 1))
+    navigation = link(base, "Overview", not route)
+    navigation += link(base + "#features" if route else "#features", "Features")
+    navigation += "".join(link(f"{base}{key}/", name, key == route) for key, name in PAGES.items())
     films = [film(base, episode, playable) for episode in EPISODES]
-    if concept:
-        sections = (SITE / "sections.html").read_text().split("<!-- next -->")
-        order = {"2": [0, 2, 1], "3": [1, 0, 2], "4": [2, 0, 1], "5": [1, 2, 0]}
-        template += "".join(sections[i] for i in order.get(page, [0, 1, 2]))
     content = template.format(
-        base=base, repo=REPO, version=version, people=people(), views=views(page),
+        base=base, repo=REPO, version=version, people=people(), views=views(),
         archive=ARCHIVE, films="".join(films), first_film=films[0],
-        commands=commands(QUERIES), installation=commands(INSTALL), quick_copy=copy_field(INSTALL[0][1]),
+        installation=commands(INSTALL), quick_copy=copy_field(INSTALL[0][1]),
         install_link="""<a class="cta" href="#install"><svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Install Pacsea</a>""",
     )
     return (SITE / "layout.html").read_text().format(
-        page=page, base=base, repo=REPO, content=content, navigation=navigation, switcher=switcher,
-        canonical="" if page == "1" else page + "/",
-        title="Pacsea | Arch packages in your terminal" if page == "1" else f"{title} | Pacsea",
+        page=route or "overview", base=base, repo=REPO, content=content, navigation=navigation,
+        canonical=route + "/" if route else "",
+        title=f"{PAGES[route]} | Pacsea" if route else "Pacsea | Arch packages in your terminal",
         description=DESCRIPTION,
     )
 
@@ -153,16 +134,12 @@ def build(output, archive=None):
     assets = output / "assets"
     shutil.copytree(SITE / "assets", assets, dirs_exist_ok=True)
     shutil.copy(ROOT / "data/assets/pacsea.svg", assets)
-    shutil.copy(ROOT / "Images/News_feed_v0.7.1.png", assets / "news.png")
     for key in VIEWS:
         shutil.copy(DEMOS / f"01-discovery-pilot/assets/{key}.svg", assets)
     for slug, _, _ in EPISODES:
         shutil.copy(DEMOS / slug / "thumbnail.png", assets / f"{slug}.png")
     version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
-    overview = (SITE / "overview.html").read_text()
-    routes = {"": overview, "1": overview}
-    alternatives = (SITE / "alternatives.html").read_text().split("<!-- next -->")
-    routes.update({str(i): html for i, html in enumerate(alternatives, 2)})
+    routes = {"": (SITE / "overview.html").read_text() + (SITE / "sections.html").read_text()}
     routes.update({key: (SITE / f"{key}.html").read_text() for key in PAGES})
     for route, template in routes.items():
         folder = output / route
