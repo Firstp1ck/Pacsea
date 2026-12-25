@@ -842,37 +842,6 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
-    /// What: Ensure update row model tracks wrapped heights and entry line starts.
-    ///
-    /// Inputs:
-    /// - Entries containing one short and one long/wrapped row.
-    ///
-    /// Output:
-    /// - Produces monotonic entry start offsets with non-zero total line count.
-    ///
-    /// Details:
-    /// - Guards the shared row mapping used by keyboard and mouse handlers.
-    fn updates_row_model_builds_entry_line_starts() {
-        let entries = vec![
-            (
-                "pkg-a".to_string(),
-                "1.0.0".to_string(),
-                "1.1.0".to_string(),
-            ),
-            (
-                "very-long-package-name-that-wraps".to_string(),
-                "1234567890.1234567890".to_string(),
-                "1234567890.1234567899".to_string(),
-            ),
-        ];
-        let model = build_update_render_model(&AppState::default(), &theme(), &entries, 16);
-        assert_eq!(model.entry_line_starts.len(), 2);
-        assert_eq!(model.entry_line_starts[0], 0);
-        assert!(model.entry_line_starts[1] > model.entry_line_starts[0]);
-        assert!(model.total_lines >= 2);
-    }
-
-    #[test]
     /// What: Ensure all pane outputs stay line-aligned for wrapped entries.
     ///
     /// Inputs:

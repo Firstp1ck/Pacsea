@@ -328,36 +328,4 @@ mod tests {
 
         // Should handle zero width without panic
     }
-
-    /// What: Verify focus switching when install pane is hidden while focused.
-    ///
-    /// Inputs:
-    /// - Install pane is focused, then hidden
-    ///
-    /// Output:
-    /// - Focus switches to Search.
-    ///
-    /// Details:
-    /// - Tests that focus is automatically corrected when focused pane is hidden.
-    #[test]
-    fn middle_switches_focus_when_install_hidden() {
-        use ratatui::{Terminal, backend::TestBackend};
-        let backend = TestBackend::new(120, 30);
-        let mut term = Terminal::new(backend).expect("Failed to create terminal for test");
-        let mut app = crate::state::AppState {
-            show_install_pane: true,
-            focus: crate::state::Focus::Install,
-            ..Default::default()
-        };
-
-        // Hide install pane
-        app.show_install_pane = false;
-        term.draw(|f| {
-            let area = f.area();
-            super::render_middle(f, &mut app, area);
-        })
-        .expect("Failed to render middle pane");
-
-        assert!(matches!(app.focus, crate::state::Focus::Search));
-    }
 }

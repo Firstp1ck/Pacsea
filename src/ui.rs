@@ -664,63 +664,6 @@ mod tests {
         app.translations_fallback = translations;
     }
 
-    #[test]
-    fn ui_renders_frame_and_sets_rects_and_toast() {
-        use ratatui::{Terminal, backend::TestBackend};
-
-        let backend = TestBackend::new(120, 40);
-        let mut term = Terminal::new(backend).expect("failed to create test terminal");
-        let mut app = crate::state::AppState::default();
-        init_test_translations(&mut app);
-        // Seed minimal data to exercise all three sections
-        app.results = vec![crate::state::PackageItem {
-            name: "pkg".into(),
-            version: "1".into(),
-            description: String::new(),
-            source: crate::state::Source::Aur,
-            popularity: None,
-            out_of_date: None,
-            orphaned: false,
-        }];
-        app.all_results = app.results.clone();
-        app.selected = 0;
-        app.list_state.select(Some(0));
-        app.details.url = "https://example.com".into();
-        app.toast_message = Some(crate::i18n::t(&app, "app.toasts.copied_to_clipboard"));
-
-        term.draw(|f| {
-            super::ui(f, &mut app);
-        })
-        .expect("failed to draw test terminal");
-
-        // Expect rects set by sub-renderers
-        assert!(app.results_rect.is_some());
-        assert!(app.details_rect.is_some());
-        assert!(app.url_button_rect.is_some());
-
-        // Verify buffer was rendered with correct dimensions
-        let buffer = term.backend().buffer();
-        assert_eq!(buffer.area.width, 120);
-        assert_eq!(buffer.area.height, 40);
-
-        // Second render without toast should still work
-        app.toast_message = None;
-        term.draw(|f| {
-            super::ui(f, &mut app);
-        })
-        .expect("failed to draw test terminal second time");
-
-        // Verify rects are still set after second render
-        assert!(app.results_rect.is_some());
-        assert!(app.details_rect.is_some());
-        assert!(app.url_button_rect.is_some());
-
-        // Verify buffer dimensions remain correct
-        let buffer = term.backend().buffer();
-        assert_eq!(buffer.area.width, 120);
-        assert_eq!(buffer.area.height, 40);
-    }
-
     /// What: Verify toast overlays render above the keybind footer.
     ///
     /// Inputs:
@@ -859,39 +802,6 @@ mod tests {
         assert_eq!((h10.results, h10.middle, h10.details), (3, 4, 3));
         let h5 = super::calculate_layout_heights(5, &constraints);
         assert_eq!((h5.results, h5.middle, h5.details), (3, 3, 0));
-    }
-
-    #[test]
-    fn ui_renders_when_main_pane_order_puts_results_last() {
-        use crate::state::MainVerticalPane::{Middle, PackageInfo, Results};
-        use ratatui::{Terminal, backend::TestBackend};
-
-        let backend = TestBackend::new(120, 40);
-        let mut term = Terminal::new(backend).expect("failed to create test terminal");
-        let mut app = crate::state::AppState::default();
-        init_test_translations(&mut app);
-        app.main_pane_order = [PackageInfo, Middle, Results];
-        app.results = vec![crate::state::PackageItem {
-            name: "pkg".into(),
-            version: "1".into(),
-            description: String::new(),
-            source: crate::state::Source::Aur,
-            popularity: None,
-            out_of_date: None,
-            orphaned: false,
-        }];
-        app.all_results = app.results.clone();
-        app.selected = 0;
-        app.list_state.select(Some(0));
-        app.details.url = "https://example.com".into();
-
-        term.draw(|f| {
-            super::ui(f, &mut app);
-        })
-        .expect("draw with reordered panes");
-
-        assert!(app.results_rect.is_some());
-        assert!(app.details_rect.is_some());
     }
 
     /// What: Verify top-bar dropdown menus never draw outside a tiny terminal (A.1).

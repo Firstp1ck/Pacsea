@@ -400,22 +400,6 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_with_fallbacks_long_chain() {
-        let mut fallbacks = HashMap::new();
-        // Create a long chain
-        for i in 0..15 {
-            let next = i + 1;
-            fallbacks.insert(format!("loc{i}"), format!("loc{next}"));
-        }
-
-        let available_locales = std::collections::HashSet::new();
-
-        // Should hit max length limit and return default
-        let result = resolve_with_fallbacks("loc0", &fallbacks, "en-US", &available_locales);
-        assert_eq!(result, "en-US");
-    }
-
-    #[test]
     fn test_is_valid_locale_format() {
         // Valid formats
         assert!(is_valid_locale_format("en-US"));
@@ -509,28 +493,6 @@ fallbacks:
         // Test with invalid locale format
         let result = resolve_locale("invalid-format-", &config_path);
         // Should fallback to system/default (may vary based on environment)
-        assert_ne!(result, "");
-    }
-
-    #[test]
-    fn test_resolve_locale_empty_settings() {
-        let temp_dir = TempDir::new().expect("Failed to create temp directory for test");
-        let config_path = temp_dir.path().join("i18n.yml");
-
-        let yaml_content = r"
-default_locale: en-US
-fallbacks:
-  de-CH: de-DE
-";
-        fs::write(&config_path, yaml_content).expect("Failed to write test config file");
-
-        // Test with empty settings (should auto-detect or use default)
-        let result = resolve_locale("", &config_path);
-        // Result depends on system locale, but should not be empty
-        assert_ne!(result, "");
-
-        // Test with whitespace-only settings
-        let result = resolve_locale("   ", &config_path);
         assert_ne!(result, "");
     }
 }

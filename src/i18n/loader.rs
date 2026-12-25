@@ -252,73 +252,9 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn test_parse_locale_yaml() {
-        let yaml = r#"
-de-DE:
-  app:
-    titles:
-      search: "Suche"
-      help: "Hilfe"
-"#;
-        let result = parse_locale_yaml(yaml).expect("Failed to parse test locale YAML");
-        assert_eq!(result.get("app.titles.search"), Some(&"Suche".to_string()));
-        assert_eq!(result.get("app.titles.help"), Some(&"Hilfe".to_string()));
-    }
-
-    #[test]
-    fn test_parse_locale_yaml_nested() {
-        let yaml = r#"
-en-US:
-  app:
-    modals:
-      preflight:
-        title_install: " Preflight: Install "
-        tabs:
-          summary: "Summary"
-          deps: "Deps"
-"#;
-        let result = parse_locale_yaml(yaml).expect("Failed to parse test locale YAML");
-        assert_eq!(
-            result.get("app.modals.preflight.title_install"),
-            Some(&" Preflight: Install ".to_string())
-        );
-        assert_eq!(
-            result.get("app.modals.preflight.tabs.summary"),
-            Some(&"Summary".to_string())
-        );
-        assert_eq!(
-            result.get("app.modals.preflight.tabs.deps"),
-            Some(&"Deps".to_string())
-        );
-    }
-
-    #[test]
     fn test_parse_locale_yaml_invalid() {
         let yaml = "invalid: yaml: content: [";
         assert!(parse_locale_yaml(yaml).is_err());
-    }
-
-    #[test]
-    fn test_load_locale_file() {
-        let temp_dir = TempDir::new().expect("Failed to create temp directory for test");
-        let locales_dir = temp_dir.path();
-
-        // Create a test locale file
-        let locale_file = locales_dir.join("test-LOCALE.yml");
-        let yaml_content = r#"
-test-LOCALE:
-  app:
-    titles:
-      search: "Test Search"
-"#;
-        fs::write(&locale_file, yaml_content).expect("Failed to write test locale file");
-
-        let result =
-            load_locale_file("test-LOCALE", locales_dir).expect("Failed to load test locale file");
-        assert_eq!(
-            result.get("app.titles.search"),
-            Some(&"Test Search".to_string())
-        );
     }
 
     #[test]

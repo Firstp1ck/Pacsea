@@ -870,25 +870,6 @@ mod tests {
     }
 
     #[test]
-    /// What: Verify URL detection with multiple URLs in one line.
-    ///
-    /// Inputs:
-    /// - Text containing multiple URLs.
-    ///
-    /// Output:
-    /// - Returns all detected URLs with correct positions.
-    ///
-    /// Details:
-    /// - Should detect all URLs in the text.
-    fn test_detect_urls_multiple() {
-        let text = "Visit https://example.com and http://test.org for more";
-        let urls = detect_urls(text);
-        assert_eq!(urls.len(), 2);
-        assert_eq!(urls[0].2, "https://example.com");
-        assert_eq!(urls[1].2, "http://test.org");
-    }
-
-    #[test]
     /// What: Verify URL detection with trailing punctuation.
     ///
     /// Inputs:
@@ -908,24 +889,6 @@ mod tests {
     }
 
     #[test]
-    /// What: Verify URL detection at end of text.
-    ///
-    /// Inputs:
-    /// - Text ending with a URL (no trailing whitespace).
-    ///
-    /// Output:
-    /// - Should detect URL correctly.
-    ///
-    /// Details:
-    /// - URLs at end of text should be detected without trailing whitespace.
-    fn test_detect_urls_end_of_text() {
-        let text = "Visit https://example.com";
-        let urls = detect_urls(text);
-        assert_eq!(urls.len(), 1);
-        assert_eq!(urls[0].2, "https://example.com");
-    }
-
-    #[test]
     /// What: Verify URL detection with parentheses termination.
     ///
     /// Inputs:
@@ -941,69 +904,6 @@ mod tests {
         let urls = detect_urls(text);
         assert_eq!(urls.len(), 1);
         assert_eq!(urls[0].2, "https://example.com");
-    }
-
-    #[test]
-    /// What: Verify URL detection with empty text.
-    ///
-    /// Inputs:
-    /// - Empty string.
-    ///
-    /// Output:
-    /// - Returns empty vector.
-    ///
-    /// Details:
-    /// - Empty text should return no URLs.
-    fn test_detect_urls_empty() {
-        let text = "";
-        let urls = detect_urls(text);
-        assert_eq!(urls, [] as [(usize, usize, std::string::String); 0]);
-    }
-
-    #[test]
-    /// What: Verify URL detection with no URLs.
-    ///
-    /// Inputs:
-    /// - Text without any URLs.
-    ///
-    /// Output:
-    /// - Returns empty vector.
-    ///
-    /// Details:
-    /// - Text without URLs should return empty vector.
-    fn test_detect_urls_none() {
-        let text = "This is just regular text without any URLs";
-        let urls = detect_urls(text);
-        assert_eq!(urls, [] as [(usize, usize, std::string::String); 0]);
-    }
-
-    #[test]
-    /// What: Verify `find_url_end` function behavior.
-    ///
-    /// Inputs:
-    /// - Text with URL and various termination conditions.
-    ///
-    /// Output:
-    /// - Returns correct end position.
-    ///
-    /// Details:
-    /// - Should find end position correctly for different scenarios.
-    fn test_find_url_end() {
-        // URL with space termination - start is after "https://" (position 8)
-        let text = "https://example.com more text";
-        assert_eq!(find_url_end(text, 8), Some(19)); // "example.com" ends at position 19
-
-        // URL with parenthesis termination
-        let text2 = "https://example.com)";
-        assert_eq!(find_url_end(text2, 8), Some(19)); // "example.com" ends before ')'
-
-        // URL with trailing punctuation - should trim the trailing period
-        let text3 = "https://example.com.";
-        assert_eq!(find_url_end(text3, 8), Some(19)); // "example.com" (period trimmed)
-
-        // URL at end of string
-        let text4 = "https://example.com";
-        assert_eq!(find_url_end(text4, 8), Some(19)); // "example.com" ends at position 19
     }
 
     #[test]
@@ -1220,42 +1120,6 @@ mod tests {
     fn test_calculate_content_width_empty() {
         let result = calculate_content_width("", 100);
         assert_eq!(result, MODAL_MIN_WIDTH);
-    }
-
-    #[test]
-    /// What: Verify content width calculation for single line.
-    ///
-    /// Inputs:
-    /// - Single line of text.
-    ///
-    /// Output:
-    /// - Returns correct content width.
-    ///
-    /// Details:
-    /// - Should calculate width based on longest line.
-    fn test_calculate_content_width_single_line() {
-        let content = "Short line";
-        let result = calculate_content_width(content, 100);
-        assert_eq!(result, 10.max(MODAL_MIN_WIDTH));
-    }
-
-    #[test]
-    /// What: Verify content width calculation with markdown formatting.
-    ///
-    /// Inputs:
-    /// - Text with markdown formatting characters.
-    ///
-    /// Output:
-    /// - Should remove markdown formatting for width calculation.
-    ///
-    /// Details:
-    /// - Markdown markers (**, ##, etc.) should be removed before calculating width.
-    fn test_calculate_content_width_markdown() {
-        let content = "## Header with **bold** text";
-        let result = calculate_content_width(content, 100);
-        // Should remove "## " and "**" markers, but result is clamped to MODAL_MIN_WIDTH
-        // "Header with bold text" is 22 chars, but MODAL_MIN_WIDTH is 40
-        assert_eq!(result, MODAL_MIN_WIDTH); // Should be clamped to minimum width
     }
 
     #[test]

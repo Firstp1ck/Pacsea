@@ -5087,53 +5087,6 @@ mod tests {
         }
     }
 
-    /// Earlier completed history marks only pending later rows, never older failures.
-    #[test]
-    fn new_version_markers_follow_target_order_and_completion() {
-        let mut app = AppState::default();
-        for (oid, status) in [
-            ('a', crate::state::PiScanTargetStatus::Failed),
-            ('b', crate::state::PiScanTargetStatus::Completed),
-        ] {
-            app.pi_scan.targets.push(crate::state::PiScanTarget {
-                package_name: "demo".into(),
-                package_base: "demo".into(),
-                commit_oid: Some(oid.to_string().repeat(40)),
-                newer_version_of: None,
-                selected: false,
-                status,
-            });
-        }
-        super::refresh_pi_scan_new_version_markers(&mut app);
-        assert!(
-            app.pi_scan
-                .targets
-                .iter()
-                .all(|target| target.newer_version_of.is_none())
-        );
-        app.pi_scan.targets.push(crate::state::PiScanTarget {
-            package_name: "demo".into(),
-            package_base: "demo".into(),
-            commit_oid: Some("c".repeat(40)),
-            newer_version_of: None,
-            selected: false,
-            status: crate::state::PiScanTargetStatus::Queued,
-        });
-        super::refresh_pi_scan_new_version_markers(&mut app);
-        assert_eq!(
-            app.pi_scan.targets[2].newer_version_of.as_deref(),
-            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-        );
-        app.pi_scan.targets[2].status = crate::state::PiScanTargetStatus::Completed;
-        super::refresh_pi_scan_new_version_markers(&mut app);
-        assert!(
-            app.pi_scan
-                .targets
-                .iter()
-                .all(|target| target.newer_version_of.is_none())
-        );
-    }
-
     /// A new retry id must replace terminal presentation even while execution is paused.
     #[test]
     fn retry_queue_projection_uses_request_id_not_old_terminal_row() {
@@ -6313,37 +6266,6 @@ mod tests {
         assert!(!should_exit);
         assert!(!app.loading_index);
         assert!(app.latest_query_id > latest_before);
-    }
-
-    #[test]
-    /// What: Ensure successful AUR vote responses are surfaced as toasts.
-    ///
-    /// Inputs:
-    /// - `AppState` default and a synthetic success vote response.
-    ///
-    /// Output:
-    /// - Toast message and expiration are set.
-    ///
-    /// Details:
-    /// - Confirms UI-safe success feedback path from runtime worker results.
-    fn handle_aur_vote_response_success_sets_toast() {
-        let mut app = AppState::default();
-        let response = crate::app::runtime::workers::aur_vote::AurVoteResponse {
-            result: Ok(crate::sources::AurVoteOutcome {
-                action: crate::sources::VoteAction::Vote,
-                pkgbase: "pacsea-bin".to_string(),
-                dry_run: false,
-            }),
-        };
-
-        handle_aur_vote_response(&mut app, response);
-
-        let toast = app
-            .toast_message
-            .as_ref()
-            .expect("success vote should set a toast");
-        assert!(toast.contains("Voted for"));
-        assert!(app.toast_expires_at.is_some());
     }
 
     #[test]

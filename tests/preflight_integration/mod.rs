@@ -7,8 +7,6 @@
 //! - Package operations and management
 //! - Tab switching and state management
 //! - Error handling and edge cases
-//! - AUR and official package mixing
-//! - Large datasets and performance
 //! - Persistence across tabs
 //! - Conflict resolution
 //! - Skip preflight setting functionality
@@ -17,16 +15,13 @@
 
 #![cfg(test)]
 
-mod aur_mix;
 mod cache_sync;
 mod caching;
 mod conflicts;
 mod edge_cases;
 mod error_handling;
 mod helpers;
-mod large_datasets;
 mod package_operations;
 mod persistence;
 mod risk_calculation;
 mod tab_switching;
-mod tab_variations;

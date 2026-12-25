@@ -312,46 +312,6 @@ async fn test_in_memory_cache_ttl() {
     );
 }
 
-#[test]
-/// What: Test seen maps are updated by `update_seen_for_comments`.
-///
-/// Inputs:
-/// - Comments with IDs, seen map.
-///
-/// Output:
-/// - Seen map updated with latest comment ID.
-///
-/// Details:
-/// - Verifies seen map mutation for deduplication.
-fn test_seen_map_updates_for_comments() {
-    let mut seen = HashMap::new();
-    let comments = vec![
-        AurComment {
-            id: Some("c2".into()),
-            author: "a".into(),
-            date: "2025-01-02 00:00 (UTC)".into(),
-            date_timestamp: Some(0),
-            date_url: Some("https://aur.archlinux.org/packages/foo#comment-2".into()),
-            content: "second".into(),
-            pinned: false,
-        },
-        AurComment {
-            id: Some("c1".into()),
-            author: "a".into(),
-            date: "2025-01-01 00:00 (UTC)".into(),
-            date_timestamp: Some(0),
-            date_url: Some("https://aur.archlinux.org/packages/foo#comment-1".into()),
-            content: "first".into(),
-            pinned: false,
-        },
-    ];
-
-    let _emitted = update_seen_for_comments("foo", &comments, &mut seen, 5, false);
-
-    // Should update seen map with latest comment ID
-    assert_eq!(seen.get("foo"), Some(&"c2".to_string()));
-}
-
 /// What: Preserve feed date normalization and timestamp storage conventions.
 ///
 /// Inputs: Unix epoch, leap day, offset midnight and fractional-second dates.

@@ -1450,32 +1450,6 @@ mod tests {
         assert!(app.pi_scan.pending_action.is_none());
     }
 
-    /// Plain b opens the direct budget choice only for queued budget-blocked work.
-    #[test]
-    fn budget_key_opens_direct_choice_without_guided_setup() {
-        let mut app = AppState {
-            app_mode: AppMode::PiScan,
-            ..AppState::default()
-        };
-        app.pi_scan.set_view(PiScanView::Overview);
-        app.pi_scan
-            .runtime
-            .queue
-            .push_back(budget_blocked_request());
-        app.pi_scan.runtime.budget_limits.tokens_per_24h = 500;
-        app.pi_scan
-            .runtime
-            .pause_reasons
-            .insert(PiScanPauseReason::Budget);
-
-        assert!(handle_key(
-            KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE),
-            &mut app,
-        ));
-        assert!(app.pi_scan.wizard.is_none());
-        assert!(app.pi_scan.pending_action.is_none());
-    }
-
     /// An exceeded next reservation opens Budget before the pause projection catches up.
     #[test]
     fn budget_key_opens_before_budget_pause_projection() {

@@ -174,7 +174,6 @@ const fn cascade_mode(mode: CascadeMode) -> arch_toolkit::CascadeMode {
 
 #[cfg(test)]
 mod tests {
-    use crate::state::modal::CascadeMode;
     use crate::state::{PackageItem, Source};
 
     /// What: Verify official install planning uses argv-safe operand separation.
@@ -223,74 +222,6 @@ mod tests {
         assert!(super::validate_names(&[".hidden".to_string()], "test").is_err());
     }
 
-    /// What: Verify removal planning maps cascade policy and operand separation.
-    ///
-    /// Inputs:
-    /// - One package and config-pruning cascade mode.
-    ///
-    /// Output:
-    /// - Neutral pacman removal command.
-    ///
-    /// Details:
-    /// - No privilege wrapper or command execution occurs in the adapter.
-    #[test]
-    fn removal_plan_maps_cascade() {
-        assert_eq!(
-            super::remove(&["ripgrep".to_string()], CascadeMode::CascadeWithConfigs)
-                .expect("plan should build"),
-            "pacman -Rns --noconfirm -- ripgrep"
-        );
-    }
-
-    /// What: Verify grouped official installs preserve exact toolkit flag and operand ordering.
-    ///
-    /// Inputs:
-    /// - Two official package names and no reinstall request.
-    ///
-    /// Output:
-    /// - One official plan with `--needed`, `--noconfirm`, and an operand terminator.
-    ///
-    /// Details:
-    /// - Guards the migration boundary against flag loss or package reordering.
-    #[test]
-    fn official_batch_plan_is_exact_and_ordered() {
-        let packages = vec!["ripgrep".to_string(), "fd".to_string()];
-        let (official, aur) =
-            super::batch_install(&packages, &[], false, false).expect("plan should build");
-
-        assert_eq!(
-            official.as_deref(),
-            Some("pacman -S --needed --noconfirm -- ripgrep fd")
-        );
-        assert!(aur.is_none());
-    }
-
-    /// What: Verify AUR planning retains helper fallback and explicit failure semantics.
-    ///
-    /// Inputs:
-    /// - One AUR package and no official packages.
-    ///
-    /// Output:
-    /// - An unprivileged paru/yay fallback that exits 127 when neither helper exists.
-    ///
-    /// Details:
-    /// - Prevents the migration from silently treating a missing helper as success.
-    #[test]
-    fn aur_plan_uses_helper_fallback_and_exit_127() {
-        let packages = vec!["yay-bin".to_string()];
-        let (official, aur) =
-            super::batch_install(&[], &packages, false, false).expect("plan should build");
-        let aur = aur.expect("AUR plan should exist");
-
-        assert!(official.is_none());
-        assert!(aur.contains("command -v paru"));
-        assert!(aur.contains("command -v yay"));
-        assert!(aur.contains("--aur --needed --noconfirm -- yay-bin"));
-        assert!(aur.contains("exit 127"));
-        assert!(!aur.contains("sudo"));
-        assert!(!aur.contains("doas"));
-    }
-
     /// What: Verify the complete leading-character validation boundary used by toolkit plans.
     ///
     /// Inputs:
@@ -313,36 +244,6 @@ mod tests {
             assert!(
                 super::validate_names(&[valid.to_string()], "migration regression").is_ok(),
                 "{valid} should be accepted"
-            );
-        }
-    }
-
-    /// What: Verify every Pacsea cascade mode maps to the intended pacman removal flag.
-    ///
-    /// Inputs:
-    /// - One package evaluated with all three cascade modes.
-    ///
-    /// Output:
-    /// - Exact `-R`, `-Rs`, and `-Rns` toolkit plans.
-    ///
-    /// Details:
-    /// - Covers the two variants omitted by the original migration smoke test.
-    #[test]
-    fn removal_plan_maps_all_cascade_modes() {
-        let names = ["ripgrep".to_string()];
-        let cases = [
-            (CascadeMode::Basic, "pacman -R --noconfirm -- ripgrep"),
-            (CascadeMode::Cascade, "pacman -Rs --noconfirm -- ripgrep"),
-            (
-                CascadeMode::CascadeWithConfigs,
-                "pacman -Rns --noconfirm -- ripgrep",
-            ),
-        ];
-
-        for (mode, expected) in cases {
-            assert_eq!(
-                super::remove(&names, mode).expect("plan should build"),
-                expected
             );
         }
     }

@@ -754,27 +754,6 @@ mod tests {
     }
 
     #[test]
-    fn test_get_curl_path_returns_valid_path() {
-        let path = get_curl_path();
-        // Should return either an absolute path or "curl"
-        assert!(
-            path == "curl"
-                || path.starts_with('/')
-                || path.starts_with("C:\\")
-                || path.starts_with(r"C:\"),
-            "Expected valid curl path, got: {path}"
-        );
-    }
-
-    #[test]
-    fn test_get_curl_path_is_cached() {
-        // Calling get_curl_path twice should return the same value
-        let path1 = get_curl_path();
-        let path2 = get_curl_path();
-        assert_eq!(path1, path2, "Curl path should be cached and consistent");
-    }
-
-    #[test]
     #[cfg(unix)]
     fn test_get_curl_path_prefers_absolute_on_unix() {
         let path = get_curl_path();

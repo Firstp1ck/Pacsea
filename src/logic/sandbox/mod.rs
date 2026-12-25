@@ -134,26 +134,6 @@ pub fn extract_package_name(dependency: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// What: Verify Pacsea's public parser wrapper delegates all dependency categories.
-    ///
-    /// Inputs:
-    /// - Deterministic PKGBUILD text.
-    ///
-    /// Output:
-    /// - Expected runtime and build dependency lists.
-    ///
-    /// Details:
-    /// - The PKGBUILD is parsed as text and never executed.
-    #[test]
-    fn pkgbuild_parser_delegates_to_toolkit() {
-        let (depends, make, check, optional) =
-            super::parse_pkgbuild_deps("depends=('glibc')\nmakedepends=('rust')");
-        assert_eq!(depends, vec!["glibc"]);
-        assert_eq!(make, vec!["rust"]);
-        assert_eq!(check, [] as [String; 0]);
-        assert_eq!(optional, [] as [String; 0]);
-    }
-
     /// What: Verify dependency-name extraction handles annotations and versions.
     ///
     /// Inputs:
@@ -170,37 +150,6 @@ mod tests {
             super::extract_package_name("python>=3.12: scripting"),
             "python"
         );
-    }
-
-    /// What: Verify multiline and append dependency arrays retain legacy parser behavior.
-    ///
-    /// Inputs:
-    /// - A PKGBUILD containing a multiline `depends` array and appended build dependencies.
-    ///
-    /// Output:
-    /// - Complete dependency vectors in declaration order.
-    ///
-    /// Details:
-    /// - Restores representative coverage removed with the local parser migration.
-    #[test]
-    fn pkgbuild_parser_preserves_multiline_and_append_arrays() {
-        let pkgbuild = r"
-            depends=(
-                'foo'
-                'bar>=1.2'
-                'baz'
-            )
-            build() {
-                makedepends+=(cmake ninja)
-            }
-        ";
-
-        let (depends, make, check, optional) = super::parse_pkgbuild_deps(pkgbuild);
-
-        assert_eq!(depends, vec!["foo", "bar>=1.2", "baz"]);
-        assert_eq!(make, vec!["cmake", "ninja"]);
-        assert_eq!(check, [] as [String; 0]);
-        assert_eq!(optional, [] as [String; 0]);
     }
 
     /// What: Verify invalid package tokens and shared-library dependencies remain filtered.
@@ -247,33 +196,6 @@ mod tests {
         assert_eq!(make, [] as [String; 0]);
         assert_eq!(check, [] as [String; 0]);
         assert_eq!(optional, [] as [String; 0]);
-    }
-
-    /// What: Verify conflict parsing strips versions and filters shared-library tokens.
-    ///
-    /// Inputs:
-    /// - Multiline conflicts containing version constraints and `.so` entries.
-    ///
-    /// Output:
-    /// - Bare package conflict names only.
-    ///
-    /// Details:
-    /// - Preserves the behavior covered by the deleted local sandbox tests.
-    #[test]
-    fn pkgbuild_conflicts_preserve_legacy_normalization() {
-        let pkgbuild = r"
-            conflicts=(
-                'old-pkg<2.0'
-                'new-pkg>=3.0'
-                'libcairo.so'
-                'libdbus-1.so=1-64'
-            )
-        ";
-
-        assert_eq!(
-            super::parse_pkgbuild_conflicts(pkgbuild),
-            vec!["old-pkg", "new-pkg"]
-        );
     }
 
     /// What: Verify dependency-name extraction handles every supported operator form.

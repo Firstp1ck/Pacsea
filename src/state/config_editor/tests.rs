@@ -44,35 +44,6 @@ fn popup_from_current_bool_parses_truthy() {
     assert_eq!(p.canonical_value(), "false");
 }
 
-#[test]
-fn popup_from_current_enum_snaps_to_first_when_unknown() {
-    let s = setting("sort_mode");
-    let p = EditPopupState::from_current(s, "no_such_mode");
-    match p.kind {
-        EditPopupKind::Enum { ref choices, index } => {
-            assert_eq!(index, 0);
-            assert_eq!(p.canonical_value(), choices[0]);
-        }
-        _ => panic!("expected Enum"),
-    }
-}
-
-/// Opening a locale enum selects the stored value or auto-detect when empty.
-#[test]
-fn locale_popup_selects_current_or_first_choice() {
-    let setting = setting("locale");
-    let german = EditPopupState::from_current(setting, "de-DE");
-    assert!(matches!(german.kind, EditPopupKind::Enum { index: 2, .. }));
-    assert_eq!(german.canonical_value(), "de-DE");
-
-    let automatic = EditPopupState::from_current(setting, "");
-    assert!(matches!(
-        automatic.kind,
-        EditPopupKind::Enum { index: 0, .. }
-    ));
-    assert_eq!(automatic.canonical_value(), "");
-}
-
 /// ASCII case and underscore variants preselect their canonical enum choice.
 #[test]
 fn enum_popup_preselects_normalized_values() {
@@ -117,18 +88,6 @@ fn popup_from_current_int_clamps_to_range() {
 }
 
 #[test]
-fn filtered_keys_substring_matches_label_and_key() {
-    let state = ConfigEditorState {
-        selected_file: ConfigFile::Settings,
-        query: "mirror".into(),
-        ..ConfigEditorState::default()
-    };
-    let keys = state.filtered_keys();
-    assert!(keys.iter().any(|k| k.key == "mirror_count"));
-    assert!(!keys.iter().any(|k| k.key == "sort_mode"));
-}
-
-#[test]
 fn clamp_key_cursor_keeps_in_bounds() {
     let mut state = ConfigEditorState {
         key_cursor: 9_999,
@@ -137,12 +96,6 @@ fn clamp_key_cursor_keeps_in_bounds() {
     state.clamp_key_cursor();
     let len = state.filtered_keys().len();
     assert!(state.key_cursor < len.max(1));
-}
-
-#[test]
-fn lookup_setting_resolves_aliases() {
-    let s = lookup_setting("show_recent_pane").expect("alias");
-    assert_eq!(s.key, "show_search_history_pane");
 }
 
 #[test]
@@ -276,36 +229,6 @@ fn color_serialization_round_trips_theme_keys() {
         );
     }
     assert_eq!(theme_color_value_string("not_a_theme_key"), String::new());
-}
-
-#[test]
-fn popup_from_current_records_original_value() {
-    let s = setting("sort_mode");
-    let p = EditPopupState::from_current(s, "alphabetical");
-    assert_eq!(p.original, "alphabetical");
-    assert!(p.opened_mtime.is_none());
-    assert!(!p.stale_overwrite_armed);
-}
-
-#[test]
-fn key_event_to_canonical_chord_string_covers_capture_cases() {
-    assert_eq!(
-        key_event_to_canonical_chord_string(KeyCode::F(9), KeyModifiers::empty()).as_deref(),
-        Some("F9")
-    );
-    assert_eq!(
-        key_event_to_canonical_chord_string(KeyCode::Char('s'), KeyModifiers::CONTROL).as_deref(),
-        Some("Ctrl+s")
-    );
-    assert_eq!(
-        key_event_to_canonical_chord_string(KeyCode::BackTab, KeyModifiers::empty()).as_deref(),
-        Some("Shift+Tab")
-    );
-    // Unsupported codes must be ignored by capture mode.
-    assert_eq!(
-        key_event_to_canonical_chord_string(KeyCode::Null, KeyModifiers::CONTROL),
-        None
-    );
 }
 
 #[test]

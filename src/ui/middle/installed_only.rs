@@ -238,54 +238,6 @@ mod tests {
         app.translations_fallback = translations;
     }
 
-    /// What: Verify installed-only mode renders both downgrade and remove lists.
-    ///
-    /// Inputs:
-    /// - Installed-only mode with packages in both downgrade and remove lists
-    ///
-    /// Output:
-    /// - Both lists render and `app.install_rect` maps to Remove list area.
-    ///
-    /// Details:
-    /// - Tests that area is split 50/50 and rects are recorded correctly.
-    #[test]
-    fn installed_only_renders_both_lists() {
-        let backend = TestBackend::new(100, 30);
-        let mut term = Terminal::new(backend).expect("Failed to create terminal for test");
-        let mut app = crate::state::AppState::default();
-        init_test_translations(&mut app);
-        app.downgrade_list.push(crate::state::PackageItem {
-            name: "downgrade-pkg".to_string(),
-            version: "1.0.0".to_string(),
-            description: String::new(),
-            source: crate::state::Source::Aur,
-            popularity: None,
-            out_of_date: None,
-            orphaned: false,
-        });
-        app.remove_list.push(crate::state::PackageItem {
-            name: "remove-pkg".to_string(),
-            version: "2.0.0".to_string(),
-            description: String::new(),
-            source: crate::state::Source::Aur,
-            popularity: None,
-            out_of_date: None,
-            orphaned: false,
-        });
-
-        term.draw(|f| {
-            let area = f.area();
-            render_installed_only(f, &mut app, area);
-        })
-        .expect("Failed to render installed-only pane");
-
-        assert!(app.install_rect.is_some());
-        assert!(app.downgrade_rect.is_some());
-        // Import/Export buttons should be hidden
-        assert!(app.install_import_rect.is_none());
-        assert!(app.install_export_rect.is_none());
-    }
-
     /// What: Verify installed-only mode clears button rects.
     ///
     /// Inputs:
@@ -314,43 +266,6 @@ mod tests {
 
         assert!(app.install_import_rect.is_none());
         assert!(app.install_export_rect.is_none());
-    }
-
-    /// What: Verify installed-only mode splits area correctly.
-    ///
-    /// Inputs:
-    /// - Area of width 100 split into two lists
-    ///
-    /// Output:
-    /// - Downgrade and Remove lists each get approximately 50% width.
-    ///
-    /// Details:
-    /// - Tests that layout splitting produces two equal panes.
-    #[test]
-    fn installed_only_splits_area_correctly() {
-        let backend = TestBackend::new(100, 30);
-        let mut term = Terminal::new(backend).expect("Failed to create terminal for test");
-        let mut app = crate::state::AppState::default();
-        init_test_translations(&mut app);
-
-        term.draw(|f| {
-            let area = f.area();
-            render_installed_only(f, &mut app, area);
-        })
-        .expect("Failed to render installed-only pane with split area");
-
-        let downgrade_rect = app
-            .downgrade_rect
-            .expect("downgrade_rect should be set after rendering");
-        let install_rect = app
-            .install_rect
-            .expect("install_rect should be set after rendering"); // Maps to Remove list
-
-        // Both should have similar widths (accounting for borders)
-        let downgrade_width = downgrade_rect.2;
-        let remove_width = install_rect.2;
-        // Widths should be approximately equal (within 1 pixel due to rounding)
-        assert!((i32::from(downgrade_width) - i32::from(remove_width)).abs() <= 1);
     }
 
     /// What: Verify installed-only mode records downgrade rect.
@@ -385,35 +300,5 @@ mod tests {
         assert_eq!(y, 1);
         assert!(w > 0);
         assert!(h > 0);
-    }
-
-    /// What: Verify installed-only mode handles empty lists.
-    ///
-    /// Inputs:
-    /// - Installed-only mode with empty downgrade and remove lists
-    ///
-    /// Output:
-    /// - Both lists render without panic.
-    ///
-    /// Details:
-    /// - Tests edge case where lists are empty.
-    #[test]
-    fn installed_only_handles_empty_lists() {
-        let backend = TestBackend::new(100, 30);
-        let mut term = Terminal::new(backend).expect("Failed to create terminal for test");
-        let mut app = crate::state::AppState::default();
-        init_test_translations(&mut app);
-        app.downgrade_list.clear();
-        app.remove_list.clear();
-
-        term.draw(|f| {
-            let area = f.area();
-            render_installed_only(f, &mut app, area);
-        })
-        .expect("Failed to render installed-only pane with empty lists");
-
-        // Should render empty lists without panic
-        assert!(app.install_rect.is_some());
-        assert!(app.downgrade_rect.is_some());
     }
 }

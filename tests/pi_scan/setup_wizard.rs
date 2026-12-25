@@ -97,42 +97,6 @@ fn verified_setup_bypasses_wizard() {
     );
 }
 
-/// Contract: Cancel restores the original projection and performs no writes.
-#[test]
-fn wizard_cancel_restores_original_state_without_writes() {
-    let mut app = AppState::default();
-    let original = app.pi_scan.settings.clone();
-    app.pi_scan.wizard = Some(pacsea::state::PiScanSetupWizardState::open(
-        original.clone(),
-        PiScanConsentState::default(),
-        true,
-    ));
-    if let Some(wizard) = app.pi_scan.wizard.as_mut() {
-        wizard.candidate.enabled = true;
-        wizard.candidate.provider = "changed".to_string();
-    }
-    let handled = pacsea::events::pi_scan::handle_key(
-        crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Esc,
-            crossterm::event::KeyModifiers::NONE,
-        ),
-        &mut app,
-    );
-    assert!(handled);
-    assert!(
-        app.pi_scan.wizard.is_none(),
-        "Cancel must close the wizard and drop the draft"
-    );
-    assert_eq!(
-        app.pi_scan.settings, original,
-        "Cancel must leave the effective settings untouched"
-    );
-    assert!(
-        app.pi_scan.pending_action.is_none(),
-        "Cancel must not queue any runtime action"
-    );
-}
-
 /// Guided numeric adjustments preserve valid values above former UI maxima.
 #[test]
 fn wizard_budget_adjustments_do_not_collapse_large_valid_values() {

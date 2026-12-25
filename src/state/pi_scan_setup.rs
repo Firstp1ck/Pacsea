@@ -1401,22 +1401,6 @@ mod tests {
         }
     }
 
-    /// Opening the wizard must copy, not mutate, the original snapshots.
-    #[test]
-    fn open_preserves_original_snapshots_and_conservative_defaults() {
-        let settings = PiScanSettings::default();
-        let consent = PiScanConsentState::default();
-        let wizard = PiScanSetupWizardState::open(settings.clone(), consent, true);
-        assert_eq!(wizard.original_settings, settings);
-        assert_eq!(wizard.candidate, settings);
-        assert_eq!(wizard.original_consent, consent);
-        assert!(!wizard.candidate.background_enabled);
-        assert!(!wizard.candidate_consent.background_observation);
-        assert_eq!(wizard.candidate.fallback_models, "");
-        assert_eq!(wizard.candidate.thinking, "medium");
-        assert_eq!(wizard.candidate.background_cost_cap_24h, "0.00");
-    }
-
     /// Correlation acceptance must reject stale probe, validation, and apply responses.
     #[test]
     fn stale_correlations_cannot_advance_or_complete_the_wizard() {

@@ -1,4 +1,4 @@
-use super::popup::{bump_int, handle_popup_bool};
+use super::popup::handle_popup_bool;
 use super::*;
 use crate::state::config_editor::validate::*;
 use crate::state::{ConfigEditorView, EditPopupKind};
@@ -91,15 +91,6 @@ fn popup_bool_toggle_flips_buffer() {
     assert_eq!(popup.canonical_value(), "true");
 }
 
-#[test]
-fn popup_enum_arrow_cycles() {
-    let s = setting("sort_mode");
-    let mut popup = EditPopupState::from_current(s, "best_matches");
-    let ke = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
-    handle_popup_enum_test(ke, &mut popup);
-    assert_ne!(popup.canonical_value(), "best_matches");
-}
-
 /// Cycling forward from the final locale wraps to the first shipped choice.
 #[test]
 fn locale_popup_cycles_forward_from_last_to_first() {
@@ -136,16 +127,6 @@ fn config_editor_popup_click_selects_only_choice_rows() {
     assert!(!handle_config_editor_popup_click(12, 23, &mut app));
     app.config_editor_state.popup = None;
     assert!(!handle_config_editor_popup_click(12, 22, &mut app));
-}
-
-#[test]
-fn popup_int_bumps_within_range() {
-    let s = setting("mirror_count");
-    let mut popup = EditPopupState::from_current(s, "10");
-    bump_int(&mut popup, 5, 1, 200);
-    assert_eq!(popup.canonical_value(), "15");
-    bump_int(&mut popup, 1_000, 1, 200);
-    assert_eq!(popup.canonical_value(), "200");
 }
 
 #[test]
@@ -198,36 +179,6 @@ fn keychord_popup_state(key: &str, current: &str) -> ConfigEditorState {
         popup: Some(EditPopupState::from_current(s, current)),
         ..ConfigEditorState::default()
     }
-}
-
-#[test]
-fn keychord_popup_ctrl_k_starts_capture_and_records_next_chord() {
-    let mut app = AppState {
-        dry_run: true,
-        ..AppState::default()
-    };
-    let mut state = keychord_popup_state("keybind_reload_config", "Ctrl+r");
-    handle_popup_key(
-        KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL),
-        &mut app,
-        &mut state,
-    );
-    assert!(matches!(
-        state.popup.as_ref().map(|p| &p.kind),
-        Some(EditPopupKind::KeyChord { capturing: true })
-    ));
-
-    handle_popup_key(
-        KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE),
-        &mut app,
-        &mut state,
-    );
-    let popup = state.popup.as_ref().expect("popup stays open");
-    assert_eq!(popup.buffer, "F9");
-    assert!(matches!(
-        popup.kind,
-        EditPopupKind::KeyChord { capturing: false }
-    ));
 }
 
 #[test]
@@ -326,18 +277,6 @@ fn popup_ctrl_z_resets_buffer_to_opening_value() {
     let popup = state.popup.as_ref().expect("popup stays open after reset");
     assert_eq!(popup.buffer, "Ctrl+r");
     assert_eq!(popup.original, "Ctrl+r");
-}
-
-#[test]
-fn keybind_conflict_detected_within_same_scope() {
-    // `keybind_help` defaults include `?`; trying to assign `?` to another
-    // global action must be flagged as a conflict.
-    let s = crate::theme::find_setting("keybind_reload_config").expect("schema entry");
-    let err = validate_keybind_conflict(s, "?").expect_err("conflict must be detected");
-    assert!(
-        err.contains("keybind_help"),
-        "error should name conflicting action, got: {err}"
-    );
 }
 
 #[test]

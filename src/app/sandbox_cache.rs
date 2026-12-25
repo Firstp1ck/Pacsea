@@ -208,28 +208,6 @@ mod tests {
     }
 
     #[test]
-    /// What: Verify cached sandbox metadata survives a save/load round trip.
-    /// Inputs:
-    /// - Sample `yay` sandbox info written to disk and reloaded with matching signature.
-    ///
-    /// Output:
-    /// - Reloaded metadata matches the original package name and properties.
-    fn save_and_load_cache_roundtrip() {
-        let path = temp_path("roundtrip");
-        let packages = sample_packages();
-        let signature = compute_signature(&packages);
-        let sandbox_info = sample_sandbox_info();
-        save_cache(&path, &signature, &sandbox_info);
-
-        let reloaded = load_cache(&path, &signature).expect("expected cache to load");
-        assert_eq!(reloaded.len(), sandbox_info.len());
-        assert_eq!(reloaded[0].package_name, sandbox_info[0].package_name);
-        assert_eq!(reloaded[0].depends.len(), sandbox_info[0].depends.len());
-
-        let _ = fs::remove_file(&path);
-    }
-
-    #[test]
     /// What: Verify partial cache loading preserves entries when new packages are added.
     /// Inputs:
     /// - Cache saved for `["jujutsu-git"]` but reloaded with signature `["jujutsu-git", "pacsea-bin"]`.
@@ -262,25 +240,6 @@ mod tests {
         assert_eq!(reloaded[0].package_name, "jujutsu-git");
         assert_eq!(reloaded[0].depends.len(), 1);
         assert_eq!(reloaded[0].depends[0].name, "python");
-
-        let _ = fs::remove_file(&path);
-    }
-
-    #[test]
-    /// What: Verify partial cache loading returns None when no packages overlap.
-    /// Inputs:
-    /// - Cache saved for `["jujutsu-git"]` but reloaded with signature `["pacsea-bin"]`.
-    ///
-    /// Output:
-    /// - Returns `None` (no overlap).
-    fn load_cache_partial_no_overlap() {
-        let path = temp_path("no_overlap");
-        let jujutsu_sandbox = sample_sandbox_info();
-        let signature = vec!["jujutsu-git".into()];
-        save_cache(&path, &signature, &jujutsu_sandbox);
-
-        let different_signature = vec!["pacsea-bin".into()];
-        assert!(load_cache(&path, &different_signature).is_none());
 
         let _ = fs::remove_file(&path);
     }

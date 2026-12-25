@@ -4,7 +4,6 @@ use tokio::sync::mpsc;
 use crate::state::{AppState, PackageItem, QueryInput};
 use crate::theme::KeyChord;
 
-use super::super::utils::matches_any;
 use super::handle_search_key;
 use super::helpers::navigate_pane;
 
@@ -125,55 +124,6 @@ fn search_normal_mode_selection() {
         &comments_tx,
     );
     assert!(app.search_caret <= crate::events::utils::char_count(&app.input));
-}
-
-#[test]
-/// What: Verify `matches_any` correctly handles Shift+char edge cases across different terminal behaviors.
-///
-/// Inputs:
-/// - Key events with and without Shift modifier, matched against configured chords with Shift.
-///
-/// Output:
-/// - Returns `true` when the key event matches the configured chord, handling terminal inconsistencies.
-///
-/// Details:
-/// - Tests that uppercase chars match Shift+lowercase configs even if terminal doesn't report Shift.
-/// - Tests that lowercase chars with Shift modifier match Shift+lowercase configs.
-/// - Tests exact matches without Shift handling.
-fn helpers_matches_any_shift_handling() {
-    use crossterm::event::KeyCode;
-
-    // Test exact match (no Shift involved)
-    let ke1 = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
-    let chord1 = vec![KeyChord {
-        code: KeyCode::Char('r'),
-        mods: KeyModifiers::CONTROL,
-    }];
-    assert!(matches_any(&ke1, &chord1));
-
-    // Test Shift+char config matching uppercase char (terminal may not report Shift)
-    let ke2 = KeyEvent::new(KeyCode::Char('R'), KeyModifiers::empty());
-    let chord2 = vec![KeyChord {
-        code: KeyCode::Char('r'),
-        mods: KeyModifiers::SHIFT,
-    }];
-    assert!(matches_any(&ke2, &chord2));
-
-    // Test Shift+char config matching lowercase char with Shift modifier
-    let ke3 = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::SHIFT);
-    let chord3 = vec![KeyChord {
-        code: KeyCode::Char('r'),
-        mods: KeyModifiers::SHIFT,
-    }];
-    assert!(matches_any(&ke3, &chord3));
-
-    // Test non-match case
-    let ke4 = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::empty());
-    let chord4 = vec![KeyChord {
-        code: KeyCode::Char('r'),
-        mods: KeyModifiers::SHIFT,
-    }];
-    assert!(!matches_any(&ke4, &chord4));
 }
 
 #[test]

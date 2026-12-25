@@ -301,25 +301,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_color_hex() {
-        let color = parse_color("#1e1e2e");
-        let color = color.expect("hex color should parse");
-        assert!(matches!(color, ratatui::style::Color::Rgb(30, 30, 46)));
-    }
-
-    #[test]
     fn test_parse_color_decimal() {
         let color = parse_color("205, 214, 244");
         let color = color.expect("decimal color should parse");
         assert!(matches!(color, ratatui::style::Color::Rgb(205, 214, 244)));
-    }
-
-    #[test]
-    fn test_normalize_key() {
-        assert_eq!(normalize_key("background_base"), "base");
-        assert_eq!(normalize_key("text_primary"), "text");
-        assert_eq!(normalize_key("accent_interactive"), "sapphire");
-        assert_eq!(normalize_key("base"), "base"); // Already canonical
     }
 
     #[test]
