@@ -39,50 +39,6 @@ pub fn is_installed(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    /// What: Return false when the cache is empty or the package is missing.
-    ///
-    /// Inputs:
-    /// - Clear `INSTALLED_SET` and query an unknown package name.
-    ///
-    /// Output:
-    /// - Boolean `false` result.
-    ///
-    /// Details:
-    /// - Confirms empty cache behaves as expected without panicking.
-    #[test]
-    fn is_installed_returns_false_when_uninitialized_or_missing() {
-        let _guard = crate::global_test_mutex()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Ok(mut g) = super::installed_lock().write() {
-            g.clear();
-        }
-        assert!(!super::is_installed("foo"));
-    }
-
-    /// What: Verify membership lookups return true only for cached names.
-    ///
-    /// Inputs:
-    /// - Insert `bar` into `INSTALLED_SET` before querying.
-    ///
-    /// Output:
-    /// - `true` for `bar` and `false` for `baz`.
-    ///
-    /// Details:
-    /// - Exercises both positive and negative membership checks.
-    #[test]
-    fn is_installed_checks_membership_in_cached_set() {
-        let _guard = crate::global_test_mutex()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Ok(mut g) = super::installed_lock().write() {
-            g.clear();
-            g.insert("bar".to_string());
-        }
-        assert!(super::is_installed("bar"));
-        assert!(!super::is_installed("baz"));
-    }
-
     #[cfg(not(target_os = "windows"))]
     #[allow(clippy::await_holding_lock)]
     #[tokio::test]

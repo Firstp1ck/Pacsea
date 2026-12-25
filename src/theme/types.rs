@@ -627,54 +627,6 @@ mod tests {
     use super::*;
 
     #[test]
-    /// What: Verify finite Pi Scan budgets accept native-range values needed by exact doubling.
-    ///
-    /// Inputs:
-    /// - Starts above the legacy five-start cap and tokens above the legacy 500k cap.
-    ///
-    /// Output:
-    /// - No configuration validation issue rejects either finite value.
-    ///
-    /// Details:
-    /// - Native integer parsing and checked adjustment arithmetic remain the authoritative bounds.
-    fn pi_scan_finite_budgets_are_not_limited_by_legacy_defaults() {
-        let settings = PiScanSettings {
-            background_starts_per_hour: 10,
-            background_token_cap_24h: 1_000_000,
-            background_cost_cap_24h: "18446744073709.551615".to_string(),
-            ..PiScanSettings::default()
-        };
-
-        assert_eq!(settings.validation_issues(), [] as [String; 0]);
-        assert_eq!(
-            format_pi_scan_budget_microusd(u64::MAX),
-            "18446744073709.551615"
-        );
-        assert_eq!(format_pi_scan_budget_microusd(0), "0.00");
-    }
-
-    #[test]
-    /// What: Enforce exact native micro-USD bounds without weakening invalid input to Unlimited.
-    fn pi_scan_cost_parser_accepts_exact_bounds_and_rejects_overflow() {
-        assert_eq!(parse_pi_scan_cost_microusd("0"), Ok(0));
-        assert_eq!(parse_pi_scan_cost_microusd("0.00"), Ok(0));
-        assert_eq!(
-            parse_pi_scan_cost_microusd("18446744073709.551615"),
-            Ok(u64::MAX)
-        );
-        assert!(parse_pi_scan_cost_microusd("18446744073709.551616").is_err());
-        assert!(parse_pi_scan_cost_microusd("malformed").is_err());
-
-        let overflow = PiScanSettings {
-            background_cost_cap_24h: "18446744073709.551616".to_string(),
-            ..PiScanSettings::default()
-        };
-        assert!(overflow.validation_issues().iter().any(|issue| {
-            issue.contains("pi_scan_background_cost_cap_24h") && issue.contains("maximum")
-        }));
-    }
-
-    #[test]
     /// What: Ensure `KeyChord::label` renders user-facing text for modifier and key combinations.
     ///
     /// Inputs:

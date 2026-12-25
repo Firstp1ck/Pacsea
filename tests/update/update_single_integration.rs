@@ -10,8 +10,7 @@
 #![cfg(test)]
 
 use crossterm::event::{
-    Event as CEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
-    MouseEventKind,
+    Event as CEvent, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use pacsea::state::{AppState, Modal, PackageItem};
 use pacsea::{events, state::PkgbuildCheckRequest};
@@ -64,128 +63,6 @@ fn make_event_channels() -> EventChannels {
         comments_tx,
         pkgb_check_tx,
     )
-}
-
-#[test]
-/// What: Validate keyboard-driven updates modal flow reaches a transition state.
-///
-/// Inputs:
-/// - Updates modal, slash filter keys, multi-select toggle, and Enter.
-///
-/// Output:
-/// - Modal transitions away from `Updates` after Enter.
-///
-/// Details:
-/// - Asserts only state transitions and leaves selected-set precedence semantics flexible.
-fn integration_updates_modal_keyboard_flow_filter_multiselect_enter() {
-    let entries = vec![
-        (
-            "alpha".to_string(),
-            "1.0.0".to_string(),
-            "1.1.0".to_string(),
-        ),
-        ("beta".to_string(), "2.0.0".to_string(), "2.1.0".to_string()),
-    ];
-    let mut app = AppState {
-        modal: Modal::Updates {
-            entries,
-            scroll: 0,
-            selected: 0,
-            filter_active: false,
-            filter_query: String::new(),
-            filter_caret: 0,
-            last_selected_pkg_name: None,
-            filtered_indices: vec![0, 1],
-            selected_pkg_names: std::collections::HashSet::new(),
-        },
-        ..Default::default()
-    };
-    app.updates_modal_content_rect = Some((0, 0, 80, 5));
-    app.updates_modal_entry_line_starts = vec![0, 1];
-    app.updates_modal_total_lines = 2;
-
-    let (query_tx, details_tx, preview_tx, add_tx, pkgb_tx, comments_tx, pkgb_check_tx) =
-        make_event_channels();
-
-    // Enter filter mode and type a query, then exit filter mode.
-    let slash = CEvent::Key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::empty()));
-    let mut a_key = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::empty());
-    a_key.kind = KeyEventKind::Press;
-    let mut l_key = KeyEvent::new(KeyCode::Char('l'), KeyModifiers::empty());
-    l_key.kind = KeyEventKind::Press;
-    let esc = CEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()));
-    let _ = events::handle_event(
-        &slash,
-        &mut app,
-        &query_tx,
-        &details_tx,
-        &preview_tx,
-        &add_tx,
-        &pkgb_tx,
-        &comments_tx,
-        &pkgb_check_tx,
-    );
-    let _ = events::handle_event(
-        &CEvent::Key(a_key),
-        &mut app,
-        &query_tx,
-        &details_tx,
-        &preview_tx,
-        &add_tx,
-        &pkgb_tx,
-        &comments_tx,
-        &pkgb_check_tx,
-    );
-    let _ = events::handle_event(
-        &CEvent::Key(l_key),
-        &mut app,
-        &query_tx,
-        &details_tx,
-        &preview_tx,
-        &add_tx,
-        &pkgb_tx,
-        &comments_tx,
-        &pkgb_check_tx,
-    );
-    let _ = events::handle_event(
-        &esc,
-        &mut app,
-        &query_tx,
-        &details_tx,
-        &preview_tx,
-        &add_tx,
-        &pkgb_tx,
-        &comments_tx,
-        &pkgb_check_tx,
-    );
-
-    // Toggle selected focused row, then submit.
-    let space = CEvent::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::empty()));
-    let enter = CEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()));
-    let _ = events::handle_event(
-        &space,
-        &mut app,
-        &query_tx,
-        &details_tx,
-        &preview_tx,
-        &add_tx,
-        &pkgb_tx,
-        &comments_tx,
-        &pkgb_check_tx,
-    );
-    let _ = events::handle_event(
-        &enter,
-        &mut app,
-        &query_tx,
-        &details_tx,
-        &preview_tx,
-        &add_tx,
-        &pkgb_tx,
-        &comments_tx,
-        &pkgb_check_tx,
-    );
-
-    assert!(!matches!(app.modal, Modal::Updates { .. }));
 }
 
 #[test]

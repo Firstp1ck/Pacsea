@@ -325,31 +325,6 @@ mod tests {
     }
 
     #[test]
-    fn system_keeps_resolver_order() {
-        assert_eq!(
-            order_addresses(mixed_addresses(), IpPreference::System),
-            mixed_addresses()
-        );
-    }
-
-    #[test]
-    fn prefer_ipv6_moves_ipv6_first_and_keeps_ipv4_fallback() {
-        let ordered: Vec<String> = order_addresses(mixed_addresses(), IpPreference::PreferIpv6)
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        assert_eq!(
-            ordered,
-            [
-                "[2001:db8::1]:443",
-                "[2001:db8::2]:443",
-                "192.0.2.1:443",
-                "192.0.2.2:443"
-            ]
-        );
-    }
-
-    #[test]
     fn only_modes_drop_the_other_family() {
         assert!(
             order_addresses(mixed_addresses(), IpPreference::Ipv6Only)

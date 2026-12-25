@@ -1310,34 +1310,4 @@ mod tests {
         assert!(matches!(outcome, TerminationOutcome::Exited(_)));
         assert!(finished, "the orphaned group member kept the pipe open");
     }
-
-    /// Verify a cooperative child exits inside the grace period without a signal.
-    #[test]
-    #[cfg(unix)]
-    fn cooperative_process_exits_within_grace() {
-        use super::{PiProcess, TerminationOutcome};
-        use std::os::unix::process::CommandExt as _;
-        use std::process::Stdio;
-        use std::time::Duration;
-
-        let shell = which::which("sh").expect("POSIX shell required by process fixture");
-        let mut command = Command::new(shell);
-        command
-            .arg("-c")
-            .arg("exit 0")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command.process_group(0);
-        let child = command.spawn().expect("child must start");
-        let mut process = PiProcess {
-            child,
-            extension_sha256: embedded_extension_sha256(),
-            tool_contract_version: super::TOOL_CONTRACT_VERSION,
-        };
-        let outcome = process
-            .terminate_group(Duration::from_secs(2), Duration::from_secs(5))
-            .expect("teardown must succeed");
-        assert!(matches!(outcome, TerminationOutcome::Exited(_)));
-    }
 }

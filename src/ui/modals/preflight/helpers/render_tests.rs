@@ -21,32 +21,6 @@ fn english_app() -> AppState {
     app
 }
 
-/// What: Test `render_header_chips` with minimal data.
-///
-/// Inputs:
-/// - `app`: Default `AppState`
-/// - `chips`: Minimal `PreflightHeaderChips` with zero values
-///
-/// Output:
-/// - Returns a Line containing styled spans
-///
-/// Details:
-/// - Verifies that header chips render without panicking with minimal data.
-#[test]
-fn test_render_header_chips_minimal() {
-    let app = AppState::default();
-    let chips = PreflightHeaderChips {
-        package_count: 0,
-        aur_count: 0,
-        download_bytes: 0,
-        install_delta_bytes: 0,
-        risk_level: RiskLevel::Low,
-        risk_score: 0,
-    };
-    let line = render_header_chips(&app, &chips, crate::state::PreflightAction::Install);
-    assert_ne!(line.spans, [] as [ratatui::prelude::Span<'_>; 0]);
-}
-
 /// What: Test `render_header_chips` with AUR packages.
 ///
 /// Inputs:

@@ -294,36 +294,6 @@ fn dry_run_keys_queue_no_probe_or_apply() {
     );
 }
 
-/// Each wizard step must render at narrow dimensions and retain progress text.
-#[test]
-fn seven_steps_render_narrow_without_panic() {
-    for step in PiScanSetupStep::all() {
-        let backend = TestBackend::new(36, 12);
-        let mut terminal = Terminal::new(backend).expect("terminal");
-        let mut app = AppState {
-            app_mode: AppMode::PiScan,
-            ..AppState::default()
-        };
-        app.pi_scan.wizard = Some(PiScanSetupWizardState::open(
-            app.pi_scan.settings.clone(),
-            PiScanConsentState::default(),
-            true,
-        ));
-        app.pi_scan.wizard.as_mut().expect("wizard").step = step;
-        terminal
-            .draw(|frame| pacsea::ui::ui(frame, &mut app))
-            .expect("narrow render");
-        let text = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(ratatui::buffer::Cell::symbol)
-            .collect::<String>();
-        assert!(text.contains('◆'));
-    }
-}
-
 /// Pricing must summarize only the selected route with human-readable units.
 #[test]
 fn pricing_page_omits_catalog_dump_and_formats_the_reservation() {

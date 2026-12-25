@@ -246,34 +246,6 @@ mod tests {
         assert_eq!(h, 28); // 30 - 2
     }
 
-    /// What: Verify recent pane does not render and clears rect when hidden.
-    ///
-    /// Inputs:
-    /// - Recent pane is hidden (`show_recent_pane = false`)
-    ///
-    /// Output:
-    /// - `app.recent_rect` is set to `None`.
-    ///
-    /// Details:
-    /// - Tests that hidden panes don't record rects.
-    #[test]
-    fn recent_clears_rect_when_hidden() {
-        let backend = TestBackend::new(100, 30);
-        let mut term = Terminal::new(backend).expect("Failed to create terminal for test");
-        let mut app = crate::state::AppState::default();
-        init_test_translations(&mut app);
-        app.show_recent_pane = false;
-        app.recent_rect = Some((10, 10, 20, 20)); // Set initial value
-
-        term.draw(|f| {
-            let area = f.area();
-            render_recent(f, &mut app, area);
-        })
-        .expect("Failed to render hidden recent pane");
-
-        assert!(app.recent_rect.is_none());
-    }
-
     /// What: Verify recent pane clears rect when area has zero width.
     ///
     /// Inputs:

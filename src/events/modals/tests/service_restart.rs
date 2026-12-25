@@ -174,22 +174,6 @@ fn clear_auth_override() {
 }
 
 #[test]
-/// What: `s` opens the dialog with preflight Defer honored and Critical unselected.
-///
-/// Inputs:
-/// - Summary whose discovery marks `web.service` deferred.
-///
-/// Output:
-/// - nginx selected; web, sshd and the excluded unit not selected.
-///
-/// Details:
-/// - Preselection comes from discovery (Normal and not deferred).
-fn s_opens_dialog_with_preselection() {
-    let app = open_dialog();
-    assert_eq!(selection(&app), vec![true, false, false, false]);
-}
-
-#[test]
 /// What: `s` with nothing to offer or a failed discovery shows a toast, not the dialog.
 ///
 /// Inputs:

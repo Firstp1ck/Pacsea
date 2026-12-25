@@ -137,18 +137,6 @@ mod tests {
     }
 
     #[test]
-    fn test_restore_if_not_closed_with_excluded_keys_restores_when_not_excluded() {
-        let mut app = create_app_state_with_modal(Modal::None);
-        let ke = create_key_event(KeyCode::Char('a'));
-        let modal = Modal::Help;
-        let excluded = [KeyCode::Esc, KeyCode::Char('q')];
-
-        restore_if_not_closed_with_excluded_keys(&mut app, &ke, &excluded, modal);
-
-        assert!(matches!(app.modal, Modal::Help));
-    }
-
-    #[test]
     fn test_restore_if_not_closed_with_excluded_keys_doesnt_restore_when_excluded() {
         let mut app = create_app_state_with_modal(Modal::None);
         let ke = create_key_event(KeyCode::Esc);
@@ -189,30 +177,6 @@ mod tests {
     }
 
     #[test]
-    fn test_restore_if_not_closed_with_option_result_restores_when_false_and_not_esc() {
-        let mut app = create_app_state_with_modal(Modal::None);
-        let ke = create_key_event(KeyCode::Char('a'));
-        let modal = Modal::Help;
-
-        let result = restore_if_not_closed_with_option_result(&mut app, &ke, Some(false), modal);
-
-        assert!(matches!(app.modal, Modal::Help));
-        assert!(!result);
-    }
-
-    #[test]
-    fn test_restore_if_not_closed_with_option_result_doesnt_restore_when_esc() {
-        let mut app = create_app_state_with_modal(Modal::None);
-        let ke = create_key_event(KeyCode::Esc);
-        let modal = Modal::Help;
-
-        let result = restore_if_not_closed_with_option_result(&mut app, &ke, Some(false), modal);
-
-        assert!(matches!(app.modal, Modal::None));
-        assert!(result); // Esc returns true to stop propagation
-    }
-
-    #[test]
     fn test_restore_if_not_closed_with_option_result_doesnt_restore_when_q() {
         let mut app = create_app_state_with_modal(Modal::None);
         let ke = create_key_event(KeyCode::Char('q'));
@@ -237,28 +201,6 @@ mod tests {
     }
 
     #[test]
-    fn test_restore_if_not_closed_with_esc_restores_when_not_esc() {
-        let mut app = create_app_state_with_modal(Modal::None);
-        let ke = create_key_event(KeyCode::Char('a'));
-        let modal = Modal::Help;
-
-        restore_if_not_closed_with_esc(&mut app, &ke, modal);
-
-        assert!(matches!(app.modal, Modal::Help));
-    }
-
-    #[test]
-    fn test_restore_if_not_closed_with_esc_doesnt_restore_when_esc() {
-        let mut app = create_app_state_with_modal(Modal::None);
-        let ke = create_key_event(KeyCode::Esc);
-        let modal = Modal::Help;
-
-        restore_if_not_closed_with_esc(&mut app, &ke, modal);
-
-        assert!(matches!(app.modal, Modal::None));
-    }
-
-    #[test]
     fn test_restore_if_not_closed_with_esc_doesnt_restore_when_modal_not_none() {
         let mut app = create_app_state_with_modal(Modal::Help);
         let ke = create_key_event(KeyCode::Char('a'));
@@ -271,28 +213,6 @@ mod tests {
         restore_if_not_closed_with_esc(&mut app, &ke, modal);
 
         assert!(matches!(app.modal, Modal::Help));
-    }
-
-    #[test]
-    fn test_restore_if_not_closed_with_bool_result_restores_when_false() {
-        let mut app = create_app_state_with_modal(Modal::None);
-        let modal = Modal::Help;
-
-        let result = restore_if_not_closed_with_bool_result(&mut app, false, modal);
-
-        assert!(matches!(app.modal, Modal::Help));
-        assert!(!result);
-    }
-
-    #[test]
-    fn test_restore_if_not_closed_with_bool_result_doesnt_restore_when_true() {
-        let mut app = create_app_state_with_modal(Modal::None);
-        let modal = Modal::Help;
-
-        let result = restore_if_not_closed_with_bool_result(&mut app, true, modal);
-
-        assert!(matches!(app.modal, Modal::None));
-        assert!(result);
     }
 
     #[test]

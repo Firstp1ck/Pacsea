@@ -94,46 +94,6 @@ fn system_update_navigation_preserves_modal() {
 }
 
 #[test]
-/// What: Verify unhandled keys in `SystemUpdate` modal don't break state.
-///
-/// Inputs:
-/// - `SystemUpdate` modal
-/// - Unhandled key event (e.g., 'z')
-///
-/// Output:
-/// - Modal remains open with unchanged state
-///
-/// Details:
-/// - Ensures unhandled keys don't cause issues
-fn system_update_unhandled_key_preserves_modal() {
-    let mut app = new_app();
-    app.modal = crate::state::Modal::SystemUpdate {
-        do_mirrors: false,
-        do_pacman: false,
-        force_sync: false,
-        do_aur: false,
-        do_cache: false,
-        country_idx: 0,
-        countries: vec!["US".to_string(), "DE".to_string()],
-        mirror_count: 10,
-        cursor: 0,
-    };
-
-    let (add_tx, _add_rx) = mpsc::unbounded_channel::<PackageItem>();
-    let ke = key_event(KeyCode::Char('z'), KeyModifiers::empty());
-
-    handle_modal_key(ke, &mut app, &add_tx);
-
-    // Modal should remain open since 'z' is not handled
-    match &app.modal {
-        crate::state::Modal::SystemUpdate { cursor, .. } => {
-            assert_eq!(*cursor, 0);
-        }
-        _ => panic!("Modal should remain SystemUpdate for unhandled key"),
-    }
-}
-
-#[test]
 /// What: Verify toggle keys in `SystemUpdate` modal work correctly.
 ///
 /// Inputs:

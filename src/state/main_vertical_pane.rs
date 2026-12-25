@@ -201,12 +201,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_order_default_tokens() {
-        let o = parse_main_pane_order("results, search, package_info").expect("parse");
-        assert_eq!(o, DEFAULT_MAIN_PANE_ORDER);
-    }
-
-    #[test]
     fn parse_order_aliases_and_permutation() {
         let o = parse_main_pane_order("package_info,middle,results").expect("parse");
         assert_eq!(

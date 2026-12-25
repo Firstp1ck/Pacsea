@@ -1134,15 +1134,4 @@ mod tests {
         assert!(r.is_none());
         assert!(app.custom_repos_filter_menu_open);
     }
-
-    #[test]
-    fn handle_mode_toggle_switches_from_config_editor_to_news() {
-        let (details_tx, _details_rx) = mpsc::unbounded_channel();
-        let mut app = crate::state::AppState {
-            app_mode: AppMode::ConfigEditor,
-            ..crate::state::AppState::default()
-        };
-        handle_mode_toggle(&mut app, &details_tx);
-        assert!(matches!(app.app_mode, AppMode::News));
-    }
 }

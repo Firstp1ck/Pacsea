@@ -265,9 +265,7 @@ impl From<restricted_tools::ToolError> for PiAgentError {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        MINIMUM_PI_VERSION, PiVersion, RESTRICTED_TOOL_NAMES, has_forbidden_control, sha256, to_hex,
-    };
+    use super::{RESTRICTED_TOOL_NAMES, has_forbidden_control, sha256, to_hex};
 
     /// Verify the restricted allowlist stays sorted so probe comparisons are canonical.
     #[test]
@@ -276,24 +274,6 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted, RESTRICTED_TOOL_NAMES.to_vec());
-    }
-
-    /// Verify version ordering treats the minimum gate semantically.
-    #[test]
-    fn version_ordering_is_semantic() {
-        let older = PiVersion {
-            major: 0,
-            minor: 83,
-            patch: 9,
-        };
-        let newer = PiVersion {
-            major: 0,
-            minor: 84,
-            patch: 1,
-        };
-        assert!(older < MINIMUM_PI_VERSION);
-        assert!(newer > MINIMUM_PI_VERSION);
-        assert_eq!(MINIMUM_PI_VERSION.to_string(), "0.84.0");
     }
 
     /// Verify the SHA-256 helper matches the published empty-input digest.

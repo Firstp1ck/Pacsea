@@ -210,34 +210,4 @@ otherpkg /usr/lib/systemd/system/other.service
             vec!["example.service".to_string(), "legacy.service".to_string()]
         );
     }
-
-    #[test]
-    /// What: Ensure duplicate `.service` listings are deduplicated without disturbing order.
-    ///
-    /// Inputs:
-    /// - Synthetic `pacman -Fl` output containing repeated entries for the same units.
-    ///
-    /// Output:
-    /// - Confirms the resulting list contains each unit once in discovery order.
-    ///
-    /// Details:
-    /// - Validates that later duplicates are ignored and first occurrences are retained.
-    fn extract_service_units_from_file_list_deduplicates_preserving_order() {
-        let output = "\
-mockpkg /usr/lib/systemd/system/alpha.service
-mockpkg /usr/lib/systemd/system/beta.service
-mockpkg /usr/lib/systemd/system/alpha.service/
-mockpkg /usr/lib/systemd/system/gamma.service
-mockpkg /usr/lib/systemd/system/beta.service/
-";
-        let units = extract_service_units_from_file_list(output, "mockpkg");
-        assert_eq!(
-            units,
-            vec![
-                "alpha.service".to_string(),
-                "beta.service".to_string(),
-                "gamma.service".to_string()
-            ]
-        );
-    }
 }

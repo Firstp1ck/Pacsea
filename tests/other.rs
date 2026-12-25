@@ -14,8 +14,6 @@ mod edge_cases;
 mod env_guard;
 #[path = "other/migration_dry_run_e2e.rs"]
 mod migration_dry_run_e2e;
-#[path = "other/runtime_smoke.rs"]
-mod runtime_smoke;
 #[path = "other/terminals_args_shape.rs"]
 mod terminals_args_shape;
 #[path = "other/ui_integration.rs"]

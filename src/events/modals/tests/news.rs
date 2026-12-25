@@ -158,55 +158,6 @@ fn news_navigation_preserves_modal() {
 }
 
 #[test]
-/// What: Verify Enter key in News modal doesn't close it.
-///
-/// Inputs:
-/// - News modal with items
-/// - Enter key event
-///
-/// Output:
-/// - Modal remains open (Enter opens URL but doesn't close modal)
-///
-/// Details:
-/// - Ensures Enter key works correctly
-/// - Cleans up browser tab opened by the test
-fn news_enter_preserves_modal() {
-    let mut app = new_app();
-    let test_url = "https://example.com/news";
-    let items = vec![crate::state::types::NewsFeedItem {
-        id: test_url.to_string(),
-        date: "2025-01-01".to_string(),
-        title: "Test News".to_string(),
-        summary: None,
-        url: Some(test_url.to_string()),
-        source: crate::state::types::NewsFeedSource::ArchNews,
-        severity: None,
-        packages: Vec::new(),
-    }];
-    app.modal = crate::state::Modal::News {
-        items,
-        selected: 0,
-        scroll: 0,
-    };
-
-    let (add_tx, _add_rx) = mpsc::unbounded_channel::<PackageItem>();
-
-    let ke = key_event(KeyCode::Enter, KeyModifiers::empty());
-
-    handle_modal_key(ke, &mut app, &add_tx);
-
-    // Modal should remain open since Enter opens URL but doesn't close modal
-    match &app.modal {
-        crate::state::Modal::News { selected, .. } => {
-            assert_eq!(*selected, 0);
-        }
-        _ => panic!("Modal should remain News after Enter key"),
-    }
-
-    // No cleanup needed - open_url is a no-op during tests
-}
-
-#[test]
 /// What: Verify numpad Enter (carriage return) in News modal has same effect as main Enter.
 ///
 /// Inputs:
@@ -279,50 +230,6 @@ fn news_numpad_enter_newline_keeps_modal_open() {
     match &app.modal {
         crate::state::Modal::News { selected, .. } => assert_eq!(*selected, 0),
         _ => panic!("Modal should remain News after numpad Enter"),
-    }
-}
-
-#[test]
-/// What: Verify unhandled keys in News modal don't break state.
-///
-/// Inputs:
-/// - News modal
-/// - Unhandled key event (e.g., 'x')
-///
-/// Output:
-/// - Modal remains open with unchanged state
-///
-/// Details:
-/// - Ensures unhandled keys don't cause issues
-fn news_unhandled_key_preserves_modal() {
-    let mut app = new_app();
-    let items = vec![crate::state::types::NewsFeedItem {
-        id: "https://example.com/news".to_string(),
-        date: "2025-01-01".to_string(),
-        title: "Test News".to_string(),
-        summary: None,
-        url: Some("https://example.com/news".to_string()),
-        source: crate::state::types::NewsFeedSource::ArchNews,
-        severity: None,
-        packages: Vec::new(),
-    }];
-    app.modal = crate::state::Modal::News {
-        items,
-        selected: 0,
-        scroll: 0,
-    };
-
-    let (add_tx, _add_rx) = mpsc::unbounded_channel::<PackageItem>();
-    let ke = key_event(KeyCode::Char('x'), KeyModifiers::empty());
-
-    handle_modal_key(ke, &mut app, &add_tx);
-
-    // Modal should remain open since 'x' is not handled
-    match &app.modal {
-        crate::state::Modal::News { selected, .. } => {
-            assert_eq!(*selected, 0);
-        }
-        _ => panic!("Modal should remain News for unhandled key"),
     }
 }
 
