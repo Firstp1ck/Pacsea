@@ -595,8 +595,16 @@ fn write_or_update_aur_host_config(
     lines: &mut Vec<String>,
 ) -> Result<Option<String>, String> {
     let desired = desired_aur_host_block();
-    let mut content = fs::read_to_string(config_path).unwrap_or_default();
-    if let Some((start, end, existing)) = find_host_block(&content, AUR_HOST) {
+    let mut content = match fs::read_to_string(config_path) {
+        Ok(existing) => existing,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => {
+            return Err(format!(
+                "could not read existing SSH config ({err}); file left unchanged. Check permissions and UTF-8 encoding, then retry."
+            ));
+        }
+    };
+    let update_line = if let Some((start, end, existing)) = find_host_block(&content, AUR_HOST) {
         if block_has_required_directives(&existing) {
             lines.push(format!(
                 "SSH config already contains required '{AUR_HOST}'."
@@ -610,7 +618,7 @@ fn write_or_update_aur_host_config(
             return Ok(Some(existing));
         }
         content.replace_range(start..end, &desired);
-        lines.push(format!("Overwrote existing '{AUR_HOST}' host block."));
+        format!("Overwrote existing '{AUR_HOST}' host block.")
     } else {
         if !content.is_empty() && !content.ends_with('\n') {
             content.push('\n');
@@ -619,19 +627,10 @@ fn write_or_update_aur_host_config(
             content.push('\n');
         }
         content.push_str(&desired);
-        lines.push(format!("Added new '{AUR_HOST}' host block."));
-    }
-    fs::write(config_path, content).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(err) = fs::set_permissions(config_path, fs::Permissions::from_mode(0o600)) {
-            lines.push(format!(
-                "Warning: could not set '{}' permissions to 600: {err}",
-                config_path.display()
-            ));
-        }
-    }
+        format!("Added new '{AUR_HOST}' host block.")
+    };
+    crate::theme::atomic_write(config_path, &content).map_err(|err| err.to_string())?;
+    lines.push(update_line);
     Ok(None)
 }
 
@@ -760,5 +759,249 @@ mod tests {
         );
         let _ = fs::remove_file(path);
         let _ = fs::remove_dir(ssh_dir);
+    }
+
+    #[test]
+    fn write_or_update_preserves_file_on_invalid_utf8() {
+        let dir = tempfile::tempdir().expect("temp dir should be creatable");
+        let path = dir.path().join("config");
+        let original = b"Host prod\n  User deploy\n  # invalid utf-8 \xff\xfe\n";
+        fs::write(&path, original).expect("should write invalid utf-8 ssh config");
+
+        let mut lines = Vec::new();
+        let result = write_or_update_aur_host_config(&path, false, &mut lines);
+        assert!(
+            result.is_err(),
+            "invalid UTF-8 ssh config must return an error instead of overwriting"
+        );
+        assert_eq!(
+            fs::read(&path).expect("ssh config should remain readable as bytes"),
+            original,
+            "invalid UTF-8 ssh config must stay untouched on disk"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_or_update_preserves_file_on_permission_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("temp dir should be creatable");
+        let path = dir.path().join("config");
+        let original = b"Host prod\n  User deploy\n";
+        fs::write(&path, original).expect("should write temp ssh config");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o200))
+            .expect("should set write-only mode");
+
+        let mut lines = Vec::new();
+        let result = write_or_update_aur_host_config(&path, false, &mut lines);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+            .expect("should restore readable mode");
+
+        assert!(
+            result.is_err(),
+            "unreadable ssh config must return an error instead of overwriting"
+        );
+        assert_eq!(
+            fs::read(&path).expect("ssh config bytes should remain intact"),
+            original,
+            "unreadable ssh config must stay untouched on disk"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_or_update_preserves_symlink_and_restrictive_permissions() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::tempdir().expect("temp dir should be creatable");
+        let target_dir = dir.path().join("dotfiles");
+        fs::create_dir_all(&target_dir).expect("should create target dir");
+        let target = target_dir.join("ssh_config");
+        let original = "Host github.com\n  User git\n";
+        fs::write(&target, original).expect("should write target config");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600))
+            .expect("should set restrictive mode on target");
+
+        let link = dir.path().join("config");
+        symlink(&target, &link).expect("should create ssh config symlink");
+
+        let mut lines = Vec::new();
+        let result =
+            write_or_update_aur_host_config(&link, false, &mut lines).expect("update should work");
+        assert!(result.is_none());
+
+        let link_meta = fs::symlink_metadata(&link).expect("symlink should still exist");
+        assert!(
+            link_meta.file_type().is_symlink(),
+            "ssh config symlink must not be replaced by a regular file"
+        );
+        assert_eq!(
+            fs::read_link(&link).expect("read_link should succeed"),
+            target,
+            "ssh config symlink target must remain unchanged"
+        );
+        let target_mode = fs::metadata(&target)
+            .expect("target metadata should be readable")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            target_mode, 0o600,
+            "ssh config target must keep 0o600 permissions"
+        );
+        let body = fs::read_to_string(&target).expect("target should be readable");
+        assert!(body.contains("Host github.com"));
+        assert!(body.contains("Host aur.archlinux.org"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_or_update_creates_missing_file_with_restrictive_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temp dir should be creatable");
+        let path = dir.path().join("config");
+        let mut lines = Vec::new();
+        let result =
+            write_or_update_aur_host_config(&path, false, &mut lines).expect("missing should work");
+        assert!(result.is_none());
+        let mode = fs::metadata(&path)
+            .expect("created config metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "newly created ssh config must have mode 0o600");
+        let body = fs::read_to_string(&path).expect("created config body");
+        assert!(body.contains("Host aur.archlinux.org"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_or_update_preserves_symlink_target_on_invalid_utf8() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().expect("temp dir should be creatable");
+        let target = dir.path().join("real_config");
+        let original = b"Host corp\n  # \xff\xfe\n";
+        fs::write(&target, original).expect("write invalid utf-8 target");
+        let link = dir.path().join("config");
+        symlink(&target, &link).expect("create symlink");
+
+        let mut lines = Vec::new();
+        let err = write_or_update_aur_host_config(&link, false, &mut lines)
+            .expect_err("invalid utf-8 symlink target must fail");
+        assert!(err.contains("left unchanged"), "unexpected error: {err}");
+        assert!(
+            fs::symlink_metadata(&link)
+                .expect("symlink metadata")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read(&target).expect("target bytes"), original);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_or_update_rejects_read_only_file_and_symlink_target() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("temp dir should be creatable");
+
+        // Direct read-only file (0o400) inside a writable directory.
+        let direct = dir.path().join("direct_config");
+        let original = "Host prod\n  User deploy\n";
+        fs::write(&direct, original).expect("write direct config");
+        fs::set_permissions(&direct, fs::Permissions::from_mode(0o400)).expect("chmod 0400");
+
+        let mut lines = Vec::new();
+        let err = write_or_update_aur_host_config(&direct, false, &mut lines)
+            .expect_err("read-only ssh config must reject write");
+        assert_ne!(err, "");
+        assert_eq!(
+            fs::metadata(&direct)
+                .expect("direct meta")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o400
+        );
+        assert_eq!(fs::read_to_string(&direct).expect("direct body"), original);
+        fs::set_permissions(&direct, fs::Permissions::from_mode(0o600)).expect("restore mode");
+
+        // Symlink pointing to a read-only target (0o400).
+        let target = dir.path().join("ro_target");
+        fs::write(&target, original).expect("write ro target");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o400)).expect("chmod 0400");
+        let link = dir.path().join("ro_link");
+        symlink(&target, &link).expect("create symlink");
+
+        let mut link_lines = Vec::new();
+        let err = write_or_update_aur_host_config(&link, false, &mut link_lines)
+            .expect_err("symlink to read-only ssh config must reject write");
+        assert_ne!(err, "");
+        assert!(
+            fs::symlink_metadata(&link)
+                .expect("link meta")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::metadata(&target)
+                .expect("target meta")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o400
+        );
+        assert_eq!(fs::read_to_string(&target).expect("target body"), original);
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).expect("restore mode");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_or_update_enforces_0600_under_restrictive_umask() {
+        use nix::sys::stat::{Mode, umask};
+        use std::os::unix::fs::PermissionsExt;
+
+        /// Guard that restores process umask on drop.
+        struct UmaskGuard(Mode);
+        impl Drop for UmaskGuard {
+            fn drop(&mut self) {
+                let _ = umask(self.0);
+            }
+        }
+
+        let _guard = crate::theme::test_mutex()
+            .lock()
+            .expect("Test mutex poisoned");
+        let dir = tempfile::tempdir().expect("temp dir should be creatable");
+        let path = dir.path().join("config");
+
+        let prev = umask(Mode::S_IRUSR);
+        let _umask_guard = UmaskGuard(prev);
+
+        let mut lines = Vec::new();
+        let result = write_or_update_aur_host_config(&path, false, &mut lines)
+            .expect("write under umask 0400 should succeed");
+        assert!(result.is_none());
+
+        let mode = fs::metadata(&path)
+            .expect("created config metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            mode, 0o600,
+            "ssh config must be 0o600 even under restrictive umask 0400"
+        );
+        let body = fs::read_to_string(&path).expect("created config must remain readable");
+        assert!(body.contains("Host aur.archlinux.org"));
     }
 }
