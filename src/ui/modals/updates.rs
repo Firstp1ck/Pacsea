@@ -268,8 +268,7 @@ fn split_token_by_display_width(token: &str, max_width: usize) -> Vec<String> {
     for ch in token.chars() {
         let ch_width = ch.width().unwrap_or(0);
         if current_width + ch_width > width_limit && !current.is_empty() {
-            chunks.push(current);
-            current = String::new();
+            chunks.push(std::mem::take(&mut current));
             current_width = 0;
         }
         current.push(ch);

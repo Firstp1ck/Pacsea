@@ -2096,23 +2096,22 @@ async fn revalidate_startup_consent(
                 confirmed_pricing_binding: current_setup.pricing_binding.clone(),
                 ..crate::pi_scan_orchestrator::PiScanSetupConsentState::default()
             };
-            let reset = runner
+            // Reset both, even when the first one fails, so no consent survives.
+            let policy_reset = runner
                 .update_runtime_policy(Some(runtime_consent), None, false, None)
-                .await
-                .and(
-                    runner
-                        .update_setup_consent(PiScanSetupConsentState {
-                            configuration_binding: String::new(),
-                            disclosure_confirmed: false,
-                            fallback_confirmed: false,
-                            background_paid_execution: false,
-                            readiness_warning_confirmed: false,
-                            confirmed_pi_version: current_setup.pi_version,
-                            confirmed_pricing_binding: current_setup.pricing_binding,
-                        })
-                        .await,
-                );
-            if let Err(error) = reset {
+                .await;
+            let consent_reset = runner
+                .update_setup_consent(PiScanSetupConsentState {
+                    configuration_binding: String::new(),
+                    disclosure_confirmed: false,
+                    fallback_confirmed: false,
+                    background_paid_execution: false,
+                    readiness_warning_confirmed: false,
+                    confirmed_pi_version: current_setup.pi_version,
+                    confirmed_pricing_binding: current_setup.pricing_binding,
+                })
+                .await;
+            if let Err(error) = policy_reset.and(consent_reset) {
                 reject(result_tx, error.to_string());
                 return None;
             }

@@ -362,7 +362,7 @@ impl PiScanRuntimeTransfer {
         let teardown = self
             .candidate
             .take()
-            .map_or_else(|| Ok(()), PreparedRuntime::teardown);
+            .map_or(Ok(()), PreparedRuntime::teardown);
         let rollback = self
             .commit
             .take()
@@ -1609,10 +1609,9 @@ fn parse_fallback_models(candidate: &PiScanSettings) -> Result<Vec<ModelChoice>,
         .map(str::trim)
         .filter(|value| !value.is_empty())
     {
-        let (provider, model) = fallback.split_once('/').map_or_else(
-            || (candidate.provider.as_str(), fallback),
-            |(provider, model)| (provider, model),
-        );
+        let (provider, model) = fallback
+            .split_once('/')
+            .unwrap_or((candidate.provider.as_str(), fallback));
         if provider.is_empty()
             || model.is_empty()
             || provider.trim() != provider

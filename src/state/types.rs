@@ -701,149 +701,6 @@ impl InstalledPackagesMode {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{InstalledPackagesMode, SortMode};
-
-    #[test]
-    /// What: Validate `SortMode` converts to and from configuration keys, including legacy aliases.
-    ///
-    /// Inputs:
-    /// - Known config keys, historical aliases, and a deliberately unknown key.
-    ///
-    /// Output:
-    /// - Returns the expected enum variants for recognised keys and `None` for the unknown entry.
-    ///
-    /// Details:
-    /// - Guards against accidental regressions when tweaking the accepted key list or canonical names.
-    fn state_sortmode_config_roundtrip_and_aliases() {
-        assert_eq!(SortMode::RepoThenName.as_config_key(), "alphabetical");
-        assert_eq!(
-            SortMode::from_config_key("alphabetical"),
-            Some(SortMode::RepoThenName)
-        );
-        assert_eq!(
-            SortMode::from_config_key("repo_then_name"),
-            Some(SortMode::RepoThenName)
-        );
-        assert_eq!(
-            SortMode::from_config_key("pacman"),
-            Some(SortMode::RepoThenName)
-        );
-        assert_eq!(
-            SortMode::from_config_key("aur_popularity"),
-            Some(SortMode::AurPopularityThenOfficial)
-        );
-        assert_eq!(
-            SortMode::from_config_key("popularity"),
-            Some(SortMode::AurPopularityThenOfficial)
-        );
-        assert_eq!(
-            SortMode::from_config_key("best_matches"),
-            Some(SortMode::BestMatches)
-        );
-        assert_eq!(
-            SortMode::from_config_key("relevance"),
-            Some(SortMode::BestMatches)
-        );
-        assert_eq!(SortMode::from_config_key("unknown"), None);
-    }
-
-    #[test]
-    /// What: Validate `InstalledPackagesMode` converts to and from configuration keys, including aliases.
-    ///
-    /// Inputs:
-    /// - Known config keys, aliases, case variations, whitespace, and a deliberately unknown key.
-    ///
-    /// Output:
-    /// - Returns the expected enum variants for recognised keys and `None` for the unknown entry.
-    ///
-    /// Details:
-    /// - Guards against accidental regressions when tweaking the accepted key list or canonical names.
-    /// - Verifies roundtrip conversions and case-insensitive parsing.
-    fn state_installedpackagesmode_config_roundtrip_and_aliases() {
-        // Test as_config_key for both variants
-        assert_eq!(InstalledPackagesMode::LeafOnly.as_config_key(), "leaf");
-        assert_eq!(InstalledPackagesMode::AllExplicit.as_config_key(), "all");
-
-        // Test from_config_key with canonical keys
-        assert_eq!(
-            InstalledPackagesMode::from_config_key("leaf"),
-            Some(InstalledPackagesMode::LeafOnly)
-        );
-        assert_eq!(
-            InstalledPackagesMode::from_config_key("all"),
-            Some(InstalledPackagesMode::AllExplicit)
-        );
-
-        // Test from_config_key with aliases
-        assert_eq!(
-            InstalledPackagesMode::from_config_key("leaf_only"),
-            Some(InstalledPackagesMode::LeafOnly)
-        );
-        assert_eq!(
-            InstalledPackagesMode::from_config_key("all_explicit"),
-            Some(InstalledPackagesMode::AllExplicit)
-        );
-
-        // Test roundtrip conversions
-        assert_eq!(
-            InstalledPackagesMode::from_config_key(InstalledPackagesMode::LeafOnly.as_config_key()),
-            Some(InstalledPackagesMode::LeafOnly)
-        );
-        assert_eq!(
-            InstalledPackagesMode::from_config_key(
-                InstalledPackagesMode::AllExplicit.as_config_key()
-            ),
-            Some(InstalledPackagesMode::AllExplicit)
-        );
-
-        // Test case insensitivity
-        assert_eq!(
-            InstalledPackagesMode::from_config_key("LEAF"),
-            Some(InstalledPackagesMode::LeafOnly)
-        );
-        assert_eq!(
-            InstalledPackagesMode::from_config_key("Leaf"),
-            Some(InstalledPackagesMode::LeafOnly)
-        );
-        assert_eq!(
-            InstalledPackagesMode::from_config_key("LEAF_ONLY"),
-            Some(InstalledPackagesMode::LeafOnly)
-        );
-        assert_eq!(
-            InstalledPackagesMode::from_config_key("All"),
-            Some(InstalledPackagesMode::AllExplicit)
-        );
-        assert_eq!(
-            InstalledPackagesMode::from_config_key("ALL_EXPLICIT"),
-            Some(InstalledPackagesMode::AllExplicit)
-        );
-
-        // Test whitespace trimming
-        assert_eq!(
-            InstalledPackagesMode::from_config_key("  leaf  "),
-            Some(InstalledPackagesMode::LeafOnly)
-        );
-        assert_eq!(
-            InstalledPackagesMode::from_config_key("  all  "),
-            Some(InstalledPackagesMode::AllExplicit)
-        );
-        assert_eq!(
-            InstalledPackagesMode::from_config_key("  leaf_only  "),
-            Some(InstalledPackagesMode::LeafOnly)
-        );
-        assert_eq!(
-            InstalledPackagesMode::from_config_key("  all_explicit  "),
-            Some(InstalledPackagesMode::AllExplicit)
-        );
-
-        // Test unknown key
-        assert_eq!(InstalledPackagesMode::from_config_key("unknown"), None);
-        assert_eq!(InstalledPackagesMode::from_config_key(""), None);
-    }
-}
-
 /// Visual indicator for Arch status line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchStatusColor {
@@ -1003,4 +860,147 @@ pub struct AurComment {
 #[allow(clippy::trivially_copy_pass_by_ref)]
 const fn is_false(b: &bool) -> bool {
     !(*b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{InstalledPackagesMode, SortMode};
+
+    #[test]
+    /// What: Validate `SortMode` converts to and from configuration keys, including legacy aliases.
+    ///
+    /// Inputs:
+    /// - Known config keys, historical aliases, and a deliberately unknown key.
+    ///
+    /// Output:
+    /// - Returns the expected enum variants for recognised keys and `None` for the unknown entry.
+    ///
+    /// Details:
+    /// - Guards against accidental regressions when tweaking the accepted key list or canonical names.
+    fn state_sortmode_config_roundtrip_and_aliases() {
+        assert_eq!(SortMode::RepoThenName.as_config_key(), "alphabetical");
+        assert_eq!(
+            SortMode::from_config_key("alphabetical"),
+            Some(SortMode::RepoThenName)
+        );
+        assert_eq!(
+            SortMode::from_config_key("repo_then_name"),
+            Some(SortMode::RepoThenName)
+        );
+        assert_eq!(
+            SortMode::from_config_key("pacman"),
+            Some(SortMode::RepoThenName)
+        );
+        assert_eq!(
+            SortMode::from_config_key("aur_popularity"),
+            Some(SortMode::AurPopularityThenOfficial)
+        );
+        assert_eq!(
+            SortMode::from_config_key("popularity"),
+            Some(SortMode::AurPopularityThenOfficial)
+        );
+        assert_eq!(
+            SortMode::from_config_key("best_matches"),
+            Some(SortMode::BestMatches)
+        );
+        assert_eq!(
+            SortMode::from_config_key("relevance"),
+            Some(SortMode::BestMatches)
+        );
+        assert_eq!(SortMode::from_config_key("unknown"), None);
+    }
+
+    #[test]
+    /// What: Validate `InstalledPackagesMode` converts to and from configuration keys, including aliases.
+    ///
+    /// Inputs:
+    /// - Known config keys, aliases, case variations, whitespace, and a deliberately unknown key.
+    ///
+    /// Output:
+    /// - Returns the expected enum variants for recognised keys and `None` for the unknown entry.
+    ///
+    /// Details:
+    /// - Guards against accidental regressions when tweaking the accepted key list or canonical names.
+    /// - Verifies roundtrip conversions and case-insensitive parsing.
+    fn state_installedpackagesmode_config_roundtrip_and_aliases() {
+        // Test as_config_key for both variants
+        assert_eq!(InstalledPackagesMode::LeafOnly.as_config_key(), "leaf");
+        assert_eq!(InstalledPackagesMode::AllExplicit.as_config_key(), "all");
+
+        // Test from_config_key with canonical keys
+        assert_eq!(
+            InstalledPackagesMode::from_config_key("leaf"),
+            Some(InstalledPackagesMode::LeafOnly)
+        );
+        assert_eq!(
+            InstalledPackagesMode::from_config_key("all"),
+            Some(InstalledPackagesMode::AllExplicit)
+        );
+
+        // Test from_config_key with aliases
+        assert_eq!(
+            InstalledPackagesMode::from_config_key("leaf_only"),
+            Some(InstalledPackagesMode::LeafOnly)
+        );
+        assert_eq!(
+            InstalledPackagesMode::from_config_key("all_explicit"),
+            Some(InstalledPackagesMode::AllExplicit)
+        );
+
+        // Test roundtrip conversions
+        assert_eq!(
+            InstalledPackagesMode::from_config_key(InstalledPackagesMode::LeafOnly.as_config_key()),
+            Some(InstalledPackagesMode::LeafOnly)
+        );
+        assert_eq!(
+            InstalledPackagesMode::from_config_key(
+                InstalledPackagesMode::AllExplicit.as_config_key()
+            ),
+            Some(InstalledPackagesMode::AllExplicit)
+        );
+
+        // Test case insensitivity
+        assert_eq!(
+            InstalledPackagesMode::from_config_key("LEAF"),
+            Some(InstalledPackagesMode::LeafOnly)
+        );
+        assert_eq!(
+            InstalledPackagesMode::from_config_key("Leaf"),
+            Some(InstalledPackagesMode::LeafOnly)
+        );
+        assert_eq!(
+            InstalledPackagesMode::from_config_key("LEAF_ONLY"),
+            Some(InstalledPackagesMode::LeafOnly)
+        );
+        assert_eq!(
+            InstalledPackagesMode::from_config_key("All"),
+            Some(InstalledPackagesMode::AllExplicit)
+        );
+        assert_eq!(
+            InstalledPackagesMode::from_config_key("ALL_EXPLICIT"),
+            Some(InstalledPackagesMode::AllExplicit)
+        );
+
+        // Test whitespace trimming
+        assert_eq!(
+            InstalledPackagesMode::from_config_key("  leaf  "),
+            Some(InstalledPackagesMode::LeafOnly)
+        );
+        assert_eq!(
+            InstalledPackagesMode::from_config_key("  all  "),
+            Some(InstalledPackagesMode::AllExplicit)
+        );
+        assert_eq!(
+            InstalledPackagesMode::from_config_key("  leaf_only  "),
+            Some(InstalledPackagesMode::LeafOnly)
+        );
+        assert_eq!(
+            InstalledPackagesMode::from_config_key("  all_explicit  "),
+            Some(InstalledPackagesMode::AllExplicit)
+        );
+
+        // Test unknown key
+        assert_eq!(InstalledPackagesMode::from_config_key("unknown"), None);
+        assert_eq!(InstalledPackagesMode::from_config_key(""), None);
+    }
 }

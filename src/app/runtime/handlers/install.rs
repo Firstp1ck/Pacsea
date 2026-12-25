@@ -209,7 +209,7 @@ impl HandlerConfig for DependencyHandlerConfig {
                     tracing::info!(
                         "[Runtime] Remove action: setting dependency_info to empty (no reverse deps)"
                     );
-                    *dependency_info = Vec::new();
+                    dependency_info.clear();
                 }
             } else {
                 tracing::info!(
