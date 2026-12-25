@@ -24,6 +24,8 @@ mod insert_mode;
 mod normal_mode;
 /// Preflight modal helper functions for search.
 mod preflight_helpers;
+/// AUR vote action handling shared by search input modes.
+mod vote;
 
 // Re-export preflight modal opener for use in other modules
 pub use preflight_helpers::open_preflight_modal;

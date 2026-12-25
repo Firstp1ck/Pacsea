@@ -103,7 +103,7 @@ fn popup_enum_arrow_cycles() {
 /// Cycling forward from the final locale wraps to the first shipped choice.
 #[test]
 fn locale_popup_cycles_forward_from_last_to_first() {
-    let mut popup = EditPopupState::from_current(setting("locale"), "hu-HU");
+    let mut popup = EditPopupState::from_current(setting("locale"), "zh-CN");
     handle_popup_enum_test(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &mut popup);
     assert!(matches!(popup.kind, EditPopupKind::Enum { index: 0, .. }));
     assert_eq!(popup.canonical_value(), "");
