@@ -324,14 +324,14 @@ pub(super) fn handle_shift_r_key(app: &mut AppState) -> bool {
         ..
     } = &mut app.modal
     {
-        *dependency_info = Vec::new();
+        dependency_info.clear();
         *deps_error = None;
-        *file_info = Vec::new();
+        file_info.clear();
         *files_error = None;
-        *service_info = Vec::new();
+        service_info.clear();
         *services_error = None;
         *services_loaded = false;
-        *sandbox_info = Vec::new();
+        sandbox_info.clear();
         *sandbox_error = None;
         *sandbox_loaded = false;
         *summary = None;

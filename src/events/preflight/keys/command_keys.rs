@@ -77,7 +77,7 @@ pub(super) fn handle_f_key(app: &mut AppState) -> bool {
         ..
     } = &mut app.modal
     {
-        *file_info = Vec::new();
+        file_info.clear();
         *file_selected = 0;
     }
 
