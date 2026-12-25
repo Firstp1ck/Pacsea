@@ -86,54 +86,6 @@ pub fn is_supported_terminal_for_theme() -> bool {
     false
 }
 
-/// What: Get the detected terminal name, if available.
-///
-/// Inputs:
-/// - None.
-///
-/// Output:
-/// - `Some(String)` with the terminal name if detected.
-/// - `None` if detection failed or terminal is unknown.
-///
-/// Details:
-/// - Useful for logging/debugging terminal detection.
-#[must_use]
-#[allow(dead_code)]
-pub fn get_terminal_name() -> Option<String> {
-    // Try TERM_PROGRAM first
-    if let Ok(term_program) = env::var("TERM_PROGRAM")
-        && !term_program.is_empty()
-    {
-        return Some(term_program);
-    }
-
-    // Try TERM (most reliable for terminal type)
-    if let Ok(term) = env::var("TERM")
-        && !term.is_empty()
-    {
-        return Some(term);
-    }
-
-    // Try COLORTERM (if not just a capability indicator)
-    if let Ok(colorterm) = env::var("COLORTERM")
-        && !colorterm.is_empty()
-        && colorterm != "truecolor"
-        && colorterm != "24bit"
-    {
-        return Some(colorterm);
-    }
-
-    // On Linux, try parent process
-    #[cfg(target_os = "linux")]
-    {
-        if let Some(parent_name) = get_parent_process_name() {
-            return Some(parent_name);
-        }
-    }
-
-    None
-}
-
 /// Check if stdout is a TTY.
 fn is_tty() -> bool {
     use std::io::IsTerminal;

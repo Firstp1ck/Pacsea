@@ -6,7 +6,6 @@
 
 pub mod clipboard;
 pub mod command;
-pub mod config;
 pub mod curl;
 pub mod network;
 pub mod pacman;

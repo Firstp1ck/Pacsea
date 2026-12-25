@@ -99,26 +99,6 @@ fn render_tab_header(tab: PreflightTab) -> Line<'static> {
     ))
 }
 
-/// What: Format log panel footer with current state indicators.
-///
-/// Inputs:
-/// - `verbose`: Whether verbose logging is enabled
-/// - `abortable`: Whether abort is currently available
-///
-/// Output:
-/// - Returns a formatted string describing current controls and their states.
-///
-/// Details:
-/// - Shows verbose toggle state and abort availability status.
-#[allow(dead_code)] // Temporarily unused while debugging scroll
-fn format_log_footer(verbose: bool, abortable: bool) -> String {
-    format!(
-        "l: verbose={}  •  x: abort{}  •  q/Esc/Enter: close",
-        if verbose { "ON" } else { "OFF" },
-        if abortable { " (available)" } else { "" }
-    )
-}
-
 /// What: Render sidebar widget showing plan summary with header chips, tab header, and package list.
 ///
 /// Inputs:

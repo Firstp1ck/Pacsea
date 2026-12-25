@@ -49,26 +49,6 @@ pub struct SandboxInfo {
     pub optdepends: Vec<DependencyDelta>,
 }
 
-/// What: Resolve sandbox information with a standalone toolkit context.
-///
-/// Inputs:
-/// - `items`: Packages selected for preflight.
-///
-/// Output:
-/// - One sandbox record per AUR package.
-///
-/// Details:
-/// - Runtime workers use [`resolve_sandbox_info_with_context`] to share configured clients.
-pub async fn resolve_sandbox_info_async(items: &[PackageItem]) -> Vec<SandboxInfo> {
-    match ToolkitContext::new() {
-        Ok(context) => resolve_sandbox_info_with_context(&context, items).await,
-        Err(error) => {
-            tracing::warn!(error = %error, "sandbox client initialization failed");
-            Vec::new()
-        }
-    }
-}
-
 /// What: Resolve sandbox information with a caller-owned shared toolkit context.
 ///
 /// Inputs:
