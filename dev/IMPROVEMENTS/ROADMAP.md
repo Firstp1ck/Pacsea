@@ -172,8 +172,6 @@ issue (P4).
 ## CLI
 
 Current implemented surface lives in `src/args/definition.rs` + handlers under `src/args/`.
-Note: `src/args/args.rs` duplicates the `Args` struct (incl. an unexported `--refresh`); treat as
-historical until reconciled.
 
 ### C2. Scripting & parity subcommands (P2)
 `doctor` (preflight: pacman/helper/curl/privilege tool/config sanity), `which-helper`,
