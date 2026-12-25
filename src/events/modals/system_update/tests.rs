@@ -24,8 +24,7 @@ fn system_update_esc_closes_modal() {
             force_sync: false,
             do_aur: false,
             do_cache: false,
-            country_idx: 0,
-            countries: vec!["Worldwide".to_string()],
+            mirrors: Default::default(),
             mirror_count: 10,
             cursor: 0,
         },
@@ -37,8 +36,7 @@ fn system_update_esc_closes_modal() {
     let mut force_sync = false;
     let mut do_aur = false;
     let mut do_cache = false;
-    let mut country_idx = 0;
-    let countries = vec!["Worldwide".to_string()];
+    let mut mirrors = crate::state::mirrors::Mirrors::default();
     let mut mirror_count = 10;
     let mut cursor = 0;
 
@@ -51,8 +49,7 @@ fn system_update_esc_closes_modal() {
         &mut force_sync,
         &mut do_aur,
         &mut do_cache,
-        &mut country_idx,
-        &countries,
+        &mut mirrors,
         &mut mirror_count,
         &mut cursor,
     );
@@ -82,8 +79,7 @@ fn system_update_navigation() {
             force_sync: false,
             do_aur: false,
             do_cache: false,
-            country_idx: 0,
-            countries: vec!["Worldwide".to_string()],
+            mirrors: Default::default(),
             mirror_count: 10,
             cursor: 0,
         },
@@ -95,8 +91,7 @@ fn system_update_navigation() {
     let mut force_sync = false;
     let mut do_aur = false;
     let mut do_cache = false;
-    let mut country_idx = 0;
-    let countries = vec!["Worldwide".to_string()];
+    let mut mirrors = crate::state::mirrors::Mirrors::default();
     let mut mirror_count = 10;
     let mut cursor = 0;
 
@@ -109,8 +104,7 @@ fn system_update_navigation() {
         &mut force_sync,
         &mut do_aur,
         &mut do_cache,
-        &mut country_idx,
-        &countries,
+        &mut mirrors,
         &mut mirror_count,
         &mut cursor,
     );
@@ -137,8 +131,7 @@ fn system_update_toggle() {
             force_sync: false,
             do_aur: false,
             do_cache: false,
-            country_idx: 0,
-            countries: vec!["Worldwide".to_string()],
+            mirrors: Default::default(),
             mirror_count: 10,
             cursor: 0,
         },
@@ -150,8 +143,7 @@ fn system_update_toggle() {
     let mut force_sync = false;
     let mut do_aur = false;
     let mut do_cache = false;
-    let mut country_idx = 0;
-    let countries = vec!["Worldwide".to_string()];
+    let mut mirrors = crate::state::mirrors::Mirrors::default();
     let mut mirror_count = 10;
     let mut cursor = 0;
 
@@ -164,8 +156,7 @@ fn system_update_toggle() {
         &mut force_sync,
         &mut do_aur,
         &mut do_cache,
-        &mut country_idx,
-        &countries,
+        &mut mirrors,
         &mut mirror_count,
         &mut cursor,
     );
@@ -200,8 +191,7 @@ fn system_update_enter_executes() {
             force_sync: false,
             do_aur: false,
             do_cache: false,
-            country_idx: 0,
-            countries: vec!["Worldwide".to_string()],
+            mirrors: Default::default(),
             mirror_count: 10,
             cursor: 0,
         },
@@ -213,8 +203,7 @@ fn system_update_enter_executes() {
     let mut force_sync = false;
     let mut do_aur = false;
     let mut do_cache = false;
-    let mut country_idx = 0;
-    let countries = vec!["Worldwide".to_string()];
+    let mut mirrors = crate::state::mirrors::Mirrors::default();
     let mut mirror_count = 10;
     let mut cursor = 0;
 
@@ -227,8 +216,7 @@ fn system_update_enter_executes() {
         &mut force_sync,
         &mut do_aur,
         &mut do_cache,
-        &mut country_idx,
-        &countries,
+        &mut mirrors,
         &mut mirror_count,
         &mut cursor,
     );
@@ -287,8 +275,7 @@ fn system_update_force_sync_uses_syyu() {
             force_sync: true,
             do_aur: false,
             do_cache: false,
-            country_idx: 0,
-            countries: vec!["Worldwide".to_string()],
+            mirrors: Default::default(),
             mirror_count: 10,
             cursor: 0,
         },
@@ -300,8 +287,7 @@ fn system_update_force_sync_uses_syyu() {
     let mut force_sync = true;
     let mut do_aur = false;
     let mut do_cache = false;
-    let mut country_idx = 0;
-    let countries = vec!["Worldwide".to_string()];
+    let mut mirrors = crate::state::mirrors::Mirrors::default();
     let mut mirror_count = 10;
     let mut cursor = 0;
 
@@ -314,8 +300,7 @@ fn system_update_force_sync_uses_syyu() {
         &mut force_sync,
         &mut do_aur,
         &mut do_cache,
-        &mut country_idx,
-        &countries,
+        &mut mirrors,
         &mut mirror_count,
         &mut cursor,
     );
@@ -363,8 +348,7 @@ fn system_update_aur_uses_sua_when_pacman_selected() {
             force_sync: false,
             do_aur: true,
             do_cache: false,
-            country_idx: 0,
-            countries: vec!["Worldwide".to_string()],
+            mirrors: Default::default(),
             mirror_count: 10,
             cursor: 0,
         },
@@ -376,8 +360,7 @@ fn system_update_aur_uses_sua_when_pacman_selected() {
     let mut force_sync = false;
     let mut do_aur = true;
     let mut do_cache = false;
-    let mut country_idx = 0;
-    let countries = vec!["Worldwide".to_string()];
+    let mut mirrors = crate::state::mirrors::Mirrors::default();
     let mut mirror_count = 10;
     let mut cursor = 0;
 
@@ -390,8 +373,7 @@ fn system_update_aur_uses_sua_when_pacman_selected() {
         &mut force_sync,
         &mut do_aur,
         &mut do_cache,
-        &mut country_idx,
-        &countries,
+        &mut mirrors,
         &mut mirror_count,
         &mut cursor,
     );
@@ -454,8 +436,7 @@ fn system_update_aur_uses_sua_when_only_aur_selected() {
             force_sync: false,
             do_aur: true,
             do_cache: false,
-            country_idx: 0,
-            countries: vec!["Worldwide".to_string()],
+            mirrors: Default::default(),
             mirror_count: 10,
             cursor: 0,
         },
@@ -467,8 +448,7 @@ fn system_update_aur_uses_sua_when_only_aur_selected() {
     let mut force_sync = false;
     let mut do_aur = true;
     let mut do_cache = false;
-    let mut country_idx = 0;
-    let countries = vec!["Worldwide".to_string()];
+    let mut mirrors = crate::state::mirrors::Mirrors::default();
     let mut mirror_count = 10;
     let mut cursor = 0;
 
@@ -481,8 +461,7 @@ fn system_update_aur_uses_sua_when_only_aur_selected() {
         &mut force_sync,
         &mut do_aur,
         &mut do_cache,
-        &mut country_idx,
-        &countries,
+        &mut mirrors,
         &mut mirror_count,
         &mut cursor,
     );
@@ -525,8 +504,7 @@ fn system_update_left_right_toggles_force_sync() {
             force_sync: false,
             do_aur: false,
             do_cache: false,
-            country_idx: 0,
-            countries: vec!["Worldwide".to_string()],
+            mirrors: Default::default(),
             mirror_count: 10,
             cursor: 1, // Pacman row
         },
@@ -538,8 +516,7 @@ fn system_update_left_right_toggles_force_sync() {
     let mut force_sync = false;
     let mut do_aur = false;
     let mut do_cache = false;
-    let mut country_idx = 0;
-    let countries = vec!["Worldwide".to_string()];
+    let mut mirrors = crate::state::mirrors::Mirrors::default();
     let mut mirror_count = 10;
     let mut cursor = 1; // Pacman row
 
@@ -553,8 +530,7 @@ fn system_update_left_right_toggles_force_sync() {
         &mut force_sync,
         &mut do_aur,
         &mut do_cache,
-        &mut country_idx,
-        &countries,
+        &mut mirrors,
         &mut mirror_count,
         &mut cursor,
     );
@@ -574,8 +550,7 @@ fn system_update_left_right_toggles_force_sync() {
         &mut force_sync,
         &mut do_aur,
         &mut do_cache,
-        &mut country_idx,
-        &countries,
+        &mut mirrors,
         &mut mirror_count,
         &mut cursor,
     );
@@ -595,8 +570,7 @@ fn system_update_left_right_toggles_force_sync() {
         &mut force_sync,
         &mut do_aur,
         &mut do_cache,
-        &mut country_idx,
-        &countries,
+        &mut mirrors,
         &mut mirror_count,
         &mut cursor,
     );

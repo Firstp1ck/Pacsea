@@ -529,53 +529,34 @@ pub(super) fn handle_optional_deps_modal(
     None
 }
 
-/// Handle mouse events for the System Update modal.
-///
-/// What: Move the option cursor with the scroll wheel when the pointer is inside the modal.
-///
-/// Inputs:
-/// - `m`: Mouse event.
-/// - `mx` / `my`: Pointer coordinates.
-/// - `is_left_down`: Primary button pressed (reserved; no click actions yet).
-/// - `app`: Application state.
-///
-/// Output:
-/// - `Some(false)` while the modal is open.
-///
-/// Details:
-/// - Cursor range matches keyboard navigation (`0..=4`).
+/// What: Route wheel and click input to the active update view.
+/// Inputs: Pointer event and application state.
+/// Output: The dialog consumes its mouse events.
+/// Details: Clicks use the rectangles from the last render.
 pub(super) fn handle_system_update_modal(
     m: MouseEvent,
     mx: u16,
     my: u16,
-    _is_left_down: bool,
+    is_left_down: bool,
     app: &mut AppState,
 ) -> Option<bool> {
-    if let crate::state::Modal::SystemUpdate { cursor, .. } = &mut app.modal {
-        let in_modal = app
-            .system_update_modal_rect
-            .is_some_and(|(x, y, w, h)| mx >= x && mx < x + w && my >= y && my < y + h);
-        if in_modal {
-            match m.kind {
-                MouseEventKind::ScrollUp => {
-                    if *cursor > 0 {
-                        *cursor -= 1;
-                    }
-                    return Some(false);
-                }
-                MouseEventKind::ScrollDown => {
-                    let max_cursor = 4;
-                    if *cursor < max_cursor {
-                        *cursor += 1;
-                    }
-                    return Some(false);
-                }
-                _ => {}
-            }
-        }
-        return Some(false);
+    use crossterm::event::KeyCode;
+    if !matches!(app.modal, crate::state::Modal::SystemUpdate { .. }) {
+        return None;
     }
-    None
+    if app
+        .system_update_modal_rect
+        .is_some_and(|(x, y, w, h)| mx >= x && mx < x + w && my >= y && my < y + h)
+    {
+        let wheel = match m.kind {
+            MouseEventKind::ScrollUp => Some(KeyCode::Up),
+            MouseEventKind::ScrollDown => Some(KeyCode::Down),
+            _ if is_left_down => None,
+            _ => return Some(false),
+        };
+        crate::events::modals::system_update::mouse(app, mx, my, wheel);
+    }
+    Some(false)
 }
 
 /// Handle mouse events for the Repositories modal.
@@ -815,8 +796,7 @@ mod tests {
                 force_sync: false,
                 do_aur: false,
                 do_cache: false,
-                country_idx: 0,
-                countries: vec!["Worldwide".to_string()],
+                mirrors: Default::default(),
                 mirror_count: 10,
                 cursor: 0,
             },
@@ -855,8 +835,7 @@ mod tests {
                 force_sync: false,
                 do_aur: false,
                 do_cache: false,
-                country_idx: 0,
-                countries: vec!["Worldwide".to_string()],
+                mirrors: Default::default(),
                 mirror_count: 10,
                 cursor: 0,
             },
