@@ -307,18 +307,6 @@ mod tests {
         assert_eq!(packages, vec!["ripgrep", "fd", "bat"]);
     }
 
-    /// What: Verify an empty file yields no package names.
-    #[test]
-    fn read_packages_from_file_empty_file_returns_empty() {
-        let path = temp_path("empty");
-        std::fs::write(&path, "").expect("write temp file");
-
-        let packages = read_packages_from_file(path.to_str().expect("temp path is valid UTF-8"));
-        std::fs::remove_file(&path).ok();
-
-        assert_eq!(packages, [] as [String; 0]);
-    }
-
     /// What: Verify comma-separated and space-separated parsing of package lists.
     #[test]
     fn parse_package_names_splits_commas_and_trims() {

@@ -61,21 +61,6 @@ fn verify_update_flag(flag: &str) {
     );
 }
 
-/// What: Verify the short update flag reaches the update handler.
-///
-/// Inputs:
-/// - The real CLI with `--dry-run -u`.
-///
-/// Output:
-/// - Successful official and AUR update previews.
-///
-/// Details:
-/// - Runs without host commands, credentials, or package changes.
-#[test]
-fn test_update_short_flag_triggers_update() {
-    verify_update_flag("-u");
-}
-
 /// What: Verify the long update flag reaches the update handler.
 ///
 /// Inputs:

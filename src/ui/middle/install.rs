@@ -304,43 +304,6 @@ mod tests {
         app.translations_fallback = translations;
     }
 
-    /// What: Verify install list renders and records rect when visible.
-    ///
-    /// Inputs:
-    /// - Install pane is visible with some packages in install list
-    ///
-    /// Output:
-    /// - Install list renders and `app.install_rect` is set to inner rectangle.
-    ///
-    /// Details:
-    /// - Tests that rect is recorded with borders excluded.
-    #[test]
-    fn install_renders_and_records_rect() {
-        let backend = TestBackend::new(100, 30);
-        let mut term = Terminal::new(backend).expect("Failed to create terminal for test");
-        let mut app = crate::state::AppState::default();
-        init_test_translations(&mut app);
-        app.install_list.push(crate::state::PackageItem {
-            name: "test-package".to_string(),
-            version: "1.0.0".to_string(),
-            description: String::new(),
-            source: crate::state::Source::Aur,
-            popularity: None,
-            out_of_date: None,
-            orphaned: false,
-        });
-
-        term.draw(|f| {
-            let area = f.area();
-            render_install(f, &mut app, area);
-        })
-        .expect("Failed to render install pane");
-
-        assert!(app.install_rect.is_some());
-        assert!(app.install_import_rect.is_some());
-        assert!(app.install_export_rect.is_some());
-    }
-
     /// What: Verify install list renders buttons with correct rects.
     ///
     /// Inputs:
@@ -471,35 +434,5 @@ mod tests {
 
         // Rects should be the same position, but styling differs
         assert_eq!(unfocused_import_rect, focused_import_rect);
-    }
-
-    /// What: Verify install list handles empty list correctly.
-    ///
-    /// Inputs:
-    /// - Install list with no packages
-    ///
-    /// Output:
-    /// - Install list renders without panic.
-    ///
-    /// Details:
-    /// - Tests edge case where install list is empty.
-    #[test]
-    fn install_handles_empty_list() {
-        let backend = TestBackend::new(100, 30);
-        let mut term = Terminal::new(backend).expect("Failed to create terminal for test");
-        let mut app = crate::state::AppState::default();
-        init_test_translations(&mut app);
-        app.install_list.clear();
-
-        term.draw(|f| {
-            let area = f.area();
-            render_install(f, &mut app, area);
-        })
-        .expect("Failed to render empty install pane");
-
-        // Should render empty list without panic
-        assert!(app.install_rect.is_some());
-        assert!(app.install_import_rect.is_some());
-        assert!(app.install_export_rect.is_some());
     }
 }

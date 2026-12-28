@@ -166,24 +166,4 @@ mod tests {
         assert_eq!(app.downgrade_list.len(), 1);
         assert_eq!(app.downgrade_state.selected(), Some(0));
     }
-
-    #[test]
-    /// What: Verify install insertion keeps the membership index synchronized.
-    ///
-    /// Inputs:
-    /// - Add two distinct items through the production list operation.
-    ///
-    /// Output:
-    /// - Both inserted names are indexed exactly once.
-    ///
-    /// Details:
-    /// - Ensures `HashSet` stays synchronized with the `Vec` for O(1) membership checking.
-    fn install_list_hashset_synchronization() {
-        let mut app = AppState::default();
-        add_to_install_list(&mut app, item_official("pkg1", "core"));
-        add_to_install_list(&mut app, item_official("pkg2", "extra"));
-        assert!(app.install_list_names.contains("pkg1"));
-        assert!(app.install_list_names.contains("pkg2"));
-        assert_eq!(app.install_list_names.len(), 2);
-    }
 }

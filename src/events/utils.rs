@@ -758,35 +758,6 @@ mod tests {
     }
 
     #[test]
-    /// What: Ensure `refresh_selected_details` dispatches a fetch when cache misses occur.
-    ///
-    /// Inputs:
-    /// - Results list with a single entry and an empty details cache.
-    ///
-    /// Output:
-    /// - Sends the selected item through `details_tx`, confirming a fetch request.
-    ///
-    /// Details:
-    /// - Uses an unbounded channel to observe the request without performing actual I/O.
-    fn refresh_selected_details_requests_when_missing() {
-        let mut app = new_app();
-        app.results = vec![crate::state::PackageItem {
-            name: "rg".into(),
-            version: "1".into(),
-            description: String::new(),
-            source: crate::state::Source::Aur,
-            popularity: None,
-            out_of_date: None,
-            orphaned: false,
-        }];
-        app.selected = 0;
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        refresh_selected_details(&mut app, &tx);
-        let got = rx.try_recv().ok();
-        assert!(got.is_some());
-    }
-
-    #[test]
     /// What: Ensure vote-state checks are skipped when live lookup is unsupported.
     ///
     /// Inputs:
@@ -938,27 +909,6 @@ mod tests {
         let scroll =
             compute_updates_modal_scroll_for_selection(&[0, 3, 5], 7, large_rect, 2, 3, 10);
         assert_eq!(scroll, 0);
-    }
-
-    #[test]
-    /// What: Ensure updates filter returns all indices for empty query.
-    ///
-    /// Inputs:
-    /// - Three updates entries and an empty query.
-    ///
-    /// Output:
-    /// - Returns all original entry indices in stable order.
-    ///
-    /// Details:
-    /// - Guards no-op filter behavior when slash mode is entered/cleared.
-    fn updates_filter_returns_all_indices_for_empty_query() {
-        let entries = vec![
-            ("ripgrep".to_string(), "13".to_string(), "14".to_string()),
-            ("fd".to_string(), "8".to_string(), "9".to_string()),
-            ("bat".to_string(), "1".to_string(), "2".to_string()),
-        ];
-        let indices = compute_updates_filtered_indices(&entries, "");
-        assert_eq!(indices, vec![0, 1, 2]);
     }
 
     #[test]

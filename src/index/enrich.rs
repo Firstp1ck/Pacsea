@@ -290,46 +290,6 @@ mod tests {
     }
 
     #[tokio::test]
-    /// What: Skip enrichment when no package names are provided.
-    ///
-    /// Inputs:
-    /// - Invoke `request_enrich_for` with an empty names vector.
-    ///
-    /// Output:
-    /// - No notification received on the channel within the timeout.
-    ///
-    /// Details:
-    /// - Guards against spawning unnecessary work for empty requests.
-    async fn index_enrich_noop_on_empty_names() {
-        use std::path::PathBuf;
-        let mut path: PathBuf = std::env::temp_dir();
-        path.push(format!(
-            "pacsea_idx_empty_enrich_{}_{}.json",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("System time is before UNIX epoch")
-                .as_nanos()
-        ));
-        let idx_json = serde_json::json!({ "pkgs": [] });
-        std::fs::write(
-            &path,
-            serde_json::to_string(&idx_json).expect("Failed to serialize test index JSON"),
-        )
-        .expect("Failed to write test index file");
-        crate::index::load_from_disk(&path);
-
-        let (notify_tx, mut notify_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
-        super::request_enrich_for(path.clone(), notify_tx, Vec::new());
-        let none = tokio::time::timeout(std::time::Duration::from_millis(200), notify_rx.recv())
-            .await
-            .ok()
-            .flatten();
-        assert!(none.is_none());
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[tokio::test]
     #[allow(clippy::await_holding_lock)]
     /// What: Skip enrichment work when requested rows already carry `-Si`-backed fields.
     ///

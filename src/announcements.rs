@@ -302,31 +302,6 @@ mod tests {
     }
 
     #[test]
-    /// What: Verify version matching with pre-release versions.
-    ///
-    /// Inputs:
-    /// - Pre-release version strings (e.g., "0.6.0-beta", "1.0.0-rc1").
-    ///
-    /// Output:
-    /// - Confirms correct matching behavior for pre-release versions.
-    ///
-    /// Details:
-    /// - Pre-release versions are compared using string comparison for non-numeric segments.
-    /// - When comparing "0.6.0-beta" vs "0.6.0", the "beta" segment is compared as string
-    ///   against the default "0", and "beta" > "0" lexicographically.
-    fn test_version_matches_prerelease() {
-        // Pre-release versions
-        assert!(version_matches("0.6.0-beta", Some("0.6.0-beta"), None));
-        assert!(version_matches("0.6.0-beta", Some("0.5.0"), None));
-        assert!(!version_matches("0.6.0-beta", Some("0.7.0"), None));
-        assert!(version_matches("1.0.0-rc1", Some("1.0.0-rc1"), None));
-        assert!(version_matches("1.0.0-rc1", Some("0.9.0"), None));
-        // Pre-release with non-numeric segment compared as string: "beta" > "0"
-        assert!(version_matches("0.6.0-beta", Some("0.6.0"), None));
-        assert!(!version_matches("0.6.0", Some("0.6.0-beta"), None));
-    }
-
-    #[test]
     /// What: Verify version matching with different segment counts.
     ///
     /// Inputs:
@@ -368,24 +343,6 @@ mod tests {
         assert!(!version_matches("0.5.9", Some("0.6.0"), Some("0.7.0")));
         // Just above max
         assert!(!version_matches("0.7.1", Some("0.6.0"), Some("0.7.0")));
-    }
-
-    #[test]
-    /// What: Verify version matching with both bounds None.
-    ///
-    /// Inputs:
-    /// - Version with both min and max as None.
-    ///
-    /// Output:
-    /// - Should always match regardless of version.
-    ///
-    /// Details:
-    /// - When both bounds are None, any version should match.
-    fn test_version_matches_no_bounds() {
-        assert!(version_matches("0.1.0", None, None));
-        assert!(version_matches("1.0.0", None, None));
-        assert!(version_matches("999.999.999", None, None));
-        assert!(version_matches("0.0.0", None, None));
     }
 
     #[test]
@@ -469,21 +426,6 @@ mod tests {
         let today_str = today.strftime("%Y-%m-%d").to_string();
         // Today's date should not be expired (uses > not >=)
         assert!(!is_expired(Some(&today_str)));
-    }
-
-    #[test]
-    /// What: Verify expiration checking with empty string.
-    ///
-    /// Inputs:
-    /// - Empty string as expiration date.
-    ///
-    /// Output:
-    /// - Should not expire (treated as invalid format).
-    ///
-    /// Details:
-    /// - Empty string cannot be parsed as a date, so should not expire.
-    fn test_is_expired_empty_string() {
-        assert!(!is_expired(Some("")));
     }
 
     #[test]

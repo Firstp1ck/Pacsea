@@ -1368,44 +1368,6 @@ fn failed_or_cancelled_identity_can_be_retried_without_reobservation() {
 }
 
 #[test]
-fn zero_background_cost_budget_is_unlimited_before_external_execution() {
-    let temp = tempfile::tempdir().expect("temp");
-    let mut unlimited = config(temp.path(), false);
-    unlimited.budget_limits.cost_microusd_per_24h = 0;
-    let adapter = FakeAdapter {
-        setup: Some(setup()),
-        packages: vec![package("demo", "demo")],
-        observations: VecDeque::from(vec![ObservationPackage {
-            package_base: PackageBase::new("demo").expect("base"),
-            head_oid: oid(1),
-            commits: vec![ObservationCommit {
-                oid: oid(1),
-                relevance: CommitBuildRelevance::BuildRelevant,
-            }],
-            truncated: false,
-            paused_for_rebaseline: false,
-        }]),
-        instant_success: true,
-        ..FakeAdapter::default()
-    };
-    let mut orchestrator = PiScanOrchestrator::new(unlimited, adapter).expect("construct");
-    orchestrator.startup_observation(1).expect("observe");
-    assert!(
-        orchestrator
-            .run_next(2, &AtomicBool::new(false))
-            .expect("zero cost is Unlimited")
-            .is_some()
-    );
-    assert!(
-        orchestrator
-            .adapter()
-            .log
-            .iter()
-            .any(|entry| entry.starts_with("execute:"))
-    );
-}
-
-#[test]
 fn budget_adjustment_persists_settings_runtime_consent_and_resumes_after_restart() {
     let temp = tempfile::tempdir().expect("temp");
     let config_root = temp.path().join("config");

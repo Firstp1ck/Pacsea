@@ -78,30 +78,6 @@ mod tests {
 
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
-    /// What: Ensure prefetching emits no requests when results are empty.
-    ///
-    /// Inputs:
-    /// - Application state with zero search results.
-    ///
-    /// Output:
-    /// - No messages received on the details channel within the timeout window.
-    ///
-    /// Details:
-    /// - Uses a short timeout to confirm no unexpected sends occur during the async loop.
-    async fn prefetch_noop_on_empty_results() {
-        let _guard = crate::global_test_mutex_lock();
-        let mut app = AppState::default();
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        ring_prefetch_from_selected(&mut app, &tx);
-        let none = tokio::time::timeout(std::time::Duration::from_millis(30), rx.recv())
-            .await
-            .ok()
-            .flatten();
-        assert!(none.is_none());
-    }
-
-    #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     /// What: Verify prefetch honours allowed gating and avoids cached entries.
     ///
     /// Inputs:

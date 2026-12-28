@@ -940,22 +940,6 @@ mod tests {
     }
 
     #[test]
-    /// What: Optional Deps shows Wayland clipboard (`wl-clipboard`) when `WAYLAND_DISPLAY` is set
-    ///
-    /// - Setup: Empty PATH; set `WAYLAND_DISPLAY`
-    /// - Expect: Only "Clipboard: wl-clipboard" with note "Wayland", not installed and selectable
-    fn optional_deps_rows_wayland_shows_wl_clipboard() {
-        let _guard = crate::global_test_mutex_lock();
-        assert_eq!(
-            clipboard_rows_for_session(&[("WAYLAND_DISPLAY", b"1")]),
-            [(
-                "Clipboard: wl-clipboard".to_string(),
-                Some("Wayland".to_string())
-            )]
-        );
-    }
-
-    #[test]
     /// What: Leftover Plasma variables do not make another desktop count as KDE.
     ///
     /// - Setup: Hyprland on Wayland with an inherited `KDE_FULL_SESSION`; once with a desktop

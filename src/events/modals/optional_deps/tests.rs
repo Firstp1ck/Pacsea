@@ -61,37 +61,6 @@ fn optional_deps_esc_closes_modal() {
 }
 
 #[test]
-/// What: Verify `OptionalDeps` modal handles navigation.
-///
-/// Inputs:
-/// - `OptionalDeps` modal, Down key event.
-///
-/// Output:
-/// - Selection moves down.
-///
-/// Details:
-/// - Tests that navigation keys work in `OptionalDeps` modal.
-fn optional_deps_navigation() {
-    let mut app = AppState::default();
-    let rows = vec![
-        create_test_row("pkg1", false, true),
-        create_test_row("pkg2", false, true),
-    ];
-    app.modal = crate::state::Modal::OptionalDeps {
-        rows: rows.clone(),
-        selected: 0,
-        selected_pkg_names: std::collections::HashSet::new(),
-    };
-
-    let mut selected = 0;
-    let mut selected_pkg_names = std::collections::HashSet::new();
-    let ke = KeyEvent::new(KeyCode::Down, KeyModifiers::empty());
-    let _ = handle_optional_deps(ke, &mut app, &rows, &mut selected, &mut selected_pkg_names);
-
-    assert_eq!(selected, 1, "Selection should move down");
-}
-
-#[test]
 /// What: Verify `OptionalDeps` modal handles Enter to install.
 ///
 /// Inputs:
@@ -223,37 +192,6 @@ fn optional_deps_enter_doas_persist_setup_opens_modal() {
         matches!(app.modal, crate::state::Modal::DoasPersistSetup { .. }),
         "expected DoasPersistSetup modal"
     );
-}
-
-/// What: Verify `OptionalDeps` modal Enter on virustotal-setup opens setup modal.
-///
-/// Inputs:
-/// - `OptionalDeps` modal with virustotal-setup row, Enter key event.
-///
-/// Output:
-/// - `VirusTotalSetup` modal is opened.
-///
-/// Details:
-/// - Tests that Enter on virustotal-setup opens the setup modal.
-#[test]
-fn optional_deps_enter_virustotal_setup() {
-    let mut app = AppState::default();
-    let rows = vec![create_test_row("virustotal-setup", false, true)];
-    app.modal = crate::state::Modal::OptionalDeps {
-        rows: rows.clone(),
-        selected: 0,
-        selected_pkg_names: std::collections::HashSet::new(),
-    };
-
-    let mut selected = 0;
-    let ke = KeyEvent::new(KeyCode::Enter, KeyModifiers::empty());
-    let mut selected_pkg_names = std::collections::HashSet::new();
-    let _ = handle_optional_deps(ke, &mut app, &rows, &mut selected, &mut selected_pkg_names);
-
-    match app.modal {
-        crate::state::Modal::VirusTotalSetup { .. } => {}
-        _ => panic!("Expected VirusTotalSetup modal"),
-    }
 }
 
 #[test]

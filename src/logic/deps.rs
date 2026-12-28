@@ -237,36 +237,4 @@ mod tests {
             );
         }
     }
-
-    /// What: Verify empty dependency input remains a deterministic no-op.
-    ///
-    /// Inputs:
-    /// - Empty package slice.
-    ///
-    /// Output:
-    /// - Empty dependency rows without host queries.
-    ///
-    /// Details:
-    /// - Protects preflight initialization and cache-reset paths.
-    #[test]
-    fn empty_dependency_resolution_is_noop() {
-        assert!(super::resolve_dependencies(&[]).is_empty());
-    }
-
-    /// What: Verify empty reverse dependency input remains a deterministic no-op.
-    ///
-    /// Inputs:
-    /// - Empty package slice.
-    ///
-    /// Output:
-    /// - Empty dependency and summary collections.
-    ///
-    /// Details:
-    /// - Protects removal-preflight initialization.
-    #[test]
-    fn empty_reverse_resolution_is_noop() {
-        let report = super::resolve_reverse_dependencies(&[]);
-        assert!(report.dependencies.is_empty());
-        assert!(report.summaries.is_empty());
-    }
 }

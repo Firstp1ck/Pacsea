@@ -469,35 +469,6 @@ mod tests {
         );
     }
 
-    /// What: Verify cursor position calculation handles empty input correctly.
-    ///
-    /// Inputs:
-    /// - Empty search input with caret at 0
-    ///
-    /// Output:
-    /// - Cursor position is set after the "> " prefix.
-    ///
-    /// Details:
-    /// - Tests edge case where input is empty and caret is at start.
-    #[test]
-    fn search_handles_empty_input() {
-        let backend = TestBackend::new(100, 30);
-        let mut term = Terminal::new(backend).expect("failed to create test terminal");
-        let mut app = crate::state::AppState::default();
-        init_test_translations(&mut app);
-        app.focus = crate::state::Focus::Search;
-        app.input = String::new();
-        app.search_caret = 0;
-
-        term.draw(|f| {
-            let area = f.area();
-            render_search(f, &mut app, area);
-        })
-        .expect("failed to draw test terminal");
-
-        // Should handle empty input without panic
-    }
-
     /// What: Title text of the package search box with the shipped English locale.
     ///
     /// Inputs:

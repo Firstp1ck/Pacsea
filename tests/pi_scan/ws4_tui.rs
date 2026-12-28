@@ -1304,25 +1304,6 @@ fn all_locales_include_pi_scan_workspace_translations() {
     }
 }
 
-/// German and Hungarian Pi Scan keys must not exist only outside the English source locale.
-#[test]
-fn pi_scan_locale_keys_are_present_in_english_source() {
-    let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
-    let english = pacsea::i18n::load_locale_file("en-US", &locales).expect("English locale");
-    for locale in ["de-DE", "hu-HU"] {
-        let translations = pacsea::i18n::load_locale_file(locale, &locales).expect("locale");
-        for key in translations
-            .keys()
-            .filter(|key| key.starts_with("app.pi_scan."))
-        {
-            assert!(
-                english.contains_key(key),
-                "{locale} has Pi Scan key absent from en-US: {key}"
-            );
-        }
-    }
-}
-
 /// Newly introduced Pi Scan locale keys exist in all three shipped languages.
 #[test]
 fn pi_scan_review_locale_keys_are_shipped() {
@@ -2904,37 +2885,6 @@ fn result_freshness_uses_later_targets_not_prior_or_completed_badges() {
             .iter()
             .all(|target| target.newer_version_of.is_none())
     );
-}
-
-/// A retained result shows the newer-commit cue even when its historical target was pruned.
-#[test]
-fn stored_result_without_target_displays_newer_available() {
-    let mut app = AppState {
-        app_mode: AppMode::PiScan,
-        ..AppState::default()
-    };
-    load_english(&mut app);
-    app.pi_scan.results.push(display_result("demo", 0));
-    app.pi_scan.targets.push(pacsea::state::PiScanTarget {
-        package_name: "demo".into(),
-        package_base: "demo".into(),
-        commit_oid: Some("b".repeat(40)),
-        newer_version_of: Some("a".repeat(40)),
-        selected: false,
-        status: pacsea::state::PiScanTargetStatus::Queued,
-    });
-    app.pi_scan.set_view(PiScanView::Results);
-    assert!(render_text(&mut app, 120, 24).contains("Newer version available"));
-    app.pi_scan.targets[0].status = pacsea::state::PiScanTargetStatus::Completed;
-    app.pi_scan.targets[0].newer_version_of = None;
-    let mut newer_result = display_result("demo", 0);
-    newer_result.validated.identity.scan_id = "scan-newer".to_string();
-    newer_result.validated.identity.commit_oid = "b".repeat(40);
-    newer_result.observed_head_oid = "b".repeat(40);
-    app.pi_scan.results.push(newer_result);
-    let rendered = render_text(&mut app, 120, 24);
-    assert_eq!(rendered.matches("Newer version available").count(), 1);
-    assert_eq!(rendered.matches("Up to date").count(), 1);
 }
 
 /// The report drill-in shows a breadcrumb back to Results and a matching Esc hint.

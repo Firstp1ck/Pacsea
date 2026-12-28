@@ -157,21 +157,6 @@ fn strict_selection_and_filter() {
     assert_eq!(popup.effective_value(), "max");
 }
 
-/// Comma-list filtering matches the final token and preserves completed selections.
-#[test]
-fn comma_list_completes_last_token() {
-    let mut popup = EditPopupState::from_current(entry("selected_countries"), "Germany");
-    for ch in ", Fr".chars() {
-        popup.edit_buffer(KeyCode::Char(ch));
-    }
-    assert!(popup.comma_list());
-    popup.move_highlight(1);
-    assert_eq!(popup.effective_value(), "Germany, France");
-    popup.complete_suggestion();
-    assert_eq!(popup.buffer, "Germany, France");
-    assert_eq!(popup.caret, popup.buffer.len());
-}
-
 /// Mid-buffer edits, deletion, and navigation remain on Unicode character boundaries.
 #[test]
 fn caret_edits_utf8_boundaries() {

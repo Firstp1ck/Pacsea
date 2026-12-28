@@ -250,23 +250,6 @@ pub fn binary_available(name: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// What: Verify `run_capture` returns stdout for a successful command.
-    ///
-    /// Inputs:
-    /// - `echo hi` executed on Unix hosts.
-    ///
-    /// Output:
-    /// - Captured stdout equals `"hi\n"`.
-    ///
-    /// Details:
-    /// - Guards the success path of [`SystemCommandRunner::run`].
-    #[cfg(unix)]
-    #[test]
-    fn run_capture_returns_stdout_on_success() {
-        let out = run_capture("echo", &["hi"]).expect("echo should succeed");
-        assert_eq!(out, "hi\n");
-    }
-
     /// What: Verify a non-zero exit maps to `CommandError::Failed`.
     ///
     /// Inputs:

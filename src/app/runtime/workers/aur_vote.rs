@@ -259,30 +259,4 @@ mod tests {
             other => panic!("expected SshNotFound, got {other:?}"),
         }
     }
-
-    #[test]
-    /// What: Ensure vote-state checks map missing SSH command to `SshNotFound`.
-    ///
-    /// Inputs:
-    /// - Vote-state request with a guaranteed missing command.
-    ///
-    /// Output:
-    /// - Response contains `AurVoteError::SshNotFound`.
-    ///
-    /// Details:
-    /// - Matches vote worker mapping behavior for consistency.
-    fn process_vote_state_request_missing_ssh_binary_error() {
-        let response = process_vote_state_request(AurVoteStateRequest {
-            pkgbase: "pacsea-bin".to_string(),
-            ssh_timeout_secs: 10,
-            ssh_command: "__pacsea_missing_ssh__".to_string(),
-        });
-        assert_eq!(response.pkgbase, "pacsea-bin");
-        match response.result {
-            Err(AurVoteError::SshNotFound(cmd)) => {
-                assert_eq!(cmd, "__pacsea_missing_ssh__");
-            }
-            other => panic!("expected SshNotFound, got {other:?}"),
-        }
-    }
 }

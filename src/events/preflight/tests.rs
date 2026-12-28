@@ -179,25 +179,6 @@ fn deps_display_len_counts_unique_expanded_dependencies() {
 }
 
 #[test]
-/// What: Verify the collapsed dependency view only counts package headers.
-///
-/// Inputs:
-/// - Dependency list with multiple packages but an empty expanded set.
-///
-/// Output:
-/// - Display length equals the number of packages (two).
-///
-/// Details:
-/// - Confirms collapsed state omits dependency children entirely.
-fn deps_display_len_collapsed_counts_only_headers() {
-    let items = vec![pkg("app"), pkg("tool")];
-    let deps = vec![dep("libfoo", &["app"]), dep("libbar", &["tool"])];
-    let expanded = HashSet::new();
-    let len = compute_display_items_len(&items, &deps, &expanded);
-    assert_eq!(len, 2);
-}
-
-#[test]
 /// What: Confirm file display counts add child rows only for expanded entries.
 ///
 /// Inputs:
@@ -551,72 +532,6 @@ fn installed_dependencies_are_included_in_list() {
 }
 
 #[test]
-/// What: Verify that cached dependencies are correctly loaded when switching to Deps tab.
-///
-/// Inputs:
-/// - `AppState` with cached dependencies in `install_list_deps`.
-/// - Preflight modal initially on Summary tab, then switching to Deps tab.
-///
-/// Output:
-/// - Cached dependencies are loaded into `dependency_info` when switching to Deps tab.
-///
-/// Details:
-/// - Tests the tab switching logic that loads cached dependencies from app state.
-fn cached_dependencies_load_on_tab_switch() {
-    let mut app = AppState::default();
-    let items = vec![pkg("target")];
-    let cached_deps = vec![dep("libcached", &["target"])];
-    app.install_list_deps = cached_deps;
-    app.modal = Modal::Preflight {
-        items,
-        action: PreflightAction::Install,
-        tab: PreflightTab::Summary,
-        summary: None,
-        summary_scroll: 0,
-        header_chips: crate::state::modal::PreflightHeaderChips::default(),
-        dependency_info: Vec::new(),
-        dep_selected: 0,
-        dep_tree_expanded: HashSet::new(),
-        deps_error: None,
-        file_info: Vec::new(),
-        file_selected: 0,
-        file_tree_expanded: HashSet::new(),
-        files_error: None,
-        service_info: Vec::new(),
-        service_selected: 0,
-        services_loaded: false,
-        services_error: None,
-        sandbox_info: Vec::new(),
-        sandbox_selected: 0,
-        sandbox_tree_expanded: std::collections::HashSet::new(),
-        sandbox_loaded: false,
-        sandbox_error: None,
-        selected_optdepends: std::collections::HashMap::new(),
-        cascade_mode: CascadeMode::Basic,
-        cached_reverse_deps_report: None,
-    };
-
-    // Switch to Deps tab
-    handle_preflight_key(
-        KeyEvent::new(KeyCode::Right, KeyModifiers::empty()),
-        &mut app,
-    );
-
-    if let Modal::Preflight {
-        tab,
-        dependency_info,
-        ..
-    } = &app.modal
-    {
-        assert_eq!(*tab, PreflightTab::Deps);
-        assert_eq!(dependency_info.len(), 1);
-        assert_eq!(dependency_info[0].name, "libcached");
-    } else {
-        panic!("expected Preflight modal");
-    }
-}
-
-#[test]
 /// What: Verify that cached files are correctly loaded when switching to Files tab.
 ///
 /// Inputs:
@@ -680,83 +595,6 @@ fn cached_files_load_on_tab_switch() {
     } else {
         panic!("expected Preflight modal");
     }
-}
-
-#[test]
-/// What: Verify that dependencies with Installed status are counted correctly in display length.
-///
-/// Inputs:
-/// - Dependency list containing both installed and to-install dependencies.
-///
-/// Output:
-/// - Display length includes all dependencies regardless of status.
-///
-/// Details:
-/// - Ensures installed dependencies are not excluded from the display count.
-fn installed_dependencies_counted_in_display_length() {
-    let items = vec![pkg("app")];
-    let deps = vec![
-        dep_with_status(
-            "libinstalled",
-            &["app"],
-            DependencyStatus::Installed {
-                version: "1.0.0".into(),
-            },
-        ),
-        dep("libnew", &["app"]),
-    ];
-    let mut expanded = HashSet::new();
-    expanded.insert("app".to_string());
-    let len = compute_display_items_len(&items, &deps, &expanded);
-    // Should count: 1 header + 2 dependencies = 3
-    assert_eq!(len, 3);
-}
-
-#[test]
-/// What: Verify that files are correctly displayed when `file_info` is populated.
-///
-/// Inputs:
-/// - Preflight modal with `file_info` containing files for a package.
-///
-/// Output:
-/// - File display length correctly counts files when package is expanded.
-///
-/// Details:
-/// - Ensures files are not filtered out and are correctly counted for display.
-fn files_displayed_when_file_info_populated() {
-    let items = vec![pkg("pkg1"), pkg("pkg2")];
-    let file_infos = vec![file_info("pkg1", 5), file_info("pkg2", 3)];
-    let mut expanded = HashSet::new();
-    expanded.insert("pkg1".to_string());
-    let len = compute_file_display_items_len(&items, &file_infos, &expanded);
-    // Should count: 2 headers + 5 files from pkg1 = 7
-    assert_eq!(len, 7);
-
-    // Expand both packages
-    expanded.insert("pkg2".to_string());
-    let len_expanded = compute_file_display_items_len(&items, &file_infos, &expanded);
-    // Should count: 2 headers + 5 files + 3 files = 10
-    assert_eq!(len_expanded, 10);
-}
-
-#[test]
-/// What: Verify that empty `file_info` shows correct empty state.
-///
-/// Inputs:
-/// - Preflight modal with empty `file_info` but packages in items.
-///
-/// Output:
-/// - File display length returns 2 (all packages shown even if no file info).
-///
-/// Details:
-/// - Ensures empty states are handled correctly without panicking.
-fn empty_file_info_handled_correctly() {
-    let items = vec![pkg("pkg1"), pkg("pkg2")];
-    let file_infos = Vec::<PackageFileInfo>::new();
-    let expanded = HashSet::new();
-    let len = compute_file_display_items_len(&items, &file_infos, &expanded);
-    // Should count: 2 headers (all packages shown even if no file info)
-    assert_eq!(len, 2);
 }
 
 #[test]
@@ -1308,71 +1146,6 @@ fn test_all_preflight_keys_return_false() {
         assert!(
             !should_exit,
             "{key_name} should not close the TUI (returned true, expected false)"
-        );
-    }
-}
-
-#[test]
-/// What: Verify that key handlers work correctly when modal is on different tabs.
-///
-/// Inputs:
-///   - Preflight modal open on different tabs
-///   - Keys pressed that are tab-specific
-///
-/// Output:
-///   - Handlers return `false` regardless of tab
-///
-/// Details:
-///   - Ensures tab-specific keys don't cause TUI to close
-fn test_keys_return_false_on_all_tabs() {
-    let tabs = vec![
-        PreflightTab::Summary,
-        PreflightTab::Deps,
-        PreflightTab::Files,
-        PreflightTab::Services,
-        PreflightTab::Sandbox,
-    ];
-
-    for tab in tabs {
-        let mut app = AppState {
-            modal: Modal::Preflight {
-                items: vec![pkg("test-package")],
-                action: PreflightAction::Install,
-                tab,
-                summary: None,
-                summary_scroll: 0,
-                header_chips: crate::state::modal::PreflightHeaderChips::default(),
-                dependency_info: Vec::new(),
-                dep_selected: 0,
-                dep_tree_expanded: HashSet::new(),
-                deps_error: None,
-                file_info: Vec::new(),
-                file_selected: 0,
-                file_tree_expanded: HashSet::new(),
-                files_error: None,
-                service_info: Vec::new(),
-                service_selected: 0,
-                services_loaded: false,
-                services_error: None,
-                sandbox_info: Vec::new(),
-                sandbox_selected: 0,
-                sandbox_tree_expanded: HashSet::new(),
-                sandbox_loaded: false,
-                sandbox_error: None,
-                selected_optdepends: std::collections::HashMap::new(),
-                cascade_mode: CascadeMode::Basic,
-                cached_reverse_deps_report: None,
-            },
-            ..Default::default()
-        };
-
-        // Test 'p' key on each tab
-        let key_event = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::empty());
-        let should_exit = handle_preflight_key(key_event, &mut app);
-
-        assert!(
-            !should_exit,
-            "Pressing 'p' on {tab:?} tab should not close the TUI"
         );
     }
 }

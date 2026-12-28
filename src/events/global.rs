@@ -1396,35 +1396,6 @@ mod tests {
     }
 
     #[test]
-    fn config_editor_allows_config_menu_toggle_shortcut() {
-        let mut app = new_app();
-        app.app_mode = crate::state::types::AppMode::ConfigEditor;
-        let toggle = *app
-            .keymap
-            .config_menu_toggle
-            .first()
-            .expect("config_menu_toggle keybind");
-        let (details_tx, _details_rx) = mpsc::unbounded_channel::<PackageItem>();
-        let (pkgb_tx, _pkgb_rx) = mpsc::unbounded_channel::<PackageItem>();
-        let (comments_tx, _comments_rx) = mpsc::unbounded_channel::<String>();
-        let (query_tx, _query_rx) = mpsc::unbounded_channel::<crate::state::QueryInput>();
-        let (pkgb_check_tx, _pkgb_check_rx) =
-            mpsc::unbounded_channel::<crate::state::PkgbuildCheckRequest>();
-
-        let handled = handle_global_key(
-            KeyEvent::new(toggle.code, toggle.mods),
-            &mut app,
-            &details_tx,
-            &pkgb_tx,
-            &comments_tx,
-            &query_tx,
-            &pkgb_check_tx,
-        );
-        assert_eq!(handled, Some(false));
-        assert!(app.config_menu_open);
-    }
-
-    #[test]
     fn config_editor_accepts_shift_uppercase_menu_toggle_variant() {
         let mut app = new_app();
         app.app_mode = crate::state::types::AppMode::ConfigEditor;

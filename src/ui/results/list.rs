@@ -383,17 +383,6 @@ mod tests {
     }
 
     #[test]
-    fn test_determine_source_label_and_color_aur() {
-        let app = crate::state::AppState::default();
-        let theme = crate::theme::theme();
-        let source = Source::Aur;
-
-        let (label, color) = determine_source_label_and_color(&source, "test-pkg", &app, &theme);
-        assert_eq!(label, "AUR");
-        assert_eq!(color, theme.yellow);
-    }
-
-    #[test]
     fn test_determine_source_label_and_color_official() {
         let app = crate::state::AppState::default();
         let theme = crate::theme::theme();

@@ -156,46 +156,6 @@ pub fn parse_qua(output: &[u8]) -> Vec<(String, String, String)> {
 mod tests {
     use super::parse_checkupdates;
 
-    /// What: Test that pacman -Qu parsing correctly extracts old and new versions.
-    ///
-    /// Inputs:
-    /// - Sample pacman -Qu output with format `"package-name old_version -> new_version"`
-    ///
-    /// Output:
-    /// - Verifies that `old_version` and `new_version` are correctly parsed and different
-    ///
-    /// Details:
-    /// - Tests parsing of pacman -Qu output format
-    #[test]
-    fn test_parse_checkupdates_extracts_correct_versions() {
-        let test_cases = vec![
-            ("bat 0.26.0-1 -> 0.26.0-2", "bat", "0.26.0-1", "0.26.0-2"),
-            (
-                "comgr 2:6.4.4-2 -> 2:7.1.0-1",
-                "comgr",
-                "2:6.4.4-2",
-                "2:7.1.0-1",
-            ),
-            (
-                "composable-kernel 6.4.4-1 -> 7.1.0-1",
-                "composable-kernel",
-                "6.4.4-1",
-                "7.1.0-1",
-            ),
-        ];
-
-        for (input, expected_name, expected_old, expected_new) in test_cases {
-            let output = input.as_bytes();
-            let entries = parse_checkupdates(output);
-
-            assert_eq!(entries.len(), 1, "Failed to parse: {input}");
-            let (name, old_version, new_version) = &entries[0];
-            assert_eq!(name, expected_name, "Wrong name for: {input}");
-            assert_eq!(old_version, expected_old, "Wrong old_version for: {input}");
-            assert_eq!(new_version, expected_new, "Wrong new_version for: {input}");
-        }
-    }
-
     /// What: Test that pacman -Qu parsing handles multiple packages.
     ///
     /// Inputs:

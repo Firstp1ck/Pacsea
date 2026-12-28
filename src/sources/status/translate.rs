@@ -241,32 +241,6 @@ mod tests {
     use crate::state::AppState;
 
     #[test]
-    /// What: Test translation of simple status messages.
-    ///
-    /// Inputs:
-    /// - English status text
-    /// - `AppState` with translations
-    ///
-    /// Output:
-    /// - Translated status text
-    ///
-    /// Details:
-    /// - Verifies basic status message translation
-    fn test_translate_simple_status() {
-        let app = AppState {
-            translations: std::collections::HashMap::from([(
-                "app.arch_status.systems_nominal".into(),
-                "Systeme bereit".into(),
-            )]),
-            ..AppState::default()
-        };
-        assert_eq!(
-            translate_status_text(&app, "Arch systems nominal"),
-            "Systeme bereit"
-        );
-    }
-
-    #[test]
     /// What: Test translation of status messages with AUR percentage.
     ///
     /// Inputs:

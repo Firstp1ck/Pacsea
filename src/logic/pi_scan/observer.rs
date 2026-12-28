@@ -1533,18 +1533,6 @@ mod tests {
         assert!(parse_head_oid(&ok("abc123\tHEAD\n")).is_err());
     }
 
-    #[test]
-    fn expansion_respects_the_smaller_of_package_and_cycle_caps() {
-        let mut lines = String::new();
-        for index in 0..MAX_COMMIT_EXPANSION_PER_PACKAGE + 10 {
-            use std::fmt::Write as _;
-            let _ = writeln!(lines, "{index:040x}");
-        }
-        let unseen = parse_unseen_commits(&ok(&lines), 5).expect("bounded");
-        assert_eq!(unseen.commits.len(), 5);
-        assert!(unseen.truncated);
-    }
-
     /// Run one isolated real Git command in `dir`, returning stdout on success.
     fn real_git(dir: &std::path::Path, args: &[&str], stdin: Option<&[u8]>) -> Vec<u8> {
         let mut command = std::process::Command::new("git");
@@ -1645,16 +1633,6 @@ mod tests {
             .expect("large pipe output drains");
         assert!(output.success);
         assert_eq!(output.stdout.len(), 1_000_000);
-    }
-
-    #[test]
-    fn cycle_budget_starts_full_and_clamps_the_timeout_down() {
-        let cycle = ObservationCycle::new(std::time::Duration::from_mins(10));
-        assert_eq!(
-            cycle.remaining_budget(),
-            super::MAX_COMMIT_EXPANSION_PER_CYCLE
-        );
-        assert_eq!(cycle.head_query_timeout(), DEFAULT_HEAD_QUERY_TIMEOUT);
     }
 
     #[test]

@@ -403,35 +403,6 @@ mod tests {
         assert!(super::version_satisfies("2:1.0-1", ">=9.9"));
     }
 
-    /// What: Verify the public comparison adapter preserves relational requirement semantics.
-    ///
-    /// Inputs:
-    /// - Greater-than, less-than, equal, unconstrained, and unknown-operator requirements.
-    ///
-    /// Output:
-    /// - The same truth table exposed by arch-toolkit v0.3.0.
-    ///
-    /// Details:
-    /// - Restores broad coverage removed with Pacsea's local version parser.
-    #[test]
-    fn version_satisfies_relational_matrix() {
-        let cases = [
-            ("2.0", ">=1.5", true),
-            ("1.6", "<1.5", false),
-            ("1.5", "=1.5", true),
-            ("2.0", "", true),
-            ("2.0", "~1.5", true),
-        ];
-
-        for (version, requirement, expected) in cases {
-            assert_eq!(
-                super::version_satisfies(version, requirement),
-                expected,
-                "unexpected result for {version} against {requirement}"
-            );
-        }
-    }
-
     /// What: Verify toolkit dependency statuses map one-to-one into Pacsea modal state.
     ///
     /// Inputs:

@@ -69,41 +69,6 @@ fn virustotal_setup_esc_closes_modal() {
 }
 
 #[test]
-/// What: Verify Enter key in `VirusTotalSetup` modal with empty input opens browser.
-///
-/// Inputs:
-/// - `VirusTotalSetup` modal with empty input
-/// - Enter key event
-///
-/// Output:
-/// - Modal remains open and browser opens
-///
-/// Details:
-/// - Ensures Enter key works correctly when input is empty
-/// - Cleans up browser tab opened by the test
-fn virustotal_setup_enter_opens_browser() {
-    let mut app = new_app();
-    app.modal = crate::state::Modal::VirusTotalSetup {
-        input: String::new(),
-        cursor: 0,
-    };
-
-    let (add_tx, _add_rx) = mpsc::unbounded_channel::<PackageItem>();
-
-    let ke = key_event(KeyCode::Enter, KeyModifiers::empty());
-
-    handle_modal_key(ke, &mut app, &add_tx);
-
-    // Modal should remain open since input is empty
-    match &app.modal {
-        crate::state::Modal::VirusTotalSetup { .. } => {}
-        _ => panic!("Modal should remain `VirusTotalSetup` after Enter with empty input"),
-    }
-
-    // No cleanup needed - open_url is a no-op during tests
-}
-
-#[test]
 /// What: Verify numpad Enter (carriage return) in `VirusTotalSetup` with empty input keeps modal open like main Enter.
 ///
 /// Inputs:

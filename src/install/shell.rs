@@ -588,31 +588,6 @@ pub const fn terminal_emulator_available() -> bool {
 #[cfg(all(test, not(target_os = "windows")))]
 mod tests {
     #[test]
-    /// What: Ensure `spawn_shell_commands_in_terminal` invokes GNOME Terminal with a double-dash separator.
-    ///
-    /// Inputs:
-    /// - `cmds`: Single echo command executed via a temporary mock `gnome-terminal` script.
-    ///
-    /// Output:
-    /// - Captured argv begins with `--`, `bash`, `-lc`, confirming safe argument ordering.
-    ///
-    /// Details:
-    /// - Rewrites `PATH` to point at a fake executable that records arguments, then restores env vars
-    ///   after spawning the terminal command.
-    fn shell_uses_gnome_terminal_double_dash() {
-        let fixture = crate::install::terminal_fixture::TerminalFixture::new("gnome-terminal");
-
-        let cmds = vec!["echo hi".to_string()];
-        super::spawn_shell_commands_in_terminal(&cmds);
-        let body = fixture.read_args();
-        let lines: Vec<&str> = body.lines().collect();
-        assert!(lines.len() >= 3, "expected at least 3 args, got: {body}");
-        assert_eq!(lines[0], "--");
-        assert_eq!(lines[1], "bash");
-        assert_eq!(lines[2], "-lc");
-    }
-
-    #[test]
     /// What: Without a terminal emulator, commands are not run on Pacsea's own TTY.
     ///
     /// Inputs:

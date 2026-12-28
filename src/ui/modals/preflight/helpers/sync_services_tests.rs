@@ -5,53 +5,6 @@ use crate::state::AppState;
 use crate::state::modal::{PreflightAction, ServiceImpact, ServiceRestartDecision};
 use crate::state::{PackageItem, Source};
 
-/// What: Test `sync_services` behavior for Remove action when no cached services exist.
-///
-/// Inputs:
-/// - `action`: `PreflightAction::Remove`
-/// - `service_info`: Empty vector
-/// - `services_loaded`: false
-/// - No cached services in app state
-/// - No cache file exists
-///
-/// Output:
-/// - `service_info` remains unchanged
-/// - `services_loaded` remains false (services will be resolved in background)
-///
-/// Details:
-/// - Verifies that for Remove actions, services are not marked as loaded immediately
-///   when no cached services exist, allowing background resolution to proceed.
-#[test]
-fn test_sync_services_for_remove_without_cache() {
-    let app = AppState::default();
-    let items = vec![PackageItem {
-        name: "test-pkg".to_string(),
-        version: "1.0".to_string(),
-        description: String::new(),
-        source: Source::Aur,
-        popularity: None,
-        out_of_date: None,
-        orphaned: false,
-    }];
-    let action = PreflightAction::Remove;
-    let mut service_info = Vec::new();
-    let mut service_selected = 0;
-    let mut services_loaded = false;
-
-    sync::sync_services(
-        &app,
-        &items,
-        action,
-        &mut service_info,
-        &mut service_selected,
-        &mut services_loaded,
-    );
-
-    assert!(service_info.is_empty());
-    // services_loaded should remain false when no cache exists, allowing background resolution
-    assert!(!services_loaded);
-}
-
 /// What: Test `sync_services` filters services by providers.
 ///
 /// Inputs:

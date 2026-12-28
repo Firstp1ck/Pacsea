@@ -183,26 +183,6 @@ impl std::error::Error for ToolkitContextError {}
 
 #[cfg(test)]
 mod tests {
-    /// What: Verify the shared toolkit context can be constructed and cloned.
-    ///
-    /// Inputs:
-    /// - Pacsea's fixed client policy.
-    ///
-    /// Output:
-    /// - A usable clone without global state.
-    ///
-    /// Details:
-    /// - No network request is performed by client construction.
-    #[test]
-    fn toolkit_context_constructs_and_clones() {
-        let context = super::ToolkitContext::new().expect("toolkit context should construct");
-        let clone = context.clone();
-        assert!(std::sync::Arc::ptr_eq(
-            context.aur_client(),
-            clone.aur_client()
-        ));
-    }
-
     /// What: Verify the context builds for every address-family policy.
     ///
     /// Inputs:

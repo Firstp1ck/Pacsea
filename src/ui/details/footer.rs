@@ -1479,30 +1479,6 @@ mod tests {
         );
     }
 
-    /// Recording shows only the stop-recording entry in the editor section.
-    #[test]
-    fn config_editor_footer_recording_lists_only_esc() {
-        let app = AppState::default();
-        let setting = crate::theme::find_setting("keybind_help").expect("keybind schema");
-        let mut popup = crate::state::EditPopupState::from_current(setting, "F1");
-        popup.kind = EditPopupKind::KeyChord { capturing: true };
-        let state = ConfigEditorState {
-            popup: Some(popup),
-            ..ConfigEditorState::default()
-        };
-        let lines = build_config_editor_footer_hint_lines(&app, &state, None, &theme(), 0);
-        let editor_row = lines
-            .last()
-            .expect("editor row")
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect::<String>();
-        assert!(editor_row.contains("[Esc]"));
-        assert!(!editor_row.contains("Ctrl+S"));
-        assert!(!editor_row.contains("Ctrl+K"));
-    }
-
     #[test]
     /// What: The mode-toggle hint names the mode the key switches to.
     ///

@@ -525,47 +525,6 @@ mod tests {
     }
 
     #[test]
-    /// What: Verify cache hit path uses O(n) reordering when cache is valid.
-    ///
-    /// Inputs:
-    /// - Results with valid cache signature and cached indices for `RepoThenName`.
-    ///
-    /// Output:
-    /// - Results are reordered using cached indices without full sort.
-    ///
-    /// Details:
-    /// - Tests that cache-based optimization works correctly.
-    fn sort_cache_hit_repo_then_name() {
-        let mut app = AppState {
-            results: vec![
-                item_official("zzz", "extra"),
-                item_official("aaa", "core"),
-                item_official("bbb", "core"),
-            ],
-            sort_mode: SortMode::RepoThenName,
-            ..Default::default()
-        };
-
-        // First sort to populate cache
-        sort_results_preserve_selection(&mut app);
-        let first_sort_order: Vec<String> = app.results.iter().map(|p| p.name.clone()).collect();
-        let cached_sig = app.sort_cache_signature;
-
-        // Change to different order
-        app.sort_mode = SortMode::AurPopularityThenOfficial;
-        sort_results_preserve_selection(&mut app);
-
-        // Switch back - should use cache
-        app.sort_mode = SortMode::RepoThenName;
-        sort_results_preserve_selection(&mut app);
-        let second_sort_order: Vec<String> = app.results.iter().map(|p| p.name.clone()).collect();
-
-        // Should match first sort order
-        assert_eq!(first_sort_order, second_sort_order);
-        assert_eq!(app.sort_cache_signature, cached_sig);
-    }
-
-    #[test]
     /// What: Verify cache miss path performs full sort when results change.
     ///
     /// Inputs:

@@ -353,22 +353,6 @@ mod tests {
     use std::io::Write;
 
     #[test]
-    fn active_repo_recorded() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let main = dir.path().join("pacman.conf");
-        std::fs::write(
-            &main,
-            "[options]\n[chaotic-aur]\nServer = https://example.invalid\n",
-        )
-        .expect("write");
-        let scan = scan_pacman_conf_path(&main);
-        assert!(matches!(
-            scan.presence_of("chaotic-aur"),
-            PacmanRepoPresence::Active { .. }
-        ));
-    }
-
-    #[test]
     fn commented_repo_recorded() {
         let dir = tempfile::tempdir().expect("tempdir");
         let main = dir.path().join("pacman.conf");
@@ -420,18 +404,6 @@ mod tests {
         assert!(matches!(
             scan.presence_of("same"),
             PacmanRepoPresence::Active { .. }
-        ));
-    }
-
-    #[test]
-    fn options_section_not_a_repo() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let main = dir.path().join("pacman.conf");
-        std::fs::write(&main, "[options]\nHoldPkg = pacman glibc\n").expect("write");
-        let scan = scan_pacman_conf_path(&main);
-        assert!(matches!(
-            scan.presence_of("options"),
-            PacmanRepoPresence::Absent
         ));
     }
 

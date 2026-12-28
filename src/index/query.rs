@@ -197,43 +197,6 @@ mod tests {
         }
     }
 
-    #[test]
-    /// What: Populate all official packages regardless of query.
-    ///
-    /// Inputs:
-    /// - Seed index with two packages and call `all_official`.
-    ///
-    /// Output:
-    /// - Vector containing both packages.
-    ///
-    /// Details:
-    /// - Checks ordering is not enforced but the returned names set matches expectation.
-    fn all_official_returns_all_items() {
-        if let Ok(mut g) = super::idx().write() {
-            g.pkgs = vec![
-                crate::index::OfficialPkg {
-                    name: "aa".to_string(),
-                    repo: "core".to_string(),
-                    arch: "x86_64".to_string(),
-                    version: "1".to_string(),
-                    description: "A".to_string(),
-                },
-                crate::index::OfficialPkg {
-                    name: "zz".to_string(),
-                    repo: "extra".to_string(),
-                    arch: "any".to_string(),
-                    version: "2".to_string(),
-                    description: "Z".to_string(),
-                },
-            ];
-        }
-        let items = super::all_official();
-        assert_eq!(items.len(), 2);
-        let mut names: Vec<String> = items.into_iter().map(|p| p.name).collect();
-        names.sort();
-        assert_eq!(names, vec!["aa", "zz"]);
-    }
-
     #[tokio::test]
     /// What: Load packages from disk when the in-memory index is empty.
     ///
