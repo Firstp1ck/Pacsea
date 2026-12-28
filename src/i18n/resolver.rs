@@ -455,6 +455,14 @@ fallbacks:
     }
 
     #[test]
+    fn test_zh_hans_cn_falls_back_to_zh_cn_from_shipped_config() {
+        let config_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("config/i18n.yml");
+        let resolver = LocaleResolver::new(&config_path);
+        assert_eq!(resolver.resolve("zh-Hans-CN"), "zh-CN");
+        assert_eq!(resolve_locale("zh-Hans-CN", &config_path), "zh-CN");
+    }
+
+    #[test]
     fn test_load_default_locale() {
         let temp_dir = TempDir::new().expect("Failed to create temp directory for test");
         let config_path = temp_dir.path().join("i18n.yml");

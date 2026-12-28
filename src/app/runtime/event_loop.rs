@@ -258,6 +258,98 @@ fn handle_updates_list(
     }
 }
 
+/// What: Build the localized toast text for an AUR vote outcome.
+///
+/// Inputs:
+/// - `app`: Application state providing translations.
+/// - `outcome`: Vote action, package base, and dry-run flag.
+///
+/// Output:
+/// - Localized outcome message referencing the package base.
+///
+/// Details:
+/// - Chooses dry-run or live wording and vote or unvote wording.
+fn aur_vote_outcome_message(app: &AppState, outcome: &crate::sources::AurVoteOutcome) -> String {
+    let key = match (outcome.dry_run, outcome.action) {
+        (true, crate::sources::VoteAction::Vote) => "app.aur_vote.dry_run_vote",
+        (true, crate::sources::VoteAction::Unvote) => "app.aur_vote.dry_run_unvote",
+        (false, crate::sources::VoteAction::Vote) => "app.aur_vote.outcome_voted",
+        (false, crate::sources::VoteAction::Unvote) => "app.aur_vote.outcome_unvoted",
+    };
+    crate::i18n::t_fmt1(app, key, &outcome.pkgbase)
+}
+
+/// What: Translate a typed AUR vote error into display text.
+///
+/// Inputs:
+/// - `app`: Application state providing translations.
+/// - `error`: Typed worker error to describe.
+///
+/// Output:
+/// - Localized error description with its runtime detail when present.
+///
+/// Details:
+/// - Keeps the raw SSH/network detail inside the localized wrapper.
+fn aur_vote_error_text(app: &AppState, error: &crate::sources::AurVoteError) -> String {
+    use crate::sources::AurVoteError;
+    match error {
+        AurVoteError::AlreadyVoted(pkgbase) => {
+            crate::i18n::t_fmt1(app, "app.aur_vote.errors.already_voted", pkgbase)
+        }
+        AurVoteError::NotVoted(pkgbase) => {
+            crate::i18n::t_fmt1(app, "app.aur_vote.errors.not_voted", pkgbase)
+        }
+        AurVoteError::NotFound(pkgbase) => {
+            crate::i18n::t_fmt1(app, "app.aur_vote.errors.not_found", pkgbase)
+        }
+        AurVoteError::AuthFailed(detail) => {
+            crate::i18n::t_fmt1(app, "app.aur_vote.errors.auth_failed", detail)
+        }
+        AurVoteError::Maintenance => crate::i18n::t(app, "app.aur_vote.errors.maintenance"),
+        AurVoteError::Banned => crate::i18n::t(app, "app.aur_vote.errors.banned"),
+        AurVoteError::Timeout(detail) => {
+            crate::i18n::t_fmt1(app, "app.aur_vote.errors.timeout", detail)
+        }
+        AurVoteError::NetworkError(detail) => {
+            crate::i18n::t_fmt1(app, "app.aur_vote.errors.network", detail)
+        }
+        AurVoteError::SshNotFound(command) => {
+            crate::i18n::t_fmt1(app, "app.aur_vote.errors.ssh_not_found", command)
+        }
+        AurVoteError::Unexpected(detail) => {
+            crate::i18n::t_fmt1(app, "app.aur_vote.errors.unexpected", detail)
+        }
+    }
+}
+
+/// What: Translate actionable guidance for an AUR vote failure.
+///
+/// Inputs:
+/// - `app`: Application state providing translations.
+/// - `error`: Typed worker error to map to a next step.
+///
+/// Output:
+/// - Localized next-step guidance for the alert.
+///
+/// Details:
+/// - Timeout and network failures share the connectivity guidance.
+fn aur_vote_error_guidance(app: &AppState, error: &crate::sources::AurVoteError) -> String {
+    use crate::sources::AurVoteError;
+    let key = match error {
+        AurVoteError::NotFound(_) => "app.aur_vote.guidance.not_found",
+        AurVoteError::AuthFailed(_) => "app.aur_vote.guidance.auth_failed",
+        AurVoteError::Maintenance => "app.aur_vote.guidance.maintenance",
+        AurVoteError::Banned => "app.aur_vote.guidance.banned",
+        AurVoteError::Timeout(_) | AurVoteError::NetworkError(_) => "app.aur_vote.guidance.network",
+        AurVoteError::SshNotFound(_) => "app.aur_vote.guidance.ssh_not_found",
+        AurVoteError::Unexpected(_) => "app.aur_vote.guidance.unexpected",
+        AurVoteError::AlreadyVoted(_) | AurVoteError::NotVoted(_) => {
+            "app.aur_vote.guidance.opposite_action"
+        }
+    };
+    crate::i18n::t(app, key)
+}
+
 /// What: Handle AUR vote worker response and update UI feedback.
 ///
 /// Inputs:
@@ -288,7 +380,7 @@ fn handle_aur_vote_response(
                     .insert(outcome.pkgbase.clone(), state);
                 app.aur_vote_state_dirty = true;
             }
-            app.toast_message = Some(outcome.message());
+            app.toast_message = Some(aur_vote_outcome_message(app, &outcome));
             app.toast_expires_at =
                 Some(std::time::Instant::now() + std::time::Duration::from_secs(4));
         }
@@ -299,8 +391,10 @@ fn handle_aur_vote_response(
                     crate::state::app_state::AurVoteStateUi::Voted,
                 );
                 app.aur_vote_state_dirty = true;
-                app.toast_message = Some(format!(
-                    "Already voted for '{pkgbase}'. Local vote state synced."
+                app.toast_message = Some(crate::i18n::t_fmt1(
+                    app,
+                    "app.aur_vote.already_voted",
+                    &pkgbase,
                 ));
                 app.toast_expires_at =
                     Some(std::time::Instant::now() + std::time::Duration::from_secs(4));
@@ -311,43 +405,19 @@ fn handle_aur_vote_response(
                     crate::state::app_state::AurVoteStateUi::NotVoted,
                 );
                 app.aur_vote_state_dirty = true;
-                app.toast_message = Some(format!(
-                    "No vote exists for '{pkgbase}'. Local vote state synced."
+                app.toast_message = Some(crate::i18n::t_fmt1(
+                    app,
+                    "app.aur_vote.not_voted_synced",
+                    &pkgbase,
                 ));
                 app.toast_expires_at =
                     Some(std::time::Instant::now() + std::time::Duration::from_secs(4));
             }
             other_error => {
-                let guidance = match &other_error {
-                    crate::sources::AurVoteError::NotFound(_) => {
-                        "Verify the selected package base name."
-                    }
-                    crate::sources::AurVoteError::AuthFailed(_) => {
-                        "Upload your SSH public key to https://aur.archlinux.org/account and retry."
-                    }
-                    crate::sources::AurVoteError::Maintenance => {
-                        "Wait for AUR maintenance to end and retry later."
-                    }
-                    crate::sources::AurVoteError::Banned => {
-                        "Your IP is blocked from the SSH interface. Contact AUR support."
-                    }
-                    crate::sources::AurVoteError::Timeout(_)
-                    | crate::sources::AurVoteError::NetworkError(_) => {
-                        "Check network connectivity and SSH reachability."
-                    }
-                    crate::sources::AurVoteError::SshNotFound(_) => {
-                        "Install openssh or configure aur_vote_ssh_command in settings.conf."
-                    }
-                    crate::sources::AurVoteError::Unexpected(_) => {
-                        "Retry once, then inspect logs if the issue persists."
-                    }
-                    crate::sources::AurVoteError::AlreadyVoted(_)
-                    | crate::sources::AurVoteError::NotVoted(_) => {
-                        "Use the opposite action or leave as-is."
-                    }
-                };
+                let detail = aur_vote_error_text(app, &other_error);
+                let guidance = aur_vote_error_guidance(app, &other_error);
                 app.modal = crate::state::Modal::Alert {
-                    message: format!("AUR vote failed: {other_error}\n\nNext step: {guidance}"),
+                    message: crate::i18n::t_fmt2(app, "app.aur_vote.failed", detail, guidance),
                 };
             }
         },
@@ -391,7 +461,7 @@ fn handle_aur_vote_state_response(
                     _ => crate::state::app_state::AurVoteStateUi::Unknown,
                 }
             } else {
-                crate::state::app_state::AurVoteStateUi::Error(format!("{error}"))
+                crate::state::app_state::AurVoteStateUi::Error(aur_vote_error_text(app, &error))
             }
         }
     };
@@ -4028,6 +4098,26 @@ mod tests {
     use crate::state::types::{NewsFeedItem, NewsFeedSource};
     use std::collections::BTreeSet;
 
+    /// What: Build an `AppState` preloaded with translations for message assertions.
+    ///
+    /// Inputs:
+    /// - `locale`: Shipped locale code such as `en-US` or `zh-CN`.
+    ///
+    /// Output:
+    /// - `AppState` whose primary and fallback translation maps contain the locale file.
+    ///
+    /// Details:
+    /// - Keeps vote-message tests deterministic without relying on system locale.
+    fn app_with_locale(locale: &str) -> AppState {
+        let mut app = AppState::default();
+        let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+        let translations = crate::i18n::load_locale_file(locale, &locales)
+            .unwrap_or_else(|error| panic!("{locale} locale failed: {error}"));
+        app.translations = translations.clone();
+        app.translations_fallback = translations;
+        app
+    }
+
     /// What: Attach a deterministic submitting budget dialog for acknowledgement tests.
     ///
     /// Inputs:
@@ -6327,7 +6417,7 @@ mod tests {
     /// Details:
     /// - Confirms UI-safe success feedback path from runtime worker results.
     fn handle_aur_vote_response_success_sets_toast() {
-        let mut app = AppState::default();
+        let mut app = app_with_locale("en-US");
         let response = crate::app::runtime::workers::aur_vote::AurVoteResponse {
             result: Ok(crate::sources::AurVoteOutcome {
                 action: crate::sources::VoteAction::Vote,
@@ -6347,6 +6437,36 @@ mod tests {
     }
 
     #[test]
+    /// What: Ensure vote result toasts use the active Chinese locale.
+    ///
+    /// Inputs:
+    /// - `AppState` with `zh-CN` loaded and a synthetic successful vote response.
+    ///
+    /// Output:
+    /// - Toast message is the localized Chinese vote confirmation.
+    ///
+    /// Details:
+    /// - Guards the localized outcome lookup in the runtime event loop.
+    fn handle_aur_vote_response_uses_selected_locale() {
+        let mut app = app_with_locale("zh-CN");
+        let response = crate::app::runtime::workers::aur_vote::AurVoteResponse {
+            result: Ok(crate::sources::AurVoteOutcome {
+                action: crate::sources::VoteAction::Vote,
+                pkgbase: "pacsea-bin".to_string(),
+                dry_run: false,
+            }),
+        };
+
+        handle_aur_vote_response(&mut app, response);
+
+        assert_eq!(
+            app.toast_message.as_deref(),
+            Some("已为“pacsea-bin”投票"),
+            "vote toast should be localized"
+        );
+    }
+
+    #[test]
     /// What: Ensure dry-run vote responses do not persist local vote state.
     ///
     /// Inputs:
@@ -6358,7 +6478,7 @@ mod tests {
     /// Details:
     /// - Dry-run must not mark package votes as changed because no remote mutation occurred.
     fn handle_aur_vote_response_dry_run_does_not_mark_cache_dirty() {
-        let mut app = AppState::default();
+        let mut app = app_with_locale("en-US");
         let before_vote_state = app.aur_vote_state_by_pkgbase.clone();
         let before_dirty = app.aur_vote_state_dirty;
         let response = crate::app::runtime::workers::aur_vote::AurVoteResponse {
@@ -6393,7 +6513,7 @@ mod tests {
     /// Details:
     /// - Verifies runtime failure mapping reaches user-visible guidance text.
     fn handle_aur_vote_response_auth_failure_sets_alert() {
-        let mut app = AppState::default();
+        let mut app = app_with_locale("en-US");
         let response = crate::app::runtime::workers::aur_vote::AurVoteResponse {
             result: Err(crate::sources::AurVoteError::AuthFailed(
                 "Permission denied".to_string(),
@@ -6423,7 +6543,7 @@ mod tests {
     /// Details:
     /// - Keeps local state aligned with AUR when duplicate vote attempts occur.
     fn handle_aur_vote_response_already_voted_syncs_cache() {
-        let mut app = AppState::default();
+        let mut app = app_with_locale("en-US");
         let response = crate::app::runtime::workers::aur_vote::AurVoteResponse {
             result: Err(crate::sources::AurVoteError::AlreadyVoted(
                 "pacsea-bin".to_string(),
@@ -6457,7 +6577,7 @@ mod tests {
     /// Details:
     /// - Keeps local state aligned with AUR when duplicate unvote attempts occur.
     fn handle_aur_vote_response_not_voted_syncs_cache() {
-        let mut app = AppState::default();
+        let mut app = app_with_locale("en-US");
         let response = crate::app::runtime::workers::aur_vote::AurVoteResponse {
             result: Err(crate::sources::AurVoteError::NotVoted(
                 "pacsea-bin".to_string(),

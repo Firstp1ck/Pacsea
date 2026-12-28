@@ -98,9 +98,12 @@ fn select_enum_index_changes_only_valid_enum_choices() {
     assert!(popup.select_enum_index(2));
     assert!(matches!(popup.kind, EditPopupKind::Enum { index: 2, .. }));
     assert_eq!(popup.buffer, "de-DE");
-    assert!(!popup.select_enum_index(4));
-    assert_eq!(popup.canonical_value(), "de-DE");
-    assert_eq!(popup.buffer, "de-DE");
+    assert!(popup.select_enum_index(4));
+    assert!(matches!(popup.kind, EditPopupKind::Enum { index: 4, .. }));
+    assert_eq!(popup.buffer, "zh-CN");
+    assert!(!popup.select_enum_index(5));
+    assert_eq!(popup.canonical_value(), "zh-CN");
+    assert_eq!(popup.buffer, "zh-CN");
 
     let mut text = EditPopupState::from_current(setting("preferred_terminal"), "kitty");
     assert!(!text.select_enum_index(0));

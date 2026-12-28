@@ -211,6 +211,50 @@ fn item_official(name: &str, repo: &str) -> crate::state::PackageItem {
 }
 
 #[test]
+/// What: Ensure details pane shows localized AUR vote status.
+///
+/// Inputs:
+/// - `AppState` with `zh-CN` translations, one selected AUR package, and a cached `Voted` state.
+///
+/// Output:
+/// - Formatted details lines contain the localized label and `已投票` status.
+///
+/// Details:
+/// - Guards `selected_aur_vote_state_text` against regressing to hardcoded English.
+fn details_lines_localize_aur_vote_status() {
+    let mut app = crate::state::AppState::default();
+    let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+    let translations =
+        crate::i18n::load_locale_file("zh-CN", &locales).expect("zh-CN locale loads for test");
+    app.translations = translations.clone();
+    app.translations_fallback = translations;
+    app.results = vec![crate::state::PackageItem {
+        name: "pacsea-bin".to_string(),
+        version: "1.0.0".to_string(),
+        description: String::new(),
+        source: crate::state::Source::Aur,
+        popularity: None,
+        out_of_date: None,
+        orphaned: false,
+    }];
+    app.aur_vote_state_by_pkgbase.insert(
+        "pacsea-bin".to_string(),
+        crate::state::app_state::AurVoteStateUi::Voted,
+    );
+    let th = crate::theme::theme();
+    let lines = format_details_lines(&app, 80, &th);
+    assert!(lines.iter().any(|line| {
+        line.spans
+            .iter()
+            .any(|span| span.content.contains("AUR 投票状态"))
+            && line
+                .spans
+                .iter()
+                .any(|span| span.content.contains("已投票"))
+    }));
+}
+
+#[test]
 /// What: Validate helper functions that filter recent/install indices and toggle details labels.
 ///
 /// Inputs:

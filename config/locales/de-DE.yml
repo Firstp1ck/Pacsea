@@ -774,6 +774,57 @@ de-DE:
       insert: "einfügen"
       page: "Seite"
 
+    aur_vote:
+      status:
+        loading: "Wird geladen…"
+        voted: "Abgestimmt"
+        not_voted: "Nicht abgestimmt"
+        error: "Fehler ({})"
+      results_status:
+        loading: "[Abstimmung: lädt]"
+        voted: "[Abstimmung: abgestimmt]"
+        not_voted: "[Abstimmung: nicht abgestimmt]"
+        error: "[Abstimmung: Fehler]"
+      not_available: "AUR-Abstimmung ist nur für AUR-Pakete verfügbar."
+      disabled: "AUR-Abstimmung ist deaktiviert. aur_vote_enabled in settings.conf aktivieren."
+      request_queued: "Eine AUR-Abstimmungsanfrage ist bereits in der Warteschlange."
+      confirmation_open: "Ein AUR-Abstimmungsbestätigungsdialog ist bereits geöffnet."
+      dry_run_notice: "Testmodus aktiviert: Es wird keine Remote-Änderung vorgenommen."
+      ssh_notice: "Diese Aktion kontaktiert aur.archlinux.org per SSH."
+      key_hint: "Enter zum Fortfahren drücken, Esc/q zum Abbrechen."
+      confirm_vote: "AUR-Abstimmung für '{}' bestätigen?"
+      confirm_unvote: "Zurücknahme der AUR-Abstimmung für '{}' bestätigen?"
+      cancelled_vote: "AUR-Abstimmungsanfrage für '{}' abgebrochen."
+      cancelled_unvote: "Anfrage zum Zurücknehmen der AUR-Abstimmung für '{}' abgebrochen."
+      queued_vote: "AUR-Abstimmungsanfrage für '{}' eingereiht."
+      queued_unvote: "Anfrage zum Zurücknehmen der AUR-Abstimmung für '{}' eingereiht."
+      outcome_voted: "Für '{}' abgestimmt"
+      outcome_unvoted: "Abstimmung für '{}' zurückgenommen"
+      dry_run_vote: "[Testmodus] Würde für '{}' abstimmen"
+      dry_run_unvote: "[Testmodus] Würde Abstimmung für '{}' zurücknehmen"
+      already_voted: "Bereits für '{}' abgestimmt. Lokaler Abstimmungsstatus synchronisiert."
+      not_voted_synced: "Für '{}' existiert keine Abstimmung. Lokaler Abstimmungsstatus synchronisiert."
+      failed: "AUR-Abstimmung fehlgeschlagen: {}\n\nNächster Schritt: {}"
+      errors:
+        already_voted: "Du hast bereits für '{}' abgestimmt"
+        not_voted: "Du hast noch nicht für '{}' abgestimmt"
+        not_found: "Paketbasis '{}' wurde auf AUR nicht gefunden"
+        auth_failed: "SSH-Authentifizierung fehlgeschlagen. Stelle sicher, dass dein SSH-Schlüssel im AUR-Konto unter https://aur.archlinux.org/account hochgeladen ist ({})"
+        maintenance: "AUR befindet sich in Wartung. Versuche es später erneut"
+        banned: "SSH-Schnittstelle für deine IP deaktiviert. Kontaktiere den AUR-Support"
+        timeout: "Zeitüberschreitung bei Verbindung zu aur.archlinux.org. Netzwerk prüfen ({})"
+        network: "Verbindung zu aur.archlinux.org nicht möglich. Konnektivität prüfen ({})"
+        ssh_not_found: "SSH-Programm '{}' nicht gefunden. Installiere openssh oder konfiguriere aur_vote_ssh_command in den Einstellungen"
+        unexpected: "AUR-Abstimmung unerwartet fehlgeschlagen: {}"
+      guidance:
+        opposite_action: "Nutze die entgegengesetzte Aktion oder lasse es unverändert."
+        not_found: "Prüfe den Namen der ausgewählten Paketbasis."
+        auth_failed: "Lade deinen öffentlichen SSH-Schlüssel unter https://aur.archlinux.org/account hoch und versuche es erneut."
+        maintenance: "Warte das Ende der AUR-Wartung ab und versuche es später erneut."
+        banned: "Deine IP ist für die SSH-Schnittstelle gesperrt. Kontaktiere den AUR-Support."
+        network: "Prüfe Netzwerkverbindung und SSH-Erreichbarkeit."
+        ssh_not_found: "Installiere openssh oder konfiguriere aur_vote_ssh_command in settings.conf."
+        unexpected: "Versuche es einmal erneut und prüfe die Logs, falls das Problem bleibt."
     details:
       fields:
         repository: "Repository"
@@ -807,6 +858,7 @@ de-DE:
       loading_comments: "Kommentare werden geladen…"
       no_comments: "Noch keine Kommentare"
       comments_error: "Kommentare konnten nicht abgerufen werden"
+      aur_vote_state: "AUR-Abstimmungsstatus"
       footer:
         search_hint: "Suchen (Enter nächster, Esc abbrechen)"
         confirm_installation: "Paket-Installation bestätigen"
@@ -1264,7 +1316,7 @@ de-DE:
             summary: "SSH-Programm für AUR-Abstimmungen; standardmäßig ssh."
           locale:
             label: "Sprache"
-            summary: "Automatisch vom System erkennen oder en-US, de-DE bzw. hu-HU wählen. Neustart erforderlich."
+            summary: "Automatisch vom System erkennen oder en-US, de-DE, hu-HU bzw. zh-CN wählen. Neustart erforderlich."
           pi_scan_background_starts_per_hour:
             label: "Pi Scan: Hintergrundstarts/Stunde"
             summary: "Rollendes Budget für unbeaufsichtigte Starts; 0 bedeutet Unbegrenzt."
@@ -1472,6 +1524,7 @@ de-DE:
             "en-US": "Englisch (USA)"
             "de-DE": "Deutsch (Deutschland)"
             "hu-HU": "Ungarisch (Ungarn)"
+            "zh-CN": "Chinesisch (vereinfacht, China)"
           pi_scan_thinking:
             "off": "Kein erweitertes Nachdenken; am schnellsten und günstigsten"
             minimal: "Minimales Nachdenken"
@@ -1606,6 +1659,9 @@ de-DE:
         partial_upgrade_warning: "Warnung: -Sy ohne Aktualisierung des restlichen Systems ist ein Teil-Upgrade. Arch Linux unterstützt das nicht, und es kann dein System beschädigen. Empfohlen: zuerst ein vollständiges Systemupdate (-Syu) ausführen und dann erneut installieren."
         keys: "[u/Enter] Vollständiges Systemupdate (empfohlen)   [r] Mit -Sy wiederholen   [Esc] Abbrechen"
         scroll_hint: "[j/k/↑/↓] Erklärung scrollen"
+      confirm_aur_vote:
+        title_vote: "AUR-Abstimmung bestätigen"
+        title_unvote: "AUR-Abstimmung aufheben"
       confirm_aur_update:
         title: " AUR-Update fortsetzen? "
         pacman_failed: "Pacman-Update fehlgeschlagen (Exit-Code: {})."
@@ -1735,6 +1791,7 @@ de-DE:
           config_lists_menu: "  Konfiguration/Listen-Menü"
           options_menu: "  Optionen-Menü"
           panels_menu: "  Panels-Menü"
+          aur_vote_toggle: "AUR-Abstimmung für das ausgewählte Paket umschalten"
         normal_mode:
           label: "Normalmodus:"
           insert_mode: " Einfügemodus: "

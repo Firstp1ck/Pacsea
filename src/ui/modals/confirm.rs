@@ -499,7 +499,7 @@ pub fn render_confirm_sync_retry(
 #[allow(clippy::many_single_char_names)]
 pub fn render_confirm_aur_vote(
     f: &mut Frame,
-    _app: &AppState,
+    app: &AppState,
     area: Rect,
     action: crate::sources::VoteAction,
     message: &str,
@@ -524,8 +524,14 @@ pub fn render_confirm_aur_vote(
         .collect();
 
     let (title, accent) = match action {
-        crate::sources::VoteAction::Vote => ("Confirm AUR Vote", th.yellow),
-        crate::sources::VoteAction::Unvote => ("Confirm AUR Unvote", th.red),
+        crate::sources::VoteAction::Vote => (
+            i18n::t(app, "app.modals.confirm_aur_vote.title_vote"),
+            th.yellow,
+        ),
+        crate::sources::VoteAction::Unvote => (
+            i18n::t(app, "app.modals.confirm_aur_vote.title_unvote"),
+            th.red,
+        ),
     };
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
         Block::default()

@@ -4,6 +4,7 @@ use ratatui::{
     widgets::ListItem,
 };
 
+use crate::i18n;
 use crate::state::{AppState, PackageItem, Source};
 use crate::theme::{PackageMarker, Theme};
 
@@ -210,24 +211,33 @@ fn aur_vote_state_spans(
         .unwrap_or(&crate::state::app_state::AurVoteStateUi::Unknown);
     let (label, color, bold) = match state {
         crate::state::app_state::AurVoteStateUi::Unknown => return None,
-        crate::state::app_state::AurVoteStateUi::Loading => {
-            ("[Vote: loading]", theme.overlay1, false)
-        }
-        crate::state::app_state::AurVoteStateUi::Voted => ("[Vote: voted]", theme.green, true),
-        crate::state::app_state::AurVoteStateUi::NotVoted => {
-            ("[Vote: not voted]", theme.overlay1, false)
-        }
-        crate::state::app_state::AurVoteStateUi::Error(_) => ("[Vote: error]", theme.red, true),
+        crate::state::app_state::AurVoteStateUi::Loading => (
+            i18n::t(app, "app.aur_vote.results_status.loading"),
+            theme.overlay1,
+            false,
+        ),
+        crate::state::app_state::AurVoteStateUi::Voted => (
+            i18n::t(app, "app.aur_vote.results_status.voted"),
+            theme.green,
+            true,
+        ),
+        crate::state::app_state::AurVoteStateUi::NotVoted => (
+            i18n::t(app, "app.aur_vote.results_status.not_voted"),
+            theme.overlay1,
+            false,
+        ),
+        crate::state::app_state::AurVoteStateUi::Error(_) => (
+            i18n::t(app, "app.aur_vote.results_status.error"),
+            theme.red,
+            true,
+        ),
     };
     let style = if bold {
         Style::default().fg(color).add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(color)
     };
-    Some(vec![
-        Span::raw("  "),
-        Span::styled(label.to_string(), style),
-    ])
+    Some(vec![Span::raw("  "), Span::styled(label, style)])
 }
 
 /// What: Build a `ListItem` for a package in the results list.
@@ -310,7 +320,7 @@ pub fn build_list_item(
     if installed {
         segs.push(Span::raw("  "));
         segs.push(Span::styled(
-            "[Installed]",
+            i18n::t(app, "app.labels.installed_bracketed"),
             Style::default()
                 .fg(theme.green)
                 .add_modifier(Modifier::BOLD),

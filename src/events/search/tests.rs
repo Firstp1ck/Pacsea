@@ -22,6 +22,26 @@ fn new_app() -> AppState {
     AppState::default()
 }
 
+/// What: Build an `AppState` preloaded with a shipped locale for vote-message assertions.
+///
+/// Inputs:
+/// - `locale`: Shipped locale code such as `en-US` or `zh-CN`.
+///
+/// Output:
+/// - `AppState` with that locale loaded into the primary translation map.
+///
+/// Details:
+/// - Keeps the vote tests deterministic without relying on the host locale.
+fn localized_app(locale: &str) -> AppState {
+    let mut app = AppState::default();
+    let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/locales");
+    let translations = crate::i18n::load_locale_file(locale, &locales)
+        .unwrap_or_else(|error| panic!("{locale} locale failed: {error}"));
+    app.translations = translations.clone();
+    app.translations_fallback = translations;
+    app
+}
+
 #[test]
 /// What: Insert-mode typing should update the search input, caret, and emit query messages.
 ///
@@ -561,7 +581,7 @@ fn search_normal_mode_navigation() {
 /// Details:
 /// - Guards phase-3 vote action from running on non-AUR selections.
 fn search_normal_mode_vote_rejects_non_aur_package() {
-    let mut app = new_app();
+    let mut app = localized_app("en-US");
     app.search_normal_mode = true;
     app.results = vec![crate::state::PackageItem {
         name: "ripgrep".to_string(),
@@ -612,7 +632,7 @@ fn search_normal_mode_vote_rejects_non_aur_package() {
 /// Details:
 /// - Default settings enable AUR voting, so action should enter confirmation flow.
 fn search_normal_mode_vote_opens_confirmation_when_enabled() {
-    let mut app = new_app();
+    let mut app = localized_app("en-US");
     app.search_normal_mode = true;
     app.dry_run = true;
     let pkgbase = "pkg-vote-default-normal";
@@ -655,6 +675,56 @@ fn search_normal_mode_vote_opens_confirmation_when_enabled() {
             assert!(message.contains("Dry-run enabled"));
             assert_eq!(pkgbase, "pkg-vote-default-normal");
             assert_eq!(action, crate::sources::VoteAction::Vote);
+        }
+        other => panic!("expected confirm modal, got {other:?}"),
+    }
+}
+
+#[test]
+/// What: Ensure vote confirmation text uses the active Chinese locale.
+///
+/// Inputs:
+/// - Search normal mode with a selected AUR package, dry-run enabled, and `zh-CN` loaded.
+///
+/// Output:
+/// - Confirmation modal message contains localized vote, dry-run, and key-hint text.
+///
+/// Details:
+/// - Guards the locale lookup keys used by the shared Search vote handler.
+fn search_vote_confirmation_uses_selected_locale() {
+    let mut app = localized_app("zh-CN");
+    app.search_normal_mode = true;
+    app.dry_run = true;
+    app.results = vec![crate::state::PackageItem {
+        name: "pacsea-bin".to_string(),
+        version: "1.0.0".to_string(),
+        description: String::new(),
+        source: crate::state::Source::Aur,
+        popularity: None,
+        out_of_date: None,
+        orphaned: false,
+    }];
+    let (qtx, _qrx) = mpsc::unbounded_channel::<QueryInput>();
+    let (dtx, _drx) = mpsc::unbounded_channel::<PackageItem>();
+    let (atx, _arx) = mpsc::unbounded_channel::<PackageItem>();
+    let (ptx, _prx) = mpsc::unbounded_channel::<PackageItem>();
+    let (comments_tx, _comments_rx) = mpsc::unbounded_channel::<String>();
+
+    let _ = handle_search_key(
+        KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL),
+        &mut app,
+        &qtx,
+        &dtx,
+        &atx,
+        &ptx,
+        &comments_tx,
+    );
+
+    match app.modal {
+        crate::state::Modal::ConfirmAurVote { message, .. } => {
+            assert!(message.contains("确认为“pacsea-bin”投 AUR 票？"));
+            assert!(message.contains("演练模式已启用"));
+            assert!(message.contains("按 Enter 继续"));
         }
         other => panic!("expected confirm modal, got {other:?}"),
     }
