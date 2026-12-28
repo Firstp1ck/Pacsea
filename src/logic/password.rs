@@ -133,23 +133,6 @@ pub fn should_use_interactive_auth_handoff(settings: &crate::theme::Settings) ->
     resolve_auth_mode(settings) == AuthMode::Interactive
 }
 
-/// What: Determine whether interactive handoff is being forced by compatibility fallback.
-///
-/// Inputs:
-/// - `settings`: Reference to the application settings.
-///
-/// Output:
-/// - `true` when resolved mode is `Interactive` but configured mode is not explicitly interactive.
-///
-/// Details:
-/// - Useful for diagnostics/UX messaging that differentiates explicit user intent
-///   from forced compatibility behavior.
-#[must_use]
-pub fn should_force_interactive_auth_handoff(settings: &crate::theme::Settings) -> bool {
-    resolve_auth_mode(settings) == AuthMode::Interactive
-        && settings.auth_mode != AuthMode::Interactive
-}
-
 /// What: Determine whether the Pacsea password modal should be skipped.
 ///
 /// Inputs:

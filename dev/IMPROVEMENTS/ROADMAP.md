@@ -172,8 +172,6 @@ issue (P4).
 ## CLI
 
 Current implemented surface lives in `src/args/definition.rs` + handlers under `src/args/`.
-Note: `src/args/args.rs` duplicates the `Args` struct (incl. an unexported `--refresh`); treat as
-historical until reconciled.
 
 ### C2. Scripting & parity subcommands (P2)
 `doctor` (preflight: pacman/helper/curl/privilege tool/config sanity), `which-helper`,
@@ -291,10 +289,7 @@ Incremental, none mandated:
 
 ## arch-toolkit migration
 
-The sole active checklist is [`plans/planned/arch-toolkit-0.3.0-integration.md`](../../plans/planned/arch-toolkit-0.3.0-integration.md).
-It targets the newest 0.3.0 source line, reconciles the deleted historical plan and the archived
-toolkit Phase 6 handoff, and replaces the stale v0.2.x, `repos-apply`, and `system::privilege`
-assumptions previously recorded here. This section intentionally contains no duplicate TODOs.
+Done. Pacsea moved to arch-toolkit 0.3.0 in #166 and to 0.4.0 in #174.
 
 ## Integrated config editing (TUI)
 
@@ -369,4 +364,4 @@ Deps to pin at implementation time: `goblin` (verify `elf32`/`elf64`/`endian_fd`
 
 *Update this file whenever roadmap work ships or new work is planned. Security remediation work is
 tracked separately in `SECURITY_REMEDIATION_GUIDE.md` (mandated by `CLAUDE.md`); demo storyboard in
-`dev/pacsea_demo_storyboard.md`; current architecture reference in `dev/ARCHITECTURE_CURRENT.md`.*
+`dev/pacsea_demo_storyboard.md`.*

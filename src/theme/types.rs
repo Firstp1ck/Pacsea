@@ -622,60 +622,6 @@ impl KeyChord {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    /// What: Ensure `KeyChord::label` renders user-facing text for modifier and key combinations.
-    ///
-    /// Inputs:
-    /// - Sample chords covering control characters, space, function keys, Shift+BackTab, arrow keys, and multi-modifier chords.
-    ///
-    /// Output:
-    /// - Labels such as `"Ctrl+R"`, `"Space"`, `"F5"`, `"Shift+Tab"`, arrow glyphs, and combined modifier strings.
-    ///
-    /// Details:
-    /// - Protects the formatting logic that appears in keybinding help overlays.
-    fn theme_keychord_label_variants() {
-        let kc = KeyChord {
-            code: KeyCode::Char('r'),
-            mods: KeyModifiers::CONTROL,
-        };
-        assert_eq!(kc.label(), "Ctrl+R");
-
-        let kc2 = KeyChord {
-            code: KeyCode::Char(' '),
-            mods: KeyModifiers::empty(),
-        };
-        assert_eq!(kc2.label(), "Space");
-
-        let kc3 = KeyChord {
-            code: KeyCode::F(5),
-            mods: KeyModifiers::empty(),
-        };
-        assert_eq!(kc3.label(), "F5");
-
-        let kc4 = KeyChord {
-            code: KeyCode::BackTab,
-            mods: KeyModifiers::SHIFT,
-        };
-        assert_eq!(kc4.label(), "Shift+Tab");
-
-        let kc5 = KeyChord {
-            code: KeyCode::Left,
-            mods: KeyModifiers::empty(),
-        };
-        assert_eq!(kc5.label(), "←");
-
-        let kc6 = KeyChord {
-            code: KeyCode::Char('x'),
-            mods: KeyModifiers::ALT | KeyModifiers::SHIFT,
-        };
-        assert_eq!(kc6.label(), "Alt+Shift+X");
-    }
-}
-
 /// Application key bindings.
 /// Each action can have multiple chords.
 #[derive(Clone, Debug)]
@@ -1398,5 +1344,59 @@ impl Default for KeyMap {
     /// - Delegates to `build_default_keymap()` to reduce data flow complexity.
     fn default() -> Self {
         build_default_keymap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    /// What: Ensure `KeyChord::label` renders user-facing text for modifier and key combinations.
+    ///
+    /// Inputs:
+    /// - Sample chords covering control characters, space, function keys, Shift+BackTab, arrow keys, and multi-modifier chords.
+    ///
+    /// Output:
+    /// - Labels such as `"Ctrl+R"`, `"Space"`, `"F5"`, `"Shift+Tab"`, arrow glyphs, and combined modifier strings.
+    ///
+    /// Details:
+    /// - Protects the formatting logic that appears in keybinding help overlays.
+    fn theme_keychord_label_variants() {
+        let kc = KeyChord {
+            code: KeyCode::Char('r'),
+            mods: KeyModifiers::CONTROL,
+        };
+        assert_eq!(kc.label(), "Ctrl+R");
+
+        let kc2 = KeyChord {
+            code: KeyCode::Char(' '),
+            mods: KeyModifiers::empty(),
+        };
+        assert_eq!(kc2.label(), "Space");
+
+        let kc3 = KeyChord {
+            code: KeyCode::F(5),
+            mods: KeyModifiers::empty(),
+        };
+        assert_eq!(kc3.label(), "F5");
+
+        let kc4 = KeyChord {
+            code: KeyCode::BackTab,
+            mods: KeyModifiers::SHIFT,
+        };
+        assert_eq!(kc4.label(), "Shift+Tab");
+
+        let kc5 = KeyChord {
+            code: KeyCode::Left,
+            mods: KeyModifiers::empty(),
+        };
+        assert_eq!(kc5.label(), "←");
+
+        let kc6 = KeyChord {
+            code: KeyCode::Char('x'),
+            mods: KeyModifiers::ALT | KeyModifiers::SHIFT,
+        };
+        assert_eq!(kc6.label(), "Alt+Shift+X");
     }
 }

@@ -9,7 +9,7 @@ use crate::logic::privilege::{PrivilegeTool, build_privilege_command};
 /// What: One foreign package whose name exists in a sync database.
 ///
 /// Inputs:
-/// - Built by [`compute_foreign_repo_overlap`].
+/// - Built by [`analyze_foreign_repo_overlap_with_qm_snapshot`].
 ///
 /// Output:
 /// - Display and migration planning.
@@ -27,7 +27,7 @@ pub struct ForeignRepoOverlapEntry {
 /// What: Outcome of comparing foreign installs to a sync repository’s package names.
 ///
 /// Inputs:
-/// - Produced by [`analyze_foreign_repo_overlap`].
+/// - Produced by [`analyze_foreign_repo_overlap_with_qm_snapshot`].
 ///
 /// Output:
 /// - `entries` for the overlap wizard; counts for user-facing follow-up toasts.
@@ -246,25 +246,6 @@ fn overlap_analysis_from_foreign_and_repo_names(
     }
 }
 
-/// What: Compare foreign installs to `pacman -Sl <repo>` with counts for UI diagnostics.
-///
-/// Inputs:
-/// - `repo`: Pacman repository name (same as `pacman -Sl` argument; usually lowercase).
-///
-/// Output:
-/// - [`ForeignRepoOverlapAnalysis`] with sorted overlap entries and counts.
-///
-/// Details:
-/// - Read-only; does not mutate the system.
-///
-/// # Errors
-///
-/// - Propagates failures from [`list_foreign_packages`] or [`sync_repo_pkgnames_or_empty_if_repo_missing`]
-///   when `pacman -Sl` fails for reasons other than an unknown/missing repository.
-pub fn analyze_foreign_repo_overlap(repo: &str) -> Result<ForeignRepoOverlapAnalysis, String> {
-    analyze_foreign_repo_overlap_with_qm_snapshot(repo, None)
-}
-
 /// What: Compare foreign installs to `pacman -Sl <repo>`, using an optional pre-apply `pacman -Qm` snapshot.
 ///
 /// Inputs:
@@ -273,7 +254,7 @@ pub fn analyze_foreign_repo_overlap(repo: &str) -> Result<ForeignRepoOverlapAnal
 ///   (before privileged commands). When `None`, calls [`list_foreign_packages`] at analysis time.
 ///
 /// Output:
-/// - Same as [`analyze_foreign_repo_overlap`].
+/// - Overlap entries plus the foreign and sync-database counts.
 ///
 /// Details:
 /// - After a repo is enabled, pacman may reclassify installs so they no longer appear in `-Qm`; the
@@ -297,24 +278,6 @@ pub fn analyze_foreign_repo_overlap_with_qm_snapshot(
         foreign,
         &repo_names,
     ))
-}
-
-/// What: Foreign packages installed whose `pkgname` exists in `repo`'s sync DB.
-///
-/// Inputs:
-/// - `repo`: Pacman repository name (same as `pacman -Sl` argument).
-///
-/// Output:
-/// - Sorted overlap entries for stable UI.
-///
-/// Details:
-/// - Read-only; does not mutate the system.
-///
-/// # Errors
-///
-/// - Propagates failures from [`list_foreign_packages`] or [`sync_repo_pkgnames_or_empty_if_repo_missing`].
-pub fn compute_foreign_repo_overlap(repo: &str) -> Result<Vec<ForeignRepoOverlapEntry>, String> {
-    Ok(analyze_foreign_repo_overlap(repo)?.entries)
 }
 
 /// What: Build privileged migrate commands: remove foreign packages then install from sync.

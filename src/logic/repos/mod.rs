@@ -23,9 +23,9 @@ pub use config::{
     row_is_enabled_for_repos_conf, save_repos_conf_file, toggle_repo_enabled_for_section_in_file,
 };
 pub use foreign_overlap::{
-    ForeignRepoOverlapAnalysis, ForeignRepoOverlapEntry, analyze_foreign_repo_overlap,
+    ForeignRepoOverlapAnalysis, ForeignRepoOverlapEntry,
     analyze_foreign_repo_overlap_with_qm_snapshot, build_foreign_to_sync_migrate_bundle,
-    compute_foreign_repo_overlap, list_foreign_packages, sync_repo_pkgnames,
+    list_foreign_packages, sync_repo_pkgnames,
 };
 pub use modal_data::{build_repositories_modal_fields, build_repositories_modal_fields_default};
 pub use pacman_conf::{PacmanConfScan, PacmanRepoPresence, scan_pacman_conf_path};
