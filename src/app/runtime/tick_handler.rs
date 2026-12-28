@@ -716,6 +716,33 @@ fn show_no_terminal_notice(app: &mut AppState) {
     }
 }
 
+/// What: Show a toast when a settings persistence call failed.
+///
+/// Inputs:
+/// - `app`: Mutable application state.
+///
+/// Output:
+/// - Sets `app.toast_message` when no competing toast occupies the slot and
+///   `crate::theme::take_settings_save_error_notice` returns a pending error.
+///
+/// Details:
+/// - Runs at the end of `handle_tick` so earlier same-tick notifications (such as
+///   file-database sync completion or news timeout) cannot overwrite it before render.
+/// - Retains the pending error while a non-loading toast is active so neither notice is dropped.
+fn show_settings_save_error_notice(app: &mut AppState) {
+    let can_display = app.toast_message.as_ref().is_none_or(|msg| {
+        let loading_msg = crate::i18n::t(app, "app.news_button.loading");
+        msg == &loading_msg
+    });
+    if !can_display {
+        return;
+    }
+    if let Some(message) = crate::theme::take_settings_save_error_notice() {
+        app.toast_message = Some(message);
+        app.toast_expires_at = Some(Instant::now() + Duration::from_secs(8));
+    }
+}
+
 /// What: Handle tick event (periodic updates).
 ///
 /// Inputs:
@@ -1046,6 +1073,8 @@ pub fn handle_tick(
             app.toast_expires_at = None;
         }
     }
+
+    show_settings_save_error_notice(app);
 }
 
 /// Expire transient Pi Scan notices from the central monotonic tick.
@@ -3411,6 +3440,115 @@ mod tests {
         assert_eq!(
             log_lines.last().map(String::as_str),
             Some("Running AUR update...")
+        );
+    }
+
+    #[test]
+    fn failed_settings_save_reaches_toast_on_tick() {
+        /// Guard that clears the temporary config-dir override on drop.
+        struct OverrideResetGuard;
+        impl Drop for OverrideResetGuard {
+            fn drop(&mut self) {
+                crate::theme::set_config_dir_override(None);
+            }
+        }
+
+        let _guard = crate::theme::test_mutex()
+            .lock()
+            .expect("Test mutex poisoned");
+        let _ = crate::theme::take_settings_save_error_notice();
+        let temp = tempfile::tempdir().expect("temp dir");
+        let settings_path = temp.path().join("settings.conf");
+        std::fs::write(&settings_path, b"sort_mode = best_matches\n# \xff\xfe\n")
+            .expect("write invalid utf-8 settings.conf");
+        crate::theme::set_config_dir_override(Some(temp.path().to_path_buf()));
+        let _override_guard = OverrideResetGuard;
+
+        crate::theme::save_sort_mode(crate::state::SortMode::RepoThenName);
+
+        let mut app = AppState {
+            pending_file_sync_result: Some(std::sync::Arc::new(std::sync::Mutex::new(Some(Ok(
+                false,
+            ))))),
+            ..AppState::default()
+        };
+        let (query_tx, _query_rx) = mpsc::unbounded_channel();
+        let (details_tx, _details_rx) = mpsc::unbounded_channel();
+        let (pkgb_tx, _pkgb_rx) = mpsc::unbounded_channel();
+        let (deps_tx, _deps_rx) = mpsc::unbounded_channel();
+        let (files_tx, _files_rx) = mpsc::unbounded_channel();
+        let (services_tx, _services_rx) = mpsc::unbounded_channel();
+        let (sandbox_tx, _sandbox_rx) = mpsc::unbounded_channel();
+        let (summary_tx, _summary_rx) = mpsc::unbounded_channel();
+        let (updates_tx, _updates_rx) = mpsc::unbounded_channel();
+        let (aur_vote_req_tx, _aur_vote_req_rx) = mpsc::unbounded_channel();
+        let (aur_vote_state_req_tx, _aur_vote_state_req_rx) = mpsc::unbounded_channel();
+        let (executor_req_tx, _executor_req_rx) = mpsc::unbounded_channel();
+        let (post_summary_req_tx, _post_summary_req_rx) = mpsc::unbounded_channel();
+        let (news_content_req_tx, _news_content_req_rx) = mpsc::unbounded_channel();
+
+        // Tick 1: competing file-sync toast occupies the slot; save error must be retained.
+        handle_tick(
+            &mut app,
+            &query_tx,
+            &details_tx,
+            &pkgb_tx,
+            &deps_tx,
+            &files_tx,
+            &services_tx,
+            &sandbox_tx,
+            &summary_tx,
+            &updates_tx,
+            &aur_vote_req_tx,
+            &aur_vote_state_req_tx,
+            &executor_req_tx,
+            &post_summary_req_tx,
+            &news_content_req_tx,
+        );
+        assert_eq!(
+            app.toast_message.as_deref(),
+            Some("File database is already fresh")
+        );
+
+        // Tick 2: once the competing toast expires, the retained save error is displayed.
+        app.toast_expires_at = Some(
+            Instant::now()
+                .checked_sub(Duration::from_secs(1))
+                .expect("past instant"),
+        );
+        handle_tick(
+            &mut app,
+            &query_tx,
+            &details_tx,
+            &pkgb_tx,
+            &deps_tx,
+            &files_tx,
+            &services_tx,
+            &sandbox_tx,
+            &summary_tx,
+            &updates_tx,
+            &aur_vote_req_tx,
+            &aur_vote_state_req_tx,
+            &executor_req_tx,
+            &post_summary_req_tx,
+            &news_content_req_tx,
+        );
+        let toast = app
+            .toast_message
+            .as_deref()
+            .expect("retained settings save error must surface once competing toast clears");
+        assert!(
+            toast.contains("file unchanged"),
+            "unexpected toast: {toast}"
+        );
+        assert!(
+            toast.len() <= 76,
+            "toast must fit within 80 columns without clipping: {toast}"
+        );
+        assert!(app.toast_expires_at.is_some());
+        assert!(
+            crate::theme::take_settings_save_error_notice().is_none(),
+            "notice must be consumed once displayed"
         );
     }
 }

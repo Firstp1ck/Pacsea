@@ -936,4 +936,228 @@ mod tests {
     fn settings_skeleton_ships_unlimited_per_scan_token_limit() {
         assert!(SETTINGS_SKELETON_CONTENT.contains("\npi_scan_max_tokens_per_scan = 0\n"));
     }
+
+    #[test]
+    fn settings_save_preserves_file_on_invalid_utf8() {
+        use crate::theme::config::settings_save::save_show_install_pane;
+        use std::fs;
+
+        let _guard = crate::theme::test_mutex()
+            .lock()
+            .expect("Test mutex poisoned");
+        let _ = crate::theme::take_settings_save_error_notice();
+        let env_guard = SettingsEnvGuard::new();
+        let settings_path = env_guard.cfg_dir.join("settings.conf");
+        let original = b"preferred_terminal = kitty\nsort_mode = best_matches\n# \xff\xfe\n";
+        fs::write(&settings_path, original).expect("write invalid utf-8 settings.conf");
+
+        save_sort_mode(crate::state::SortMode::RepoThenName);
+        assert_eq!(
+            fs::read(&settings_path).expect("read after save_sort_mode"),
+            original,
+            "save_sort_mode must not overwrite an invalid UTF-8 settings.conf"
+        );
+        let notice = crate::theme::take_settings_save_error_notice()
+            .expect("save_sort_mode failure must surface a user notice");
+        assert!(
+            notice.contains("file unchanged"),
+            "unexpected notice: {notice}"
+        );
+        assert!(
+            notice.len() <= 76,
+            "toast notice must fit in an 80-column terminal: {notice}"
+        );
+
+        save_show_install_pane(false);
+        assert_eq!(
+            fs::read(&settings_path).expect("read after save_show_install_pane"),
+            original,
+            "save_boolean_key_with_aliases must not overwrite an invalid UTF-8 settings.conf"
+        );
+        assert!(
+            crate::theme::take_settings_save_error_notice().is_some(),
+            "save_show_install_pane failure must surface a user notice"
+        );
+
+        save_selected_countries("Germany");
+        assert_eq!(
+            fs::read(&settings_path).expect("read after save_selected_countries"),
+            original,
+            "save_string_key must not overwrite an invalid UTF-8 settings.conf"
+        );
+        assert!(
+            crate::theme::take_settings_save_error_notice().is_some(),
+            "save_selected_countries failure must surface a user notice"
+        );
+        drop(env_guard);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_save_preserves_file_on_permission_error() {
+        use crate::theme::config::settings_save::save_show_install_pane;
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let _guard = crate::theme::test_mutex()
+            .lock()
+            .expect("Test mutex poisoned");
+        let _ = crate::theme::take_settings_save_error_notice();
+        let env_guard = SettingsEnvGuard::new();
+        let settings_path = env_guard.cfg_dir.join("settings.conf");
+        let original = b"preferred_terminal = kitty\nsort_mode = best_matches\n";
+        fs::write(&settings_path, original).expect("write settings.conf");
+        fs::set_permissions(&settings_path, fs::Permissions::from_mode(0o200))
+            .expect("set write-only mode");
+
+        save_sort_mode(crate::state::SortMode::RepoThenName);
+        save_show_install_pane(false);
+        save_selected_countries("Germany");
+
+        fs::set_permissions(&settings_path, fs::Permissions::from_mode(0o600))
+            .expect("restore readable mode");
+        assert_eq!(
+            fs::read(&settings_path).expect("read settings.conf"),
+            original,
+            "settings_save helpers must not overwrite an unreadable settings.conf"
+        );
+        let notice = crate::theme::take_settings_save_error_notice()
+            .expect("permission error must surface a user notice");
+        assert!(
+            notice.contains("file unchanged"),
+            "unexpected notice: {notice}"
+        );
+        drop(env_guard);
+    }
+
+    #[test]
+    fn settings_save_creates_missing_file_from_skeleton() {
+        use std::fs;
+
+        let _guard = crate::theme::test_mutex()
+            .lock()
+            .expect("Test mutex poisoned");
+        let env_guard = SettingsEnvGuard::new();
+        let settings_path = env_guard.cfg_dir.join("settings.conf");
+        assert!(!settings_path.exists());
+
+        save_sort_mode(crate::state::SortMode::RepoThenName);
+
+        let content = fs::read_to_string(&settings_path).expect("missing settings.conf created");
+        assert!(content.contains("Pacsea settings"));
+        assert_config_contains(&content, "sort_mode", "alphabetical", "missing file save");
+        drop(env_guard);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_save_preserves_symlink() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+
+        let _guard = crate::theme::test_mutex()
+            .lock()
+            .expect("Test mutex poisoned");
+        let env_guard = SettingsEnvGuard::new();
+        let real_path = env_guard.base.join("dotfiles_settings.conf");
+        let settings_path = env_guard.cfg_dir.join("settings.conf");
+        fs::write(
+            &real_path,
+            "preferred_terminal = kitty\nsort_mode = best_matches\n",
+        )
+        .expect("write real settings.conf");
+        symlink(&real_path, &settings_path).expect("create settings.conf symlink");
+
+        save_sort_mode(crate::state::SortMode::RepoThenName);
+
+        let link_meta = fs::symlink_metadata(&settings_path).expect("symlink metadata");
+        assert!(
+            link_meta.file_type().is_symlink(),
+            "settings.conf symlink must remain a symlink after save"
+        );
+        let content = fs::read_to_string(&real_path).expect("read symlink target");
+        assert!(content.contains("preferred_terminal = kitty"));
+        assert_config_contains(&content, "sort_mode", "alphabetical", "symlinked save");
+        drop(env_guard);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_save_preserves_read_only_file() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let _guard = crate::theme::test_mutex()
+            .lock()
+            .expect("Test mutex poisoned");
+        let _ = crate::theme::take_settings_save_error_notice();
+        let env_guard = SettingsEnvGuard::new();
+        let settings_path = env_guard.cfg_dir.join("settings.conf");
+        let original = "preferred_terminal = kitty\nsort_mode = best_matches\n";
+        fs::write(&settings_path, original).expect("write settings.conf");
+        fs::set_permissions(&settings_path, fs::Permissions::from_mode(0o400)).expect("chmod 0400");
+
+        save_sort_mode(crate::state::SortMode::RepoThenName);
+
+        let mode = fs::metadata(&settings_path)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o400, "read-only settings.conf mode must stay 0o400");
+        assert_eq!(
+            fs::read_to_string(&settings_path).expect("read settings.conf"),
+            original,
+            "read-only settings.conf must not be replaced"
+        );
+        let notice = crate::theme::take_settings_save_error_notice()
+            .expect("read-only failure must emit user notice");
+        assert!(
+            notice.contains("file unchanged"),
+            "unexpected notice: {notice}"
+        );
+        fs::set_permissions(&settings_path, fs::Permissions::from_mode(0o600))
+            .expect("restore writable mode");
+        drop(env_guard);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_save_reports_actual_outcome_on_post_rename_sync_failure() {
+        use std::fs;
+
+        let _guard = crate::theme::test_mutex()
+            .lock()
+            .expect("Test mutex poisoned");
+        let _ = crate::theme::take_settings_save_error_notice();
+        let env_guard = SettingsEnvGuard::new();
+        let settings_path = env_guard.cfg_dir.join("settings.conf");
+        let original = "preferred_terminal = kitty\nsort_mode = best_matches\n";
+        fs::write(&settings_path, original).expect("write settings.conf");
+
+        crate::theme::fail_next_parent_directory_sync_after_rename();
+        save_sort_mode(crate::state::SortMode::RepoThenName);
+
+        let notice = crate::theme::take_settings_save_error_notice()
+            .expect("post-rename sync failure must emit user notice");
+        assert!(
+            notice.contains("prior file restored"),
+            "notice should lead with actual rollback outcome: {notice}"
+        );
+        assert!(
+            notice.len() <= 76,
+            "rollback toast must fit within 80 columns without clipping: {notice}"
+        );
+        assert_eq!(
+            fs::read_to_string(&settings_path).expect("restored settings.conf"),
+            original
+        );
+        drop(env_guard);
+    }
 }

@@ -11,9 +11,16 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(test)]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+
+/// Monotonic counter appended to temp filenames so rapid consecutive writes never collide.
+static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Maximum symlink hops followed when resolving an atomic-write destination.
+const MAX_SYMLINK_DEPTH: usize = 40;
 
 /// One-shot deterministic post-rename parent-sync failure seam for internal tests.
 #[cfg(test)]
@@ -243,29 +250,23 @@ pub fn resolved_config_path(file: ConfigFile) -> PathBuf {
     resolve_path(file)
 }
 
-/// What: Read the existing file as a list of lines, seeding from the skeleton
-/// when the file is missing or empty.
+/// What: Convert an optional file snapshot into editable lines, seeding from
+/// the skeleton only when the file was missing (`None`) or empty (`Some("")`).
 ///
 /// Inputs:
-/// - `path`: Resolved target path.
+/// - `snapshot`: File content read from disk, or `None` when the file was not found.
 /// - `file`: Config file kind, used to pick the skeleton when seeding.
 ///
 /// Output:
-/// - `Ok(Vec<String>)` of lines (skeleton or existing content).
-/// - `ConfigWriteError::Io` if the file exists but cannot be read.
-fn read_or_seed_lines(path: &Path, file: ConfigFile) -> Result<Vec<String>, ConfigWriteError> {
-    let meta = fs::metadata(path).ok();
-    let exists = meta.is_some();
-    let empty = meta.is_none_or(|m| m.len() == 0);
-    if !exists || empty {
-        return Ok(file.skeleton().lines().map(ToString::to_string).collect());
-    }
-    match fs::read_to_string(path) {
-        Ok(content) => Ok(content.lines().map(ToString::to_string).collect()),
-        Err(source) => Err(ConfigWriteError::Io {
-            path: path.to_path_buf(),
-            source,
-        }),
+/// - Editable line buffer derived from `snapshot` or the matching skeleton.
+///
+/// Details:
+/// - Callers obtain `snapshot` via [`read_optional_snapshot`] so non-`NotFound`
+///   read errors fail fast instead of being mistaken for a missing file.
+fn lines_from_snapshot(snapshot: Option<&str>, file: ConfigFile) -> Vec<String> {
+    match snapshot {
+        Some(content) if !content.is_empty() => content.lines().map(ToString::to_string).collect(),
+        _ => file.skeleton().lines().map(ToString::to_string).collect(),
     }
 }
 
@@ -350,29 +351,168 @@ fn lines_to_content(lines: &[String], fallback_key: &str, fallback_value: &str) 
     out
 }
 
+/// What: Resolve symlinks on the destination path so atomic renames update the
+/// underlying target file without replacing a user's symlink.
+///
+/// Inputs:
+/// - `path`: Requested destination path (regular file, missing path, or symlink).
+///
+/// Output:
+/// - `Ok((target, is_symlink))`: Final path to atomically replace and whether at
+///   least one symlink hop was followed.
+/// - `Err(ConfigWriteError::Io)` on symlink loops or metadata/readlink errors.
+///
+/// Details:
+/// - Follows both live and dangling symlink chains up to `MAX_SYMLINK_DEPTH` (40 hops),
+///   checking the resolved target after the 40th hop and rejecting a 41st link.
+/// - Keeping `is_symlink` lets callers avoid creating arbitrary external parent
+///   directories for a broken symlink while still creating missing config dirs
+///   for direct paths.
+fn resolve_write_target(path: &Path) -> Result<(PathBuf, bool), ConfigWriteError> {
+    let mut current = path.to_path_buf();
+    let mut followed_symlink = false;
+    for hops in 0..=MAX_SYMLINK_DEPTH {
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                if hops == MAX_SYMLINK_DEPTH {
+                    return Err(ConfigWriteError::Io {
+                        path: path.to_path_buf(),
+                        source: std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "too many levels of symbolic links",
+                        ),
+                    });
+                }
+                followed_symlink = true;
+                let link_target =
+                    fs::read_link(&current).map_err(|source| ConfigWriteError::Io {
+                        path: current.clone(),
+                        source,
+                    })?;
+                current = if link_target.is_absolute() {
+                    link_target
+                } else {
+                    let parent = current
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or_else(|| Path::new("."));
+                    parent.join(link_target)
+                };
+            }
+            Ok(_) => return Ok((current, followed_symlink)),
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((current, followed_symlink));
+            }
+            Err(source) => {
+                return Err(ConfigWriteError::Io {
+                    path: current,
+                    source,
+                });
+            }
+        }
+    }
+    Err(ConfigWriteError::Io {
+        path: path.to_path_buf(),
+        source: std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "too many levels of symbolic links",
+        ),
+    })
+}
+
+/// What: Verify that an existing target file allows write access before atomic replacement.
+///
+/// Inputs:
+/// - `target`: Resolved destination path.
+///
+/// Output:
+/// - `Ok(())` when `target` does not exist yet or can be opened for writing without truncating.
+/// - `Err(ConfigWriteError::Io)` when an existing target denies write access (for example mode `0o400`).
+///
+/// Details:
+/// - On Unix, `rename` checks parent-directory permissions rather than the target file's mode,
+///   so probing with `OpenOptions::new().write(true)` preserves read-only file rejection.
+fn ensure_existing_target_writable(target: &Path) -> Result<(), ConfigWriteError> {
+    match fs::OpenOptions::new().write(true).open(target) {
+        Ok(_) => Ok(()),
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(ConfigWriteError::Io {
+            path: target.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// Filesystem identity of a temp file created before atomic rename.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TempFileIdentity {
+    /// Device hosting the inode.
+    dev: u64,
+    /// Inode number within `dev`.
+    ino: u64,
+}
+
+/// Placeholder temp-file identity on non-Unix targets.
+#[cfg(not(unix))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TempFileIdentity;
+
 /// What: Atomically replace `path` with `content`.
 ///
 /// Inputs:
-/// - `path`: Target path. Parent directory is created on demand.
+/// - `path`: Target path. Parent directory is created on demand for direct paths.
 /// - `content`: Bytes to write.
 ///
 /// Output:
 /// - `Ok(())` on success.
 /// - `ConfigWriteError::Io` describing the failed step.
 ///
+/// # Errors
+/// - [`ConfigWriteError::Io`] when symlink resolution, target write-permission checks,
+///   reading the prior snapshot, creating or syncing the sibling temp file, renaming it
+///   into place, or syncing the parent directory fails.
+/// - [`ConfigWriteError::Invalid`] when post-rename parent-directory sync fails and
+///   rollback status is reported.
+///
 /// Details:
+/// - Resolves symlink chains first so symlinked config files stay symlinks and the
+///   sibling temp file is created on the target's filesystem.
+/// - Probes existing target writeability before replacement so read-only (`0o400`) files
+///   are rejected rather than silently overwritten via directory rename.
 /// - Writes to a sibling temp file with `create_new(true)` (refuses to follow a
 ///   symlink) and `rename`s into place so partially-written files never become
-///   visible. On Unix, the temp file is created with mode `0o600` to avoid
-///   leaking secrets such as `virustotal_api_key` while the rename is racing.
+///   visible. On Unix, the temp file is created with mode `0o600` and explicitly
+///   `fchmod`-ed to `0o600` so restrictive umasks cannot leave it unreadable.
 /// - On Unix, the parent directory is synced after rename so success includes the directory-entry
 ///   durability boundary required before dependent runtime actions may proceed.
-fn atomic_write(path: &Path, content: &str) -> Result<(), ConfigWriteError> {
+pub fn atomic_write(path: &Path, content: &str) -> Result<(), ConfigWriteError> {
+    let (target, followed_symlink) = resolve_write_target(path)?;
+    ensure_existing_target_writable(&target)?;
+    let create_parent = !followed_symlink;
     #[cfg(unix)]
-    let result = atomic_write_with_parent_sync(path, content, sync_parent_directory);
+    let result =
+        atomic_write_with_parent_sync(&target, content, create_parent, sync_parent_directory);
     #[cfg(not(unix))]
-    let result = replace_file_without_parent_sync(path, content.as_bytes());
+    let result =
+        replace_file_without_parent_sync(&target, content.as_bytes(), create_parent).map(|_| ());
     result
+}
+
+/// Check whether `path` still refers to the exact file inode and bytes we just renamed into place.
+#[cfg(unix)]
+fn target_still_matches_written_file(
+    path: &Path,
+    expected_id: TempFileIdentity,
+    expected_bytes: &[u8],
+) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let inode_matches = fs::symlink_metadata(path).is_ok_and(|meta| {
+        !meta.file_type().is_symlink()
+            && meta.dev() == expected_id.dev
+            && meta.ino() == expected_id.ino
+    });
+    inode_matches && fs::read(path).ok().as_deref() == Some(expected_bytes)
 }
 
 /// Replace one file and restore its exact prior snapshot if post-rename parent sync fails.
@@ -380,6 +520,7 @@ fn atomic_write(path: &Path, content: &str) -> Result<(), ConfigWriteError> {
 fn atomic_write_with_parent_sync<F>(
     path: &Path,
     content: &str,
+    create_parent: bool,
     mut sync_parent: F,
 ) -> Result<(), ConfigWriteError>
 where
@@ -395,11 +536,17 @@ where
             });
         }
     };
-    replace_file_without_parent_sync(path, content.as_bytes())?;
+    let written_id = replace_file_without_parent_sync(path, content.as_bytes(), create_parent)?;
     let Err(commit_error) = sync_parent(path) else {
         return Ok(());
     };
-    let rollback = restore_file_snapshot(path, previous.as_deref(), &mut sync_parent);
+    if !target_still_matches_written_file(path, written_id, content.as_bytes()) {
+        return Err(ConfigWriteError::Invalid(format!(
+            "parent-directory sync failed after settings rename: {commit_error}; rollback skipped because another write already updated the file"
+        )));
+    }
+    let rollback =
+        restore_file_snapshot(path, previous.as_deref(), create_parent, &mut sync_parent);
     Err(ConfigWriteError::Invalid(format!(
         "parent-directory sync failed after settings rename: {commit_error}; {}",
         rollback.map_or_else(
@@ -415,13 +562,14 @@ where
 fn restore_file_snapshot<F>(
     path: &Path,
     previous: Option<&[u8]>,
+    create_parent: bool,
     sync_parent: &mut F,
 ) -> Result<(), ConfigWriteError>
 where
     F: FnMut(&Path) -> Result<(), ConfigWriteError>,
 {
     if let Some(bytes) = previous {
-        replace_file_without_parent_sync(path, bytes)?;
+        replace_file_without_parent_sync(path, bytes, create_parent)?;
     } else {
         fs::remove_file(path).map_err(|source| ConfigWriteError::Io {
             path: path.to_path_buf(),
@@ -432,38 +580,46 @@ where
 }
 
 /// Write and rename one sibling temp file without claiming parent-directory durability.
-fn replace_file_without_parent_sync(path: &Path, content: &[u8]) -> Result<(), ConfigWriteError> {
-    if let Some(dir) = path.parent() {
+fn replace_file_without_parent_sync(
+    path: &Path,
+    content: &[u8],
+    create_parent: bool,
+) -> Result<TempFileIdentity, ConfigWriteError> {
+    if create_parent
+        && let Some(dir) = path.parent()
+        && !dir.as_os_str().is_empty()
+    {
         fs::create_dir_all(dir).map_err(|source| ConfigWriteError::Io {
             path: dir.to_path_buf(),
             source,
         })?;
     }
     let tmp = make_temp_path(path);
-    write_temp_file(&tmp, content)?;
+    let identity = write_temp_file(&tmp, content)?;
     fs::rename(&tmp, path).map_err(|source| {
         let _ = fs::remove_file(&tmp);
         ConfigWriteError::Io {
             path: path.to_path_buf(),
             source,
         }
-    })
+    })?;
+    Ok(identity)
 }
 
 /// Sync the renamed target's parent directory on Unix.
 #[cfg(unix)]
 fn sync_parent_directory(target: &Path) -> Result<(), ConfigWriteError> {
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     #[cfg(test)]
     if FAIL_NEXT_PARENT_SYNC.swap(false, Ordering::SeqCst) {
         return Err(ConfigWriteError::Io {
-            path: target
-                .parent()
-                .unwrap_or_else(|| Path::new("."))
-                .to_path_buf(),
+            path: parent.to_path_buf(),
             source: std::io::Error::other("injected post-rename parent sync failure"),
         });
     }
-    let parent = target.parent().unwrap_or_else(|| Path::new("."));
     let directory = fs::File::open(parent).map_err(|source| ConfigWriteError::Io {
         path: parent.to_path_buf(),
         source,
@@ -486,7 +642,7 @@ pub fn fail_next_parent_directory_sync_after_rename() {
 /// - `target`: Final destination file.
 ///
 /// Output:
-/// - Path in the same directory using PID and nanosecond timestamp as suffix.
+/// - Path in the same directory using PID, nanosecond timestamp, and counter as suffix.
 ///
 /// Details:
 /// - Same-directory placement guarantees that `rename` is atomic on the same
@@ -496,14 +652,42 @@ fn make_temp_path(target: &Path) -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let pid = std::process::id();
+    let seq = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let leaf = target.file_name().map_or_else(
         || "pacsea.conf".to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
     let dir = target
         .parent()
+        .filter(|p| !p.as_os_str().is_empty())
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-    dir.join(format!(".{leaf}.tmp.{pid}.{nanos}"))
+    dir.join(format!(".{leaf}.tmp.{pid}.{nanos}.{seq}"))
+}
+
+/// Write content, enforce mode `0o600` on Unix, sync to disk, and capture temp-file identity.
+fn write_and_sync_temp_handle(
+    file: &mut fs::File,
+    content: &[u8],
+) -> std::io::Result<TempFileIdentity> {
+    use std::io::Write;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        let meta = file.metadata()?;
+        Ok(TempFileIdentity {
+            dev: meta.dev(),
+            ino: meta.ino(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        file.write_all(content)?;
+        file.sync_all()?;
+        Ok(TempFileIdentity)
+    }
 }
 
 /// What: Write `content` to a fresh temp file with restrictive permissions.
@@ -513,15 +697,16 @@ fn make_temp_path(target: &Path) -> PathBuf {
 /// - `content`: Bytes to write.
 ///
 /// Output:
-/// - `Ok(())` on success or `ConfigWriteError::Io` describing the failure.
+/// - `Ok(TempFileIdentity)` on success or `ConfigWriteError::Io` describing the failure.
 ///
 /// Details:
 /// - Uses `create_new(true)` so a pre-existing temp file or symlink causes the
 ///   call to fail rather than overwrite something unexpected.
+/// - On Unix, explicitly applies mode `0o600` via `File::set_permissions` (`fchmod`)
+///   so restrictive process umasks (such as `0400`) cannot leave the renamed config unreadable.
 /// - Calls `sync_all` to flush data and metadata before the rename so a crash
-///   cannot leave a zero-length file.
-fn write_temp_file(tmp: &Path, content: &[u8]) -> Result<(), ConfigWriteError> {
-    use std::io::Write;
+///   cannot leave a zero-length file, removing `tmp` if any step fails.
+fn write_temp_file(tmp: &Path, content: &[u8]) -> Result<TempFileIdentity, ConfigWriteError> {
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -533,16 +718,17 @@ fn write_temp_file(tmp: &Path, content: &[u8]) -> Result<(), ConfigWriteError> {
         path: tmp.to_path_buf(),
         source,
     })?;
-    f.write_all(content)
-        .map_err(|source| ConfigWriteError::Io {
-            path: tmp.to_path_buf(),
-            source,
-        })?;
-    f.sync_all().map_err(|source| ConfigWriteError::Io {
-        path: tmp.to_path_buf(),
-        source,
-    })?;
-    Ok(())
+    match write_and_sync_temp_handle(&mut f, content) {
+        Ok(identity) => Ok(identity),
+        Err(source) => {
+            drop(f);
+            let _ = fs::remove_file(tmp);
+            Err(ConfigWriteError::Io {
+                path: tmp.to_path_buf(),
+                source,
+            })
+        }
+    }
 }
 
 /// What: Apply a single key/value patch to a Pacsea config file.
@@ -584,7 +770,8 @@ pub fn patch_key(req: &PatchRequest<'_>) -> Result<PatchOutcome, ConfigWriteErro
         .map(|a| normalize_key(a))
         .filter(|a| !a.is_empty())
         .collect();
-    let mut lines = read_or_seed_lines(&path, req.file)?;
+    let snapshot = read_optional_snapshot(&path)?;
+    let mut lines = lines_from_snapshot(snapshot.as_deref(), req.file);
     let replaced = replace_in_place(&mut lines, req.key, &alias_norms, req.value);
     if !replaced {
         lines.push(format!("{} = {}", req.key, req.value));
@@ -592,8 +779,7 @@ pub fn patch_key(req: &PatchRequest<'_>) -> Result<PatchOutcome, ConfigWriteErro
     let new_content = lines_to_content(&lines, req.key, req.value);
 
     // Compare against current on-disk state to short-circuit no-op writes.
-    let current = fs::read_to_string(&path).ok();
-    if current.as_deref() == Some(new_content.as_str()) {
+    if snapshot.as_deref() == Some(new_content.as_str()) {
         return Ok(PatchOutcome::NoChange { path });
     }
 
@@ -648,26 +834,7 @@ pub fn patch_settings_keys_atomic(
     }
     let path = resolve_path(ConfigFile::Settings);
     let snapshot = read_optional_snapshot(&path)?;
-    let mut lines: Vec<String> = snapshot.as_deref().map_or_else(
-        || {
-            ConfigFile::Settings
-                .skeleton()
-                .lines()
-                .map(ToString::to_string)
-                .collect()
-        },
-        |content| {
-            if content.is_empty() {
-                ConfigFile::Settings
-                    .skeleton()
-                    .lines()
-                    .map(ToString::to_string)
-                    .collect()
-            } else {
-                content.lines().map(ToString::to_string).collect()
-            }
-        },
-    );
+    let mut lines = lines_from_snapshot(snapshot.as_deref(), ConfigFile::Settings);
     for patch in patches {
         if !replace_in_place(&mut lines, patch.key, &[], patch.value) {
             lines.push(format!("{} = {}", patch.key, patch.value));
@@ -713,7 +880,7 @@ pub fn write_full_content(
     dry_run: bool,
 ) -> Result<PatchOutcome, ConfigWriteError> {
     let path = resolve_path(file);
-    let current = fs::read_to_string(&path).ok();
+    let current = read_optional_snapshot(&path)?;
     if current.as_deref() == Some(content) {
         return Ok(PatchOutcome::NoChange { path });
     }
@@ -1115,5 +1282,137 @@ mod tests {
             "atomic write should leave file mode 0o600"
         );
         drop(env);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn atomic_write_preserves_dangling_symlink_and_rejects_symlink_loop() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let target = temp.path().join("real_target.conf");
+        let link = temp.path().join("link.conf");
+        symlink(&target, &link).expect("dangling symlink");
+
+        atomic_write(&link, "sort_mode = alphabetical\n").expect("write through dangling symlink");
+        assert!(
+            fs::symlink_metadata(&link)
+                .expect("link meta")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read_to_string(&target).expect("read target"),
+            "sort_mode = alphabetical\n"
+        );
+        assert_eq!(
+            fs::metadata(&target)
+                .expect("target meta")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+
+        let loop_a = temp.path().join("loop_a.conf");
+        let loop_b = temp.path().join("loop_b.conf");
+        symlink(&loop_b, &loop_a).expect("loop a");
+        symlink(&loop_a, &loop_b).expect("loop b");
+        let err = atomic_write(&loop_a, "x = 1\n").expect_err("symlink loop must fail");
+        assert!(matches!(err, ConfigWriteError::Io { .. }));
+        assert!(
+            fs::symlink_metadata(&loop_a)
+                .expect("loop_a meta")
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn atomic_write_allows_40_symlink_hops_and_rejects_41() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let target = temp.path().join("target.conf");
+        fs::write(&target, "before = 1\n").expect("seed target");
+
+        let mut prev = target.clone();
+        for hop in 1..=MAX_SYMLINK_DEPTH {
+            let link = temp.path().join(format!("link_{hop:02}"));
+            symlink(&prev, &link).expect("create chain link");
+            prev = link;
+        }
+        let link_40 = prev;
+
+        atomic_write(&link_40, "after = 2\n").expect("40-hop symlink chain must succeed");
+        assert!(
+            fs::symlink_metadata(&link_40)
+                .expect("link 40 meta")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&target).expect("read"), "after = 2\n");
+
+        let link_41 = temp.path().join("link_41");
+        symlink(&link_40, &link_41).expect("create 41st hop");
+        let err = atomic_write(&link_41, "too_deep = 3\n").expect_err("41 hops must fail");
+        assert!(matches!(err, ConfigWriteError::Io { .. }));
+        assert!(
+            fs::symlink_metadata(&link_41)
+                .expect("link 41 meta")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&target).expect("read"), "after = 2\n");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn post_rename_sync_failure_skips_rollback_after_intervening_write() {
+        let temp = tempfile::tempdir().expect("temp dir");
+
+        // Case 1: existing file replaced by another writer before parent sync returns Err.
+        let existing_path = temp.path().join("existing.conf");
+        fs::write(&existing_path, "prior = 1\n").expect("seed prior");
+        let err = atomic_write_with_parent_sync(&existing_path, "first = 2\n", true, |target| {
+            let sibling = target.with_extension("other");
+            fs::write(&sibling, "newer = 3\n").expect("write newer");
+            fs::rename(&sibling, target).expect("intervening rename");
+            Err(ConfigWriteError::Io {
+                path: temp.path().to_path_buf(),
+                source: std::io::Error::other("injected parent sync failure"),
+            })
+        })
+        .expect_err("sync failure must return error");
+        assert!(
+            err.to_string().contains("rollback skipped"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(
+            fs::read_to_string(&existing_path).expect("newer write must survive"),
+            "newer = 3\n"
+        );
+
+        // Case 2: newly created file replaced by another writer must not be deleted by rollback.
+        let created_path = temp.path().join("created.conf");
+        let err = atomic_write_with_parent_sync(&created_path, "first = 2\n", true, |target| {
+            let sibling = target.with_extension("other");
+            fs::write(&sibling, "newer = 3\n").expect("write newer");
+            fs::rename(&sibling, target).expect("intervening rename");
+            Err(ConfigWriteError::Io {
+                path: temp.path().to_path_buf(),
+                source: std::io::Error::other("injected parent sync failure"),
+            })
+        })
+        .expect_err("sync failure must return error");
+        assert!(
+            err.to_string().contains("rollback skipped"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(
+            fs::read_to_string(&created_path).expect("newer write must not be deleted"),
+            "newer = 3\n"
+        );
     }
 }

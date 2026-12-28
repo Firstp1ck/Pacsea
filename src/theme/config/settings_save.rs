@@ -1,7 +1,103 @@
-use std::fs;
+use std::sync::Mutex;
 
-use crate::theme::config::skeletons::SETTINGS_SKELETON_CONTENT;
-use crate::theme::paths::resolve_settings_config_path;
+use crate::theme::config::patch::{ConfigFile, ConfigWriteError, PatchRequest, patch_key};
+
+/// Pending user-facing error notice recorded when a fire-and-forget settings save fails.
+static SETTINGS_SAVE_ERROR_NOTICE: Mutex<Option<String>> = Mutex::new(None);
+
+/// What: Record a user-facing error notice for the next UI tick after a failed settings save.
+///
+/// Inputs:
+/// - `message`: Actionable description of why settings persistence failed.
+///
+/// Output:
+/// - None (stores the latest message in the process-wide notice slot).
+///
+/// Details:
+/// - Recovers from a poisoned mutex rather than panicking inside a save helper.
+fn record_settings_save_error_notice(message: String) {
+    let mut guard = SETTINGS_SAVE_ERROR_NOTICE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *guard = Some(message);
+}
+
+/// What: Consume any pending settings-save failure notice for UI toast display.
+///
+/// Inputs:
+/// - None.
+///
+/// Output:
+/// - `Some(message)` once after one or more settings saves failed; `None` otherwise.
+///
+/// Details:
+/// - Mirrors `crate::install::take_no_terminal_notice`: drained by `handle_tick` so
+///   failures from fire-and-forget `save_*` helpers still reach the user.
+#[must_use]
+pub fn take_settings_save_error_notice() -> Option<String> {
+    SETTINGS_SAVE_ERROR_NOTICE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+}
+
+/// What: Build a short, 80-column-safe toast message for a settings persistence failure.
+///
+/// Inputs:
+/// - `err`: Underlying write error from [`patch_key`].
+///
+/// Output:
+/// - Single-line user-facing message that leads with the actual file outcome.
+///
+/// Details:
+/// - Toasts render on a single line (~76 columns on an 80-column terminal), so the file
+///   disposition (`file unchanged`, `prior file restored`, `newer file kept`, or
+///   `sync & rollback failed`) is placed up front while full paths stay in `pacsea.log`.
+fn format_settings_save_error_toast(err: &ConfigWriteError) -> String {
+    match err {
+        ConfigWriteError::Io { source, .. } => {
+            format!("Settings not saved (file unchanged): {source}")
+        }
+        ConfigWriteError::Invalid(msg) if msg.contains("rollback restored") => {
+            "Settings sync failed; prior file restored. See pacsea.log.".to_string()
+        }
+        ConfigWriteError::Invalid(msg) if msg.contains("rollback skipped") => {
+            "Settings sync failed; newer file kept. See pacsea.log.".to_string()
+        }
+        ConfigWriteError::Invalid(msg) if msg.contains("rollback also failed") => {
+            "Settings sync & rollback failed! Check settings.conf & pacsea.log.".to_string()
+        }
+        ConfigWriteError::Invalid(msg) => format!("Settings not saved: {msg}"),
+    }
+}
+
+/// What: Atomically persist one settings key while leaving unreadable files untouched.
+///
+/// Inputs:
+/// - `key`: Canonical settings key to update or append.
+/// - `aliases`: Legacy key names to migrate in place to `key`.
+/// - `value`: Serialized setting value.
+///
+/// Output:
+/// - None (logs and queues a user-facing toast notice on failure).
+///
+/// Details:
+/// - Delegates to [`patch_key`] so only `NotFound` or an empty file seeds from the
+///   skeleton, non-`NotFound` read errors leave the file unchanged, and writes are atomic.
+fn save_settings_key(key: &str, aliases: &[&str], value: &str) {
+    let req = PatchRequest {
+        file: ConfigFile::Settings,
+        key,
+        aliases,
+        value,
+        dry_run: false,
+    };
+    if let Err(err) = patch_key(&req) {
+        let notice = format_settings_save_error_toast(&err);
+        tracing::warn!(key = key, error = %err, "Failed to save setting");
+        record_settings_save_error_notice(notice);
+    }
+}
 
 /// What: Persist the user-selected sort mode into `settings.conf` (or legacy `pacsea.conf`).
 ///
@@ -15,61 +111,7 @@ use crate::theme::paths::resolve_settings_config_path;
 /// - Ensures the target file exists by seeding from the skeleton when missing.
 /// - Replaces existing `sort_mode`/`results_sort` entries while preserving comments.
 pub fn save_sort_mode(sm: crate::state::SortMode) {
-    let path = resolve_settings_config_path()
-        .or_else(|| crate::theme::paths::default_config_file_path("settings.conf"));
-    let Some(p) = path else {
-        return;
-    };
-
-    // Ensure directory exists
-    if let Some(dir) = p.parent() {
-        let _ = fs::create_dir_all(dir);
-    }
-
-    // If file doesn't exist or is empty, initialize with skeleton
-    let meta = std::fs::metadata(&p).ok();
-    let file_exists = meta.is_some();
-    let file_empty = meta.is_none_or(|m| m.len() == 0);
-
-    let mut lines: Vec<String> = if file_exists && !file_empty {
-        // File exists and has content - read it
-        fs::read_to_string(&p)
-            .map(|content| content.lines().map(ToString::to_string).collect())
-            .unwrap_or_default()
-    } else {
-        // File doesn't exist or is empty - start with skeleton
-        SETTINGS_SKELETON_CONTENT
-            .lines()
-            .map(ToString::to_string)
-            .collect()
-    };
-    let mut replaced = false;
-    for line in &mut lines {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
-            continue;
-        }
-        if let Some(eq) = trimmed.find('=') {
-            let (kraw, _) = trimmed.split_at(eq);
-            let key = kraw.trim().to_lowercase().replace(['.', '-', ' '], "_");
-            if key == "sort_mode" || key == "results_sort" {
-                *line = format!("sort_mode = {}", sm.as_config_key());
-                replaced = true;
-            }
-        }
-    }
-    if !replaced {
-        if let Some(dir) = p.parent() {
-            let _ = fs::create_dir_all(dir);
-        }
-        lines.push(format!("sort_mode = {}", sm.as_config_key()));
-    }
-    let new_content = if lines.is_empty() {
-        format!("sort_mode = {}\n", sm.as_config_key())
-    } else {
-        lines.join("\n")
-    };
-    let _ = fs::write(p, new_content);
+    save_settings_key("sort_mode", &["results_sort"], sm.as_config_key());
 }
 
 /// What: Persist a single boolean toggle within `settings.conf` while preserving unrelated content.
@@ -87,70 +129,8 @@ pub fn save_sort_mode(sm: crate::state::SortMode) {
 /// - Rewrites existing entries (including aliases) in place; otherwise appends the primary key.
 /// - When an alias is encountered, it is replaced with the primary key to migrate configs forward.
 fn save_boolean_key_with_aliases(primary_key: &str, aliases: &[&str], value: bool) {
-    let path = resolve_settings_config_path()
-        .or_else(|| crate::theme::paths::default_config_file_path("settings.conf"));
-    let Some(p) = path else {
-        return;
-    };
-
-    // Ensure directory exists
-    if let Some(dir) = p.parent() {
-        let _ = fs::create_dir_all(dir);
-    }
-
-    // If file doesn't exist or is empty, initialize with skeleton
-    let meta = std::fs::metadata(&p).ok();
-    let file_exists = meta.is_some();
-    let file_empty = meta.is_none_or(|m| m.len() == 0);
-
-    let mut lines: Vec<String> = if file_exists && !file_empty {
-        // File exists and has content - read it
-        fs::read_to_string(&p)
-            .map(|content| content.lines().map(ToString::to_string).collect())
-            .unwrap_or_default()
-    } else {
-        // File doesn't exist or is empty - start with skeleton
-        SETTINGS_SKELETON_CONTENT
-            .lines()
-            .map(ToString::to_string)
-            .collect()
-    };
     let bool_text = if value { "true" } else { "false" };
-    let primary_norm = primary_key
-        .trim()
-        .to_lowercase()
-        .replace(['.', '-', ' '], "_");
-    let alias_norms: Vec<String> = aliases
-        .iter()
-        .map(|k| k.trim().to_lowercase().replace(['.', '-', ' '], "_"))
-        .collect();
-    let mut replaced = false;
-    for line in &mut lines {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
-            continue;
-        }
-        if let Some(eq) = trimmed.find('=') {
-            let (kraw, _) = trimmed.split_at(eq);
-            let key = kraw.trim().to_lowercase().replace(['.', '-', ' '], "_");
-            if key == primary_norm || alias_norms.iter().any(|alias| alias == &key) {
-                *line = format!("{primary_key} = {bool_text}");
-                replaced = true;
-            }
-        }
-    }
-    if !replaced {
-        if let Some(dir) = p.parent() {
-            let _ = fs::create_dir_all(dir);
-        }
-        lines.push(format!("{primary_key} = {bool_text}"));
-    }
-    let new_content = if lines.is_empty() {
-        format!("{primary_key} = {bool_text}\n")
-    } else {
-        lines.join("\n")
-    };
-    let _ = fs::write(p, new_content);
+    save_settings_key(primary_key, aliases, bool_text);
 }
 
 /// What: Persist a single boolean toggle within `settings.conf` while preserving unrelated content.
@@ -181,61 +161,7 @@ fn save_boolean_key(key_norm: &str, value: bool) {
 /// - Bootstraps the configuration file from the skeleton if necessary.
 /// - Updates the existing key in place or appends a new line when absent.
 fn save_string_key(key_norm: &str, value: &str) {
-    let path = resolve_settings_config_path()
-        .or_else(|| crate::theme::paths::default_config_file_path("settings.conf"));
-    let Some(p) = path else {
-        return;
-    };
-
-    // Ensure directory exists
-    if let Some(dir) = p.parent() {
-        let _ = fs::create_dir_all(dir);
-    }
-
-    // If file doesn't exist or is empty, initialize with skeleton
-    let meta = std::fs::metadata(&p).ok();
-    let file_exists = meta.is_some();
-    let file_empty = meta.is_none_or(|m| m.len() == 0);
-
-    let mut lines: Vec<String> = if file_exists && !file_empty {
-        // File exists and has content - read it
-        fs::read_to_string(&p)
-            .map(|content| content.lines().map(ToString::to_string).collect())
-            .unwrap_or_default()
-    } else {
-        // File doesn't exist or is empty - start with skeleton
-        SETTINGS_SKELETON_CONTENT
-            .lines()
-            .map(ToString::to_string)
-            .collect()
-    };
-    let mut replaced = false;
-    for line in &mut lines {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
-            continue;
-        }
-        if let Some(eq) = trimmed.find('=') {
-            let (kraw, _) = trimmed.split_at(eq);
-            let key = kraw.trim().to_lowercase().replace(['.', '-', ' '], "_");
-            if key == key_norm {
-                *line = format!("{key_norm} = {value}");
-                replaced = true;
-            }
-        }
-    }
-    if !replaced {
-        if let Some(dir) = p.parent() {
-            let _ = fs::create_dir_all(dir);
-        }
-        lines.push(format!("{key_norm} = {value}"));
-    }
-    let new_content = if lines.is_empty() {
-        format!("{key_norm} = {value}\n")
-    } else {
-        lines.join("\n")
-    };
-    let _ = fs::write(p, new_content);
+    save_settings_key(key_norm, &[], value);
 }
 
 /// What: Persist the visibility flag for the Search history pane.

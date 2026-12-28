@@ -39,7 +39,7 @@ pub use config::{
     save_startup_news_show_advisories, save_startup_news_show_arch_news,
     save_startup_news_show_aur_comments, save_startup_news_show_aur_updates,
     save_startup_news_show_pkg_updates, save_virustotal_api_key, settings_for,
-    try_load_theme_from_content, write_full_content,
+    take_settings_save_error_notice, try_load_theme_from_content, write_full_content,
 };
 #[cfg(test)]
 pub(crate) use paths::config_dir_override;
@@ -54,6 +54,8 @@ pub(crate) use types::format_pi_scan_budget_microusd;
 pub use types::{
     KeyChord, KeyMap, PackageMarker, PiScanSettings, Settings, Theme, parse_pi_scan_cost_microusd,
 };
+
+pub(crate) use config::patch::atomic_write;
 
 #[cfg(test)]
 pub(crate) use config::patch::fail_next_parent_directory_sync_after_rename;

@@ -52,7 +52,7 @@ pub use settings_save::{
     save_startup_news_max_age_days, save_startup_news_show_advisories,
     save_startup_news_show_arch_news, save_startup_news_show_aur_comments,
     save_startup_news_show_aur_updates, save_startup_news_show_pkg_updates,
-    save_virustotal_api_key,
+    save_virustotal_api_key, take_settings_save_error_notice,
 };
 
 // Re-export settings ensure/migration functions
