@@ -10,6 +10,8 @@ pub mod filter;
 pub mod gating;
 pub mod lists;
 pub mod long_run_auth;
+/// Country names and codes shared by mirror tools and configuration.
+pub(crate) mod mirror_countries;
 pub mod password;
 pub mod pi_scan;
 pub mod pkgbuild_checks;

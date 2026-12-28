@@ -161,10 +161,8 @@ struct SystemUpdateContext {
     do_aur: bool,
     /// Whether to clean package cache.
     do_cache: bool,
-    /// Currently selected country index.
-    country_idx: usize,
-    /// List of available countries for mirror selection.
-    countries: Vec<String>,
+    /// Session mirror choices.
+    mirrors: crate::state::mirrors::Mirrors,
     /// Number of mirrors to use.
     mirror_count: u16,
     /// Cursor position in the UI.
@@ -723,8 +721,7 @@ impl ModalRenderer for Modal {
                 force_sync,
                 do_aur,
                 do_cache,
-                country_idx,
-                countries,
+                mirrors,
                 mirror_count,
                 cursor,
             } => {
@@ -734,8 +731,7 @@ impl ModalRenderer for Modal {
                     force_sync,
                     do_aur,
                     do_cache,
-                    country_idx,
-                    countries,
+                    mirrors,
                     mirror_count,
                     cursor,
                 };
@@ -1133,7 +1129,7 @@ fn render_system_update_modal(
     f: &mut Frame,
     app: &mut AppState,
     area: Rect,
-    ctx: SystemUpdateContext,
+    mut ctx: SystemUpdateContext,
 ) -> Modal {
     system_update::render_system_update(
         f,
@@ -1144,8 +1140,7 @@ fn render_system_update_modal(
         ctx.force_sync,
         ctx.do_aur,
         ctx.do_cache,
-        ctx.country_idx,
-        &ctx.countries,
+        &mut ctx.mirrors,
         ctx.mirror_count,
         ctx.cursor,
     );
@@ -1155,8 +1150,7 @@ fn render_system_update_modal(
         force_sync: ctx.force_sync,
         do_aur: ctx.do_aur,
         do_cache: ctx.do_cache,
-        country_idx: ctx.country_idx,
-        countries: ctx.countries,
+        mirrors: ctx.mirrors,
         mirror_count: ctx.mirror_count,
         cursor: ctx.cursor,
     }

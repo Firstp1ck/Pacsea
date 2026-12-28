@@ -62,6 +62,8 @@ pub(super) fn maybe_queue_aur_after_system_update_success(app: &mut AppState) {
         password: Some(password),
         dry_run: app.dry_run,
         continues_window: true,
+        // The mirror refresh belongs to the official leg; the AUR leg never saves defaults.
+        mirror_defaults: None,
     });
     if let Some(crate::state::Modal::PreflightExec {
         log_lines, success, ..
@@ -1579,11 +1581,18 @@ mod tests {
             .expect("executor should receive Update request with AUR command");
         match &request {
             ExecutorRequest::Update {
-                commands, password, ..
+                commands,
+                password,
+                mirror_defaults,
+                ..
             } => {
                 assert_eq!(commands.len(), 1);
                 assert_eq!(commands[0], aur_cmd);
                 assert_eq!(password.as_deref(), Some("pass"));
+                assert!(
+                    mirror_defaults.is_none(),
+                    "AUR leg must not save mirror defaults"
+                );
             }
             _ => panic!("expected ExecutorRequest::Update, got {request:?}"),
         }

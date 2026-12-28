@@ -227,21 +227,39 @@ fn handle_downgrade_request(
 /// - `commands`: Commands to execute
 /// - `password`: Optional sudo password
 /// - `dry_run`: Whether to run in dry-run mode
+/// - `mirror_defaults`: Countries and count to save once `commands[0]` (the mirror refresh)
+///   succeeded; `None` leaves the run unchanged
 /// - `res_tx`: Channel sender for output
+///
+/// Details:
+/// - With `mirror_defaults` in a real run, see [`handle_update_with_mirror_defaults`].
+/// - Dry runs never save; they log one note instead.
 #[cfg(not(target_os = "windows"))]
 #[allow(clippy::needless_pass_by_value)] // Values are moved into spawn_blocking closure
 fn handle_update_request(
     commands: Vec<String>,
     password: Option<crate::state::SecureString>,
     dry_run: bool,
+    mirror_defaults: Option<(String, u16)>,
     res_tx: mpsc::UnboundedSender<ExecutorOutput>,
 ) {
     tracing::info!(
-        "[Runtime] Executor worker received update request: {} commands, dry_run={}",
+        "[Runtime] Executor worker received update request: {} commands, dry_run={}, mirror_defaults={}",
         commands.len(),
-        dry_run
+        dry_run,
+        mirror_defaults.is_some()
     );
     let password = password_for_run(password, dry_run);
+    if let Some(defaults) = mirror_defaults {
+        if dry_run {
+            let _ = res_tx.send(ExecutorOutput::Line(
+                super::mirror_defaults::DRY_RUN_NOTE.to_string(),
+            ));
+        } else {
+            handle_update_with_mirror_defaults(&commands, password, defaults, res_tx);
+            return;
+        }
+    }
     let cmd = match build_update_command_for_executor(&commands, password.as_deref(), dry_run) {
         Ok(c) => c,
         Err(err) => {
@@ -255,6 +273,61 @@ fn handle_update_request(
         tracing::debug!("[Runtime] spawn_blocking started for update command");
         execute_command_pty(&cmd, password, res_tx_clone);
         tracing::debug!("[Runtime] spawn_blocking completed for update command");
+    });
+}
+
+/// What: Run a real update whose first command is the mirror refresh, then save its defaults.
+///
+/// Inputs:
+/// - `commands`: Update commands; `commands[0]` is the mirror refresh
+/// - `password`: Password for the run (already dropped when empty)
+/// - `defaults`: Countries and count the refresh used
+/// - `res_tx`: Channel sender for output
+///
+/// Details:
+/// - A private checkpoint marker records whether the refresh exited 0; both settings are saved
+///   together only then, independently of later commands. Output text is never consulted.
+/// - If no checkpoint can be prepared, the update still runs and the log says why the
+///   defaults were not saved.
+/// - Build errors are reported as the single final `Error`, exactly like other runs.
+#[cfg(not(target_os = "windows"))]
+fn handle_update_with_mirror_defaults(
+    commands: &[String],
+    password: Option<crate::state::SecureString>,
+    defaults: (String, u16),
+    res_tx: mpsc::UnboundedSender<ExecutorOutput>,
+) {
+    use super::mirror_defaults::{MirrorRefreshCheckpoint, run_and_save_mirror_defaults};
+
+    let checkpoint = MirrorRefreshCheckpoint::create();
+    let marker = checkpoint
+        .as_ref()
+        .ok()
+        .map(MirrorRefreshCheckpoint::marker);
+    let cmd = match crate::install::build_update_command_with_checkpoint(
+        commands,
+        password.as_deref(),
+        false,
+        marker,
+    ) {
+        Ok(c) => c,
+        Err(err) => {
+            let _ = res_tx.send(ExecutorOutput::Error(err));
+            return;
+        }
+    };
+    tracing::debug!(
+        "[Runtime] Built update command with mirror checkpoint (length={})",
+        cmd.len()
+    );
+    tokio::task::spawn_blocking(move || {
+        run_and_save_mirror_defaults(
+            move |inner_tx| execute_command_pty(&cmd, password, inner_tx),
+            &defaults,
+            checkpoint,
+            &res_tx,
+            crate::theme::save_mirror_defaults,
+        );
     });
 }
 
@@ -398,8 +471,9 @@ pub fn spawn_executor_worker(
                     commands,
                     password,
                     dry_run,
+                    mirror_defaults,
                     ..
-                } => handle_update_request(commands, password, dry_run, res_tx),
+                } => handle_update_request(commands, password, dry_run, mirror_defaults, res_tx),
                 #[cfg(not(target_os = "windows"))]
                 ExecutorRequest::Scan {
                     package,

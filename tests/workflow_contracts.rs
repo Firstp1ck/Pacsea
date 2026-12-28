@@ -99,8 +99,7 @@ fn update_modal(selected: bool) -> Modal {
         force_sync: false,
         do_aur: false,
         do_cache: false,
-        country_idx: 0,
-        countries: vec!["Worldwide".into(), "Switzerland".into()],
+        mirrors: Default::default(),
         mirror_count: 10,
         cursor: 0,
     }
@@ -443,4 +442,133 @@ fn password_validation_accepts_only_fixture_password() {
         pacsea::logic::password::validate_sudo_password(""),
         Ok(false)
     );
+}
+
+/// What: Run picker input through the outer event router, including j/k text.
+/// Inputs: A dry-run mirror refresh with two entries and an opt-in save.
+/// Output: The pending command includes both names but cannot save preferences.
+/// Details: No executor is launched. The privilege tool is a fixture.
+#[test]
+fn mirror_country_picker_reaches_auth_with_a_complete_dry_run() {
+    let _fixture = PrivilegeFixture::new(AuthMode::Prompt, false);
+    let mut app = AppState {
+        modal: update_modal(false),
+        dry_run: true,
+        ..Default::default()
+    };
+    for key in [
+        KeyCode::Right,
+        KeyCode::Char('j'),
+        KeyCode::Char('p'),
+        KeyCode::Enter,
+        KeyCode::Char('c'),
+        KeyCode::Char('n'),
+        KeyCode::Enter,
+        KeyCode::Enter,
+        KeyCode::Down,
+        KeyCode::Char(' '),
+        KeyCode::Enter,
+    ] {
+        press(&mut app, key);
+    }
+    assert!(matches!(
+        app.modal,
+        Modal::PasswordPrompt {
+            purpose: PasswordPurpose::Update,
+            ..
+        }
+    ));
+    let commands = app
+        .pending_update_commands
+        .as_ref()
+        .expect("queued mirror command");
+    assert_eq!(commands.len(), 1);
+    assert!(commands[0].contains("--country 'Japan,China'"));
+    assert!(app.pending_mirror_defaults.is_none());
+    press(&mut app, KeyCode::Esc);
+    assert!(app.pending_update_commands.is_none());
+}
+
+/// What: Confirm a saved multi-country draft reaches the authentication boundary intact.
+/// Inputs: A prompt-only privilege fixture, enabled mirrors, an adjusted count and a custom country.
+/// Output: Both preferences are pending until cancellation, which drops both.
+/// Details: Never authenticate or dispatch an executor request.
+#[test]
+fn mirror_defaults_are_pending_only_until_auth_cancellation() {
+    let _fixture = PrivilegeFixture::new(AuthMode::Prompt, false);
+    let mut app = AppState {
+        modal: update_modal(false),
+        dry_run: false,
+        ..Default::default()
+    };
+    let Modal::SystemUpdate { mirrors, .. } = &mut app.modal else {
+        unreachable!()
+    };
+    mirrors.scope = pacsea::state::mirrors::Scope::parse("Japan, China, Local Region");
+    for key in [
+        KeyCode::Char(' '),
+        KeyCode::Char('+'),
+        KeyCode::Down,
+        KeyCode::Char(' '),
+        KeyCode::Enter,
+    ] {
+        press(&mut app, key);
+    }
+    assert_eq!(
+        app.pending_mirror_defaults,
+        Some(("Japan, China, Local Region".to_string(), 11))
+    );
+    press(&mut app, KeyCode::Esc);
+    assert!(app.pending_mirror_defaults.is_none());
+    assert!(app.pending_executor_request.is_none());
+}
+
+/// What: Send an opted-in refresh through the fixture-backed authentication path.
+/// Inputs: Multi-country update with cache cleanup following the mirror command.
+/// Output: The executor receives the full preferences and a grouped cache fallback.
+/// Details: The receiver is never run. A failed earlier command must bypass every cache alternative.
+#[test]
+fn mirror_defaults_follow_the_authenticated_request() {
+    let fixture = PrivilegeFixture::new(AuthMode::Prompt, false);
+    fixture.accept_password("fixture-password");
+    let mut app = AppState {
+        modal: update_modal(true),
+        dry_run: false,
+        ..Default::default()
+    };
+    let Modal::SystemUpdate {
+        mirrors,
+        do_cache,
+        do_mirrors,
+        ..
+    } = &mut app.modal
+    else {
+        unreachable!()
+    };
+    mirrors.scope = pacsea::state::mirrors::Scope::parse("China, Japan");
+    *do_cache = true;
+    *do_mirrors = true;
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Enter);
+    for ch in "fixture-password".chars() {
+        press(&mut app, KeyCode::Char(ch));
+    }
+    press(&mut app, KeyCode::Enter);
+    let Some(ExecutorRequest::Update {
+        commands,
+        mirror_defaults,
+        ..
+    }) = &app.pending_executor_request
+    else {
+        panic!("missing authenticated request")
+    };
+    assert_eq!(
+        mirror_defaults.as_ref(),
+        Some(&("China, Japan".to_owned(), 10))
+    );
+    assert!(commands[0].contains("--country 'China,Japan'"));
+    let cleanup = commands.last().expect("cache cleanup");
+    assert!(cleanup.starts_with("{ ") && cleanup.ends_with("true; }"));
+    assert!(app.pending_mirror_defaults.is_none());
 }

@@ -67,6 +67,12 @@ pub enum ExecutorRequest {
         /// `true` only for the AUR leg queued after the official leg of the same system
         /// update: it continues that run's `pacman.log` window instead of opening a new one.
         continues_window: bool,
+        /// Mirror countries and count to save as defaults once the first command succeeds.
+        ///
+        /// The caller sets this only when the user opted to keep the selection and
+        /// `commands[0]` is the mirror refresh. The executor saves both values together after
+        /// that command exits 0 in a real (non-dry-run) run, whatever the later commands do.
+        mirror_defaults: Option<(String, u16)>,
     },
     /// Restart running systemd services after a package run (A.16 wave 1).
     RestartServices {
@@ -431,6 +437,34 @@ pub fn build_update_command_for_executor(
     password: Option<&str>,
     dry_run: bool,
 ) -> Result<String, String> {
+    build_update_command_with_checkpoint(commands, password, dry_run, None)
+}
+
+/// What: Build the system update command, optionally recording when the first command succeeds.
+///
+/// Inputs:
+/// - `commands`: Commands to execute in sequence.
+/// - `password`: Optional sudo password; only signals that the executor supplies it on stdin.
+/// - `dry_run`: Whether to run in dry-run mode.
+/// - `first_success_marker`: File the shell creates right after `commands[0]` exits 0.
+///
+/// Output:
+/// - Command string ready for `PTY` execution.
+///
+/// Details:
+/// - Same chain as [`build_update_command_for_executor`]; with a marker, see
+///   [`join_update_commands`]. Dry runs never get a marker because nothing really runs.
+///
+/// # Errors
+///
+/// Returns `Err` when the configured privilege tool cannot be resolved for non-dry-run paths
+/// or credential warm-up.
+pub fn build_update_command_with_checkpoint(
+    commands: &[String],
+    password: Option<&str>,
+    dry_run: bool,
+    first_success_marker: Option<&std::path::Path>,
+) -> Result<String, String> {
     use super::utils::shell_single_quote;
 
     if commands.is_empty() {
@@ -491,7 +525,8 @@ pub fn build_update_command_for_executor(
             .collect()
     };
 
-    let joined = processed_commands.join(" && ");
+    let marker = if dry_run { None } else { first_success_marker };
+    let joined = join_update_commands(&processed_commands, marker);
 
     // Warm up privilege credentials so internal sudo/doas calls don't re-prompt.
     if password.is_some() {
@@ -502,6 +537,38 @@ pub fn build_update_command_for_executor(
     }
 
     Ok(joined)
+}
+
+/// What: Chain update commands with `&&`, optionally creating a marker after the first one.
+///
+/// Inputs:
+/// - `commands`: Fully processed commands (privilege and password wrapping already applied).
+/// - `first_success_marker`: File to create once `commands[0]` has exited 0.
+///
+/// Output:
+/// - `a && b && c` without a marker. With one, `a` becomes the group `{ a<newline>}`,
+///   followed by `{ : 2>/dev/null >'marker' || :; }`, then `b && c`, all joined by `&&`.
+///
+/// Details:
+/// - The first command is grouped so its own `;`, `||` or trailing comment cannot let the
+///   marker run after a failure; the group's status is the command's own exit status.
+/// - Creating the marker never fails the chain: if the file cannot be created the update
+///   continues and the defaults are simply not saved.
+/// - The marker path is single-quoted, so it is never interpreted by the shell.
+#[must_use]
+pub fn join_update_commands(
+    commands: &[String],
+    first_success_marker: Option<&std::path::Path>,
+) -> String {
+    let (Some(marker), Some((first, rest))) = (first_success_marker, commands.split_first()) else {
+        return commands.join(" && ");
+    };
+    let quoted = super::utils::shell_single_quote(&marker.to_string_lossy());
+    let mut parts = Vec::with_capacity(commands.len() + 1);
+    parts.push(format!("{{ {first}\n}}"));
+    parts.push(format!("{{ : 2>/dev/null >{quoted} || :; }}"));
+    parts.extend(rest.iter().cloned());
+    parts.join(" && ")
 }
 
 /// What: Build scan command string for `PTY` execution (excluding aur-sleuth).
@@ -1178,5 +1245,68 @@ mod tests {
             build_downgrade_command_for_executor(&names, None, true).expect("build downgrade");
         assert!(dry.starts_with("echo DRY RUN:"));
         assert!(dry.contains(&format!("{bin} downgrade linux linux-headers")));
+    }
+
+    #[test]
+    /// What: Without a marker the update chain is the plain `&&` join.
+    ///
+    /// Inputs:
+    /// - Two commands and no marker.
+    ///
+    /// Output:
+    /// - `a && b`, byte-for-byte as before mirror defaults existed.
+    ///
+    /// Details:
+    /// - Guards unrelated update runs against any change in shape.
+    fn join_update_commands_without_marker_is_unchanged() {
+        let cmds = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(join_update_commands(&cmds, None), "a && b");
+        assert_eq!(join_update_commands(&[], None), "");
+    }
+
+    #[test]
+    /// What: With a marker, the marker step sits right after the grouped first command.
+    ///
+    /// Inputs:
+    /// - A first command ending in a comment, a second command and a path with a quote.
+    ///
+    /// Output:
+    /// - The first command is grouped and closed on a new line, the marker path is quoted,
+    ///   and the remaining commands follow in order.
+    ///
+    /// Details:
+    /// - Pure string check; nothing runs.
+    fn join_update_commands_inserts_quoted_marker_after_first() {
+        let cmds = vec!["refresh # note".to_string(), "update".to_string()];
+        let marker = std::path::Path::new("/tmp/pac'sea/ok");
+        let joined = join_update_commands(&cmds, Some(marker));
+        assert_eq!(
+            joined,
+            "{ refresh # note\n} && { : 2>/dev/null >'/tmp/pac'\"'\"'sea/ok' || :; } && update"
+        );
+    }
+
+    #[test]
+    /// What: Dry runs never receive a marker, so they can never save defaults.
+    ///
+    /// Inputs:
+    /// - A dry-run update with a marker path.
+    ///
+    /// Output:
+    /// - The command contains only `echo DRY RUN:` steps and no marker path.
+    ///
+    /// Details:
+    /// - Dry-run building needs no privilege tool.
+    fn update_checkpoint_is_ignored_in_dry_run() {
+        let marker = std::path::Path::new("/tmp/pacsea-marker-test/ok");
+        let cmd = build_update_command_with_checkpoint(
+            &["refresh".to_string(), "update".to_string()],
+            None,
+            true,
+            Some(marker),
+        )
+        .expect("dry-run update");
+        assert!(!cmd.contains("pacsea-marker-test"), "{cmd}");
+        assert_eq!(cmd, "echo DRY RUN: 'refresh' && echo DRY RUN: 'update'");
     }
 }

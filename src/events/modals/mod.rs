@@ -44,7 +44,7 @@ mod restore;
 mod scan;
 mod service_restart;
 mod sudo_timestamp_setup;
-mod system_update;
+pub(super) mod system_update;
 
 #[cfg(test)]
 mod tests;

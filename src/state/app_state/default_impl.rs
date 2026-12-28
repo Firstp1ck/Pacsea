@@ -778,6 +778,7 @@ impl Default for AppState {
             pending_post_summary_items: None,
             pending_custom_command: None,
             pending_update_commands: None,
+            pending_mirror_defaults: None,
             pending_repo_apply_commands: None,
             pending_repo_apply_summary: None,
             pending_repo_apply_overlap_check: None,

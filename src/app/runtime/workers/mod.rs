@@ -8,6 +8,9 @@ pub mod comments;
 pub mod details;
 /// Package installation/removal executor worker.
 pub mod executor;
+/// Mirror-default persistence after a successful mirror refresh in a system update.
+#[cfg(not(target_os = "windows"))]
+pub mod mirror_defaults;
 /// News feed filtering and worker functions.
 pub mod news;
 /// News article content fetching worker.

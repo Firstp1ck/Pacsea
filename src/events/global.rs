@@ -173,35 +173,14 @@ pub(in crate::events) fn handle_options_installed_only_toggle(
 /// Details:
 /// - Opens `SystemUpdate` modal with default settings.
 pub(super) fn handle_options_system_update(app: &mut AppState) {
-    let countries = vec![
-        "Worldwide".to_string(),
-        "Germany".to_string(),
-        "United States".to_string(),
-        "United Kingdom".to_string(),
-        "France".to_string(),
-        "Netherlands".to_string(),
-        "Sweden".to_string(),
-        "Canada".to_string(),
-        "Australia".to_string(),
-        "Japan".to_string(),
-    ];
     let prefs = crate::theme::settings();
-    let initial_country_idx = {
-        let sel = prefs
-            .selected_countries
-            .split(',')
-            .next()
-            .map_or_else(|| "Worldwide".to_string(), |s| s.trim().to_string());
-        countries.iter().position(|c| c == &sel).unwrap_or(0)
-    };
     app.modal = crate::state::Modal::SystemUpdate {
         do_mirrors: false,
         do_pacman: true,
         force_sync: false,
         do_aur: true,
         do_cache: false,
-        country_idx: initial_country_idx,
-        countries,
+        mirrors: crate::state::mirrors::Mirrors::new(&prefs.selected_countries),
         mirror_count: prefs.mirror_count,
         cursor: 0,
     };

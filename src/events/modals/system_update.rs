@@ -1,32 +1,15 @@
 //! System update modal handling.
-
-use crossterm::event::{KeyCode, KeyEvent};
-
 use crate::logic::distro;
-use crate::state::AppState;
+use crate::state::{
+    AppState,
+    mirrors::{Hit, Mirrors, Picker},
+};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-/// What: Handle key events for `SystemUpdate` modal.
-///
-/// Inputs:
-/// - `ke`: Key event
-/// - `app`: Mutable application state
-/// - `do_mirrors`: Mutable reference to mirrors flag
-/// - `do_pacman`: Mutable reference to pacman flag
-/// - `force_sync`: Mutable reference to force sync flag (toggled with Left/Right on pacman row)
-/// - `do_aur`: Mutable reference to AUR flag
-/// - `do_cache`: Mutable reference to cache flag
-/// - `country_idx`: Mutable reference to selected country index
-/// - `countries`: Available countries list
-/// - `mirror_count`: Mutable reference to mirror count
-/// - `cursor`: Mutable reference to cursor position
-///
-/// Output:
-/// - `Some(true)` if Enter was pressed and commands were executed, `Some(false)` otherwise, `None` if not handled
-///
-/// Details:
-/// - Handles Esc/q to close, navigation, toggles, and Enter to execute update commands
-/// - Left/Right on row 1 (pacman) toggles between Normal (-Syu) and Force Sync (-Syyu)
-/// - Left/Right on row 4 (country) cycles through countries
+/// What: Handle a key in the System Update checklist.
+/// Inputs: The active key, app and mutable session choices.
+/// Output: True on submission, false on navigation, None for an unrecognized key.
+/// Details: All printable letters, including j/k/q, belong to search inside the picker.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn handle_system_update(
     ke: KeyEvent,
@@ -36,82 +19,37 @@ pub(super) fn handle_system_update(
     force_sync: &mut bool,
     do_aur: &mut bool,
     do_cache: &mut bool,
-    country_idx: &mut usize,
-    countries: &[String],
+    mirrors: &mut Mirrors,
     mirror_count: &mut u16,
     cursor: &mut usize,
 ) -> Option<bool> {
+    mirrors.hits.clear();
+    if let Some(picker) = &mut mirrors.picker {
+        if let Some(action) = picker_key(picker, ke) {
+            picker_action(mirrors, do_mirrors, action);
+        }
+        return Some(false);
+    }
     match ke.code {
-        KeyCode::Esc | KeyCode::Char('q') => {
-            app.modal = crate::state::Modal::None;
-            Some(false)
-        }
-        KeyCode::Up | KeyCode::Char('k') => {
-            if *cursor > 0 {
-                *cursor -= 1;
-            }
-            Some(false)
-        }
-        KeyCode::Down | KeyCode::Char('j') => {
-            let max = 4; // 4 options (0..3) + country row (index 4)
-            if *cursor < max {
-                *cursor += 1;
-            }
-            Some(false)
-        }
-        KeyCode::Left => {
-            match *cursor {
-                // Toggle sync mode on pacman row
-                1 => *force_sync = !*force_sync,
-                // Cycle countries on country row
-                4 if !countries.is_empty() => {
-                    if *country_idx == 0 {
-                        *country_idx = countries.len() - 1;
-                    } else {
-                        *country_idx -= 1;
-                    }
-                }
-                _ => {}
-            }
-            Some(false)
-        }
-        KeyCode::Right | KeyCode::Tab => {
-            match *cursor {
-                // Toggle sync mode on pacman row
-                1 => *force_sync = !*force_sync,
-                // Cycle countries on country row
-                4 if !countries.is_empty() => {
-                    *country_idx = (*country_idx + 1) % countries.len();
-                }
-                _ => {}
-            }
-            Some(false)
-        }
+        KeyCode::Esc | KeyCode::Char('q') => app.modal = crate::state::Modal::None,
+        KeyCode::Up | KeyCode::Char('k') => *cursor = move_cursor(*cursor, *do_mirrors, false),
+        KeyCode::Down | KeyCode::Char('j') => *cursor = move_cursor(*cursor, *do_mirrors, true),
+        KeyCode::Right | KeyCode::Tab if *cursor == 0 => mirrors.open(),
+        KeyCode::Left | KeyCode::Right | KeyCode::Tab if *cursor == 1 => *force_sync = !*force_sync,
         KeyCode::Char(' ') => {
-            match *cursor {
-                0 => *do_mirrors = !*do_mirrors,
-                1 => *do_pacman = !*do_pacman,
-                2 => *do_aur = !*do_aur,
-                3 => *do_cache = !*do_cache,
-                _ => {}
-            }
-            Some(false)
+            let value = match *cursor {
+                0 => do_mirrors,
+                1 => do_pacman,
+                2 => do_aur,
+                3 => do_cache,
+                4 => &mut mirrors.remember,
+                _ => return None,
+            };
+            *value = !*value;
         }
-        KeyCode::Char('-') => {
-            // Decrease mirror count when focused on the country/count row
-            if *cursor == 4 && *mirror_count > 1 {
-                *mirror_count -= 1;
-                crate::theme::save_mirror_count(*mirror_count);
-            }
-            Some(false)
-        }
-        KeyCode::Char('+') => {
-            // Increase mirror count when focused on the country/count row
-            if *cursor == 4 && *mirror_count < 200 {
-                *mirror_count += 1;
-                crate::theme::save_mirror_count(*mirror_count);
-            }
-            Some(false)
+        KeyCode::Char('+' | '-') if *cursor == 0 && *do_mirrors && mirrors.uses_count() => {
+            let delta = if ke.code == KeyCode::Char('+') { 1 } else { -1 };
+            *mirror_count = mirror_count.saturating_add_signed(delta).clamp(1, 200);
         }
         KeyCode::Enter | KeyCode::Char('\n' | '\r') => {
             handle_system_update_enter(
@@ -121,53 +59,139 @@ pub(super) fn handle_system_update(
                 *force_sync,
                 *do_aur,
                 *do_cache,
-                *country_idx,
-                countries,
+                mirrors,
                 *mirror_count,
             );
-            Some(true)
+            return Some(true);
         }
-        _ => None,
+        _ => return None,
     }
+    Some(false)
+}
+
+/// The optional save checkbox follows Mirrors without changing the other action IDs.
+fn move_cursor(row: usize, enabled: bool, down: bool) -> usize {
+    match (row, enabled, down) {
+        (0, true, true) | (1, true, false) => 4,
+        (4, _, true) => 1,
+        (4, _, false) => 0,
+        (_, _, true) => (row + 1).min(3),
+        (_, _, false) => row.saturating_sub(1),
+    }
+}
+
+/// What: Process keys locally to the picker.
+/// Inputs: Picker draft and keyboard event.
+/// Output: An enclosing action when needed.
+/// Details: Search Enter toggles only the match. A second Enter applies the draft.
+fn picker_key(p: &mut Picker, key: KeyEvent) -> Option<Hit> {
+    match key.code {
+        KeyCode::Esc => return Some(Hit::Back),
+        KeyCode::Enter | KeyCode::Char('\n' | '\r') if !p.editing => return Some(Hit::Apply),
+        KeyCode::Enter | KeyCode::Char('\n' | '\r') => p.toggle_current(),
+        KeyCode::Char(' ') if !p.editing => p.toggle_current(),
+        KeyCode::Up => p.navigate(-1),
+        KeyCode::Down => p.navigate(1),
+        KeyCode::PageDown => p.navigate(isize::try_from(p.page).unwrap_or(isize::MAX)),
+        KeyCode::PageUp => p.navigate(-isize::try_from(p.page).unwrap_or(isize::MAX)),
+        KeyCode::Tab => return Some(Hit::Selected),
+        KeyCode::Backspace => p.filter(None),
+        KeyCode::Char(c)
+            if !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                && (c.is_alphanumeric() || " -_.'/".contains(c)) =>
+        {
+            p.filter(Some(c));
+        }
+        _ => {}
+    }
+    None
+}
+
+/// What: Apply keyboard and pointer actions to one draft.
+/// Inputs: Session, enable flag and target from the current frame.
+/// Output: Updates the draft or returns to System Update.
+/// Details: No settings are written and an empty draft cannot broaden the filter.
+fn picker_action(mirrors: &mut Mirrors, enabled: &mut bool, hit: Hit) {
+    let Some(p) = &mut mirrors.picker else { return };
+    match hit {
+        Hit::Back if p.back() => mirrors.picker = None,
+        Hit::Apply if p.draft.valid() && !p.unsupported(mirrors.provider) => {
+            mirrors.scope = p.draft.clone();
+            *enabled = true;
+            mirrors.picker = None;
+        }
+        Hit::Country(name) => {
+            if let Some(index) = p.matches().iter().position(|n| **n == name) {
+                p.row = index + 1;
+            }
+            p.toggle(name);
+        }
+        Hit::Worldwide => p.worldwide(),
+        Hit::Search => p.filter(Some('/')),
+        Hit::Current => p.toggle_current(),
+        Hit::Selected => p.switch_list(),
+        _ => {}
+    }
+}
+
+/// What: Dispatch pointer input using the same handlers as keyboard navigation.
+/// Inputs: The current modal, click location, or wheel direction.
+/// Output: Mutates only the active System Update dialog.
+/// Details: Targets are cleared after changes and rebuilt on the next frame.
+pub(in crate::events) fn mouse(app: &mut AppState, x: u16, y: u16, wheel: Option<KeyCode>) {
+    let crate::state::Modal::SystemUpdate {
+        cursor,
+        mirrors,
+        do_mirrors,
+        ..
+    } = &mut app.modal
+    else {
+        return;
+    };
+    let key = if let Some(code) = wheel {
+        code
+    } else {
+        let Some((_, hit)) = mirrors
+            .hits
+            .iter()
+            .rev()
+            .find(|(r, _)| x >= r.x && x < r.right() && y >= r.y && y < r.bottom())
+            .cloned()
+        else {
+            return;
+        };
+        mirrors.hits.clear();
+        match hit {
+            Hit::Toggle(i) => {
+                *cursor = i;
+                KeyCode::Char(' ')
+            }
+            Hit::Edit(i) => {
+                *cursor = i;
+                KeyCode::Right
+            }
+            Hit::Count(delta) => {
+                *cursor = 0;
+                KeyCode::Char(if delta > 0 { '+' } else { '-' })
+            }
+            other => {
+                picker_action(mirrors, do_mirrors, other);
+                return;
+            }
+        }
+    };
+    let modal = std::mem::take(&mut app.modal);
+    super::handlers::handle_system_update_modal(
+        KeyEvent::new(key, KeyModifiers::empty()),
+        app,
+        modal,
+    );
 }
 
 #[cfg(test)]
 mod tests;
-
-/// What: Resolve the mirror-refresh command from the modal's country selection and settings.
-///
-/// Inputs:
-/// - `country_idx`: Selected country index in the modal.
-/// - `countries`: Available countries list.
-/// - `mirror_count`: Number of mirrors to use.
-///
-/// Output:
-/// - `Ok(command)` with the distro-aware mirror refresh script, `Err(message)` when the
-///   privilege tool cannot be resolved.
-///
-/// Details:
-/// - "Worldwide" in the modal falls back to `selected_countries` from settings.
-/// - Persists the effective selection back to `settings.conf`.
-fn build_mirror_update_command(
-    country_idx: usize,
-    countries: &[String],
-    mirror_count: u16,
-) -> Result<String, String> {
-    let sel = if country_idx < countries.len() {
-        countries[country_idx].as_str()
-    } else {
-        "Worldwide"
-    };
-    let prefs = crate::theme::settings();
-    let countries_arg = if sel == "Worldwide" {
-        prefs.selected_countries.as_str()
-    } else {
-        sel
-    };
-    crate::theme::save_selected_countries(countries_arg);
-    crate::theme::save_mirror_count(mirror_count);
-    distro::mirror_update_command(countries_arg, mirror_count)
-}
 
 /// What: Build and execute system update commands using executor pattern.
 ///
@@ -178,8 +202,7 @@ fn build_mirror_update_command(
 /// - `force_sync`: Whether to force sync databases (use -Syyu instead of -Syu)
 /// - `do_aur`: Whether to update AUR packages
 /// - `do_cache`: Whether to clean cache
-/// - `country_idx`: Selected country index
-/// - `countries`: Available countries list
+/// - `mirrors`: Chosen countries and explicit save preference.
 /// - `mirror_count`: Number of mirrors to use
 ///
 /// Output:
@@ -198,8 +221,7 @@ fn handle_system_update_enter(
     force_sync: bool,
     do_aur: bool,
     do_cache: bool,
-    country_idx: usize,
-    countries: &[String],
+    mirrors: &Mirrors,
     mirror_count: u16,
 ) {
     maybe_show_long_run_auth_preflight_warning(app);
@@ -214,8 +236,10 @@ fn handle_system_update_enter(
     }
 
     let mut cmds: Vec<String> = Vec::new();
+    let mirror_defaults = (do_mirrors && mirrors.remember && !app.dry_run)
+        .then(|| (mirrors.scope.csv(), mirror_count));
     if do_mirrors {
-        match build_mirror_update_command(country_idx, countries, mirror_count) {
+        match distro::mirror_update_command(&mirrors.scope.csv(), mirror_count) {
             Ok(cmd) => cmds.push(cmd),
             Err(msg) => {
                 app.modal = crate::state::Modal::Alert { message: msg };
@@ -264,7 +288,7 @@ fn handle_system_update_enter(
             tool,
             "pacman -Sc --noconfirm",
         ));
-        cmds.push(format!("((command -v paru >/dev/null 2>&1 || {bin} pacman -Qi paru >/dev/null 2>&1) && paru -Sc --noconfirm) || ((command -v yay >/dev/null 2>&1 || {bin} pacman -Qi yay >/dev/null 2>&1) && yay -Sc --noconfirm) || true"));
+        cmds.push(format!("{{ ((command -v paru >/dev/null 2>&1 || {bin} pacman -Qi paru >/dev/null 2>&1) && paru -Sc --noconfirm) || ((command -v yay >/dev/null 2>&1 || {bin} pacman -Qi yay >/dev/null 2>&1) && yay -Sc --noconfirm) || true; }}"));
     }
     if cmds.is_empty() {
         app.modal = crate::state::Modal::Alert {
@@ -275,6 +299,7 @@ fn handle_system_update_enter(
 
     // In test mode with PACSEA_TEST_OUT, spawn terminal directly to allow tests to verify terminal argument shapes
     // This bypasses the executor pattern which runs commands in PTY
+    #[cfg(debug_assertions)]
     if std::env::var("PACSEA_TEST_OUT").is_ok() {
         crate::install::spawn_shell_commands_in_terminal(&cmds);
         app.modal = crate::state::Modal::None;
@@ -297,6 +322,7 @@ fn handle_system_update_enter(
                 };
                 app.pending_executor_request = Some(crate::install::ExecutorRequest::Update {
                     commands: cmds,
+                    mirror_defaults,
                     password: None,
                     dry_run: app.dry_run,
                     continues_window: false,
@@ -330,6 +356,7 @@ fn handle_system_update_enter(
         };
         app.pending_executor_request = Some(crate::install::ExecutorRequest::Update {
             commands: cmds,
+            mirror_defaults,
             password: None,
             dry_run: app.dry_run,
             continues_window: false,
@@ -339,6 +366,7 @@ fn handle_system_update_enter(
 
     // Store update commands for processing after password prompt.
     app.pending_update_commands = Some(cmds);
+    app.pending_mirror_defaults = mirror_defaults;
 
     // Prompt mode with stdin-capable tools still uses in-app password entry.
     app.modal = crate::state::Modal::PasswordPrompt {

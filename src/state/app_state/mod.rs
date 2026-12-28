@@ -950,6 +950,8 @@ pub struct AppState {
     pub pending_custom_command: Option<String>,
     /// Update commands to execute after password prompt (for system update).
     pub pending_update_commands: Option<Vec<String>>,
+    /// Opted-in mirror defaults pending authentication for this update only.
+    pub pending_mirror_defaults: Option<(String, u16)>,
     /// Repo apply commands after password prompt (custom `repos.conf` apply).
     pub pending_repo_apply_commands: Option<Vec<String>>,
     /// Summary lines to seed `PreflightExec` when starting a repo apply.
