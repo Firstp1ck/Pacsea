@@ -80,10 +80,6 @@ static CIRCUIT_BREAKERS: LazyLock<Mutex<HashMap<String, CircuitBreakerState>>> =
 
 /// Maximum number of recent outcomes to track for failure rate calculation.
 const CIRCUIT_BREAKER_HISTORY_SIZE: usize = 10;
-/// Failure rate threshold to open circuit (50% = 5 failures out of 10).
-/// Used in calculation: `failure_count * 2 >= total_count` (equivalent to `>= 0.5`).
-#[allow(dead_code)]
-const CIRCUIT_BREAKER_FAILURE_THRESHOLD: f64 = 0.5;
 /// Cooldown period before transitioning from `Open` to `HalfOpen` (60 seconds).
 const CIRCUIT_BREAKER_COOLDOWN_SECS: u64 = 60;
 

@@ -241,30 +241,29 @@ fn handle_install_scroll(
 
     if app.installed_only_mode {
         let len = app.remove_list.len();
-        if len > 0 {
-            match m.kind {
-                MouseEventKind::ScrollUp => {
-                    if let Some(sel) = app.remove_state.selected() {
-                        let new = sel.saturating_sub(1);
-                        app.remove_state.select(Some(new));
-                        crate::events::utils::refresh_remove_details(app, details_tx);
-                        true
-                    } else {
-                        false
-                    }
-                }
-                MouseEventKind::ScrollDown => {
-                    let sel = app.remove_state.selected().unwrap_or(0);
-                    let max = len.saturating_sub(1);
-                    let new = std::cmp::min(sel.saturating_add(1), max);
+        if len == 0 {
+            return false;
+        }
+        match m.kind {
+            MouseEventKind::ScrollUp => {
+                if let Some(sel) = app.remove_state.selected() {
+                    let new = sel.saturating_sub(1);
                     app.remove_state.select(Some(new));
                     crate::events::utils::refresh_remove_details(app, details_tx);
                     true
+                } else {
+                    false
                 }
-                _ => false,
             }
-        } else {
-            false
+            MouseEventKind::ScrollDown => {
+                let sel = app.remove_state.selected().unwrap_or(0);
+                let max = len.saturating_sub(1);
+                let new = std::cmp::min(sel.saturating_add(1), max);
+                app.remove_state.select(Some(new));
+                crate::events::utils::refresh_remove_details(app, details_tx);
+                true
+            }
+            _ => false,
         }
     } else {
         let inds = crate::ui::helpers::filtered_install_indices(app);
@@ -362,30 +361,29 @@ fn handle_downgrade_scroll(
     }
 
     let len = app.downgrade_list.len();
-    if len > 0 {
-        match m.kind {
-            MouseEventKind::ScrollUp => {
-                if let Some(sel) = app.downgrade_state.selected() {
-                    let new = sel.saturating_sub(1);
-                    app.downgrade_state.select(Some(new));
-                    crate::events::utils::refresh_downgrade_details(app, details_tx);
-                    true
-                } else {
-                    false
-                }
-            }
-            MouseEventKind::ScrollDown => {
-                let sel = app.downgrade_state.selected().unwrap_or(0);
-                let max = len.saturating_sub(1);
-                let new = std::cmp::min(sel.saturating_add(1), max);
+    if len == 0 {
+        return false;
+    }
+    match m.kind {
+        MouseEventKind::ScrollUp => {
+            if let Some(sel) = app.downgrade_state.selected() {
+                let new = sel.saturating_sub(1);
                 app.downgrade_state.select(Some(new));
                 crate::events::utils::refresh_downgrade_details(app, details_tx);
                 true
+            } else {
+                false
             }
-            _ => false,
         }
-    } else {
-        false
+        MouseEventKind::ScrollDown => {
+            let sel = app.downgrade_state.selected().unwrap_or(0);
+            let max = len.saturating_sub(1);
+            let new = std::cmp::min(sel.saturating_add(1), max);
+            app.downgrade_state.select(Some(new));
+            crate::events::utils::refresh_downgrade_details(app, details_tx);
+            true
+        }
+        _ => false,
     }
 }
 

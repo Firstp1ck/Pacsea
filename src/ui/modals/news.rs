@@ -232,7 +232,7 @@ fn format_news_item(
             let text = item
                 .summary
                 .as_ref()
-                .map_or_else(|| item.title.as_str(), String::as_str);
+                .map_or(item.title.as_str(), String::as_str);
             (text.to_string(), true)
         }
         NewsFeedSource::ArchNews => {
