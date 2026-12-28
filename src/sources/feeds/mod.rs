@@ -590,35 +590,6 @@ where
 /// Limit for continuation fetching (effectively unlimited).
 const CONTINUATION_LIMIT: usize = 1000;
 
-/// What: Fetch continuation items for background loading after initial batch.
-///
-/// Inputs:
-/// - `installed`: Set of installed package names.
-/// - `initial_ids`: IDs of items already fetched in initial batch.
-///
-/// Output:
-/// - `Ok(Vec<NewsFeedItem>)`: Additional items not in initial batch.
-///
-/// # Errors
-/// - Network errors when fetching from any source.
-/// - Parsing errors from upstream feeds.
-///
-/// Details:
-/// - Fetches items from all sources with a high limit (1000).
-/// - Filters out items already in `initial_ids`.
-/// - Used by background continuation worker to stream additional items to UI.
-pub async fn fetch_continuation_items<HS, HI>(
-    installed: &HashSet<String, HS>,
-    initial_ids: &HashSet<String, HI>,
-) -> Result<Vec<NewsFeedItem>>
-where
-    HS: std::hash::BuildHasher + Send + Sync + 'static,
-    HI: std::hash::BuildHasher + Send + Sync,
-{
-    let toolkit = crate::integrations::arch_toolkit::ToolkitContext::new()?;
-    fetch_continuation_items_with_context(installed, initial_ids, &toolkit).await
-}
-
 /// What: Fetch continuation feed rows with a shared toolkit context.
 ///
 /// Inputs:

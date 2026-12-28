@@ -403,24 +403,6 @@ mod size_tests {
     }
 }
 
-/// What: Fetch package details for either official repositories or AUR, based on the item's source.
-///
-/// Inputs:
-/// - `item`: Package to fetch details for.
-///
-/// Output:
-/// - `Ok(PackageDetails)` on success; `Err` if retrieval or parsing fails.
-///
-/// # Errors
-/// - Returns `Err` when network request fails (curl execution error)
-/// - Returns `Err` when package details cannot be fetched from official repositories or AUR
-/// - Returns `Err` when response parsing fails (invalid JSON or missing fields)
-///
-pub async fn fetch_details(item: PackageItem) -> Result<PackageDetails> {
-    let context = ToolkitContext::new()?;
-    fetch_details_with_context(&context, item).await
-}
-
 /// What: Fetch package details with a caller-owned shared toolkit context.
 ///
 /// Inputs:

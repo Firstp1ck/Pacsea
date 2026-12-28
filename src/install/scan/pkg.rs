@@ -14,34 +14,6 @@ Details:
 #[cfg(not(target_os = "windows"))]
 use super::{common, summary};
 
-#[cfg(not(target_os = "windows"))]
-/// What: Assemble the shell command sequence used to scan an AUR package in a temporary workspace.
-///
-/// Input:
-/// - `pkg`: AUR package name to clone and analyse.
-///
-/// Output:
-/// - Ordered vector of shell fragments executed sequentially in a spawned terminal.
-///
-/// Details:
-/// - Handles repository fetching, `makepkg -o`, optional scanners, and summary reporting.
-/// - Ensures each step logs progress and tolerates partial failures where possible.
-/// - Note: Kept for backward compatibility; new code should use `build_scan_cmds_for_pkg_without_sleuth`.
-#[allow(dead_code)] // Kept for backward compatibility
-pub fn build_scan_cmds_for_pkg(pkg: &str) -> Vec<String> {
-    // All commands are joined with " && " and run in a single bash -lc invocation in a terminal.
-    // Keep each step resilient so later steps still run where possible.
-    let mut cmds: Vec<String> = Vec::new();
-
-    add_setup_commands(&mut cmds, pkg);
-    add_fetch_commands(&mut cmds, pkg);
-    add_makepkg_commands(&mut cmds, pkg);
-    add_all_scans(&mut cmds);
-    add_summary_commands(&mut cmds, pkg);
-
-    cmds
-}
-
 /// What: Assemble the shell command sequence for scanning (excluding aur-sleuth).
 ///
 /// Input:
@@ -194,28 +166,6 @@ fn add_makepkg_commands(cmds: &mut Vec<String>, _pkg: &str) {
     }) || echo 'makepkg -o failed or partially completed; continuing'".to_string());
 }
 
-/// What: Add all scan commands to command vector.
-///
-/// Input:
-/// - `cmds`: Mutable reference to command vector.
-///
-/// Output:
-/// - Appends all scan commands to the vector.
-/// - Note: Kept for backward compatibility; new code should use `add_scans_without_sleuth`.
-#[cfg(not(target_os = "windows"))]
-#[allow(dead_code)] // Kept for backward compatibility
-fn add_all_scans(cmds: &mut Vec<String>) {
-    common::add_pattern_exports(cmds);
-    common::add_clamav_scan(cmds);
-    common::add_trivy_scan(cmds);
-    common::add_semgrep_scan(cmds);
-    common::add_sleuth_scan(cmds);
-    common::add_shellcheck_scan(cmds);
-    common::add_shellcheck_risk_eval(cmds);
-    common::add_custom_pattern_scan(cmds);
-    common::add_virustotal_scan(cmds);
-}
-
 /// What: Add scan commands to command vector (excluding aur-sleuth).
 ///
 /// Input:
@@ -237,42 +187,6 @@ pub fn add_scans_without_sleuth(cmds: &mut Vec<String>) {
     common::add_shellcheck_risk_eval(cmds);
     common::add_custom_pattern_scan(cmds);
     common::add_virustotal_scan(cmds);
-}
-
-/// What: Add summary commands to command vector.
-///
-/// Input:
-/// - `cmds`: Mutable reference to command vector.
-/// - `_pkg`: Package name (unused, shell variable $pkg is set earlier).
-///
-/// Output:
-/// - Appends summary commands to the vector.
-/// - Note: Kept for backward compatibility; new code should use `add_summary_commands_without_sleuth`.
-///
-/// Details:
-/// - `_pkg` parameter is kept for API consistency but unused in Rust code.
-/// - The shell variable `$pkg` is set in `add_setup_commands()` earlier in the command chain.
-/// - The underscore prefix suppresses Rust/clippy warnings for intentionally unused parameters.
-#[cfg(not(target_os = "windows"))]
-#[allow(dead_code)] // Kept for backward compatibility
-fn add_summary_commands(cmds: &mut Vec<String>, _pkg: &str) {
-    // Note: _pkg is unused in Rust code; shell variable $pkg is used in command strings.
-    // Parameter kept for API consistency with other command builder functions.
-    // Final note with working directory for manual inspection
-    cmds.push("echo".to_string());
-    cmds.push("echo '--- Summary ---'".to_string());
-    cmds.push("echo -e '\\033[1;36m[📊] Summary\\033[0m'".to_string());
-    summary::add_overall_risk_calc(cmds);
-    summary::add_clamav_summary(cmds);
-    summary::add_trivy_summary(cmds);
-    summary::add_semgrep_summary(cmds);
-    summary::add_shellcheck_summary(cmds);
-    summary::add_shellcheck_risk_summary(cmds);
-    summary::add_sleuth_summary(cmds);
-    summary::add_custom_and_vt_summary(cmds);
-    cmds.push("echo".to_string());
-    cmds.push("echo \"Pacsea: scan finished. Working directory preserved: $work\"".to_string());
-    cmds.push("echo -e \"\\033[1;32m[✔] Pacsea: scan finished.\\033[0m Working directory preserved: $work\"".to_string());
 }
 
 /// What: Add summary commands to command vector (excluding aur-sleuth summary).
@@ -318,7 +232,7 @@ mod tests {
     /// What: Ensure scan command generation for AUR packages exports expected steps and annotations.
     ///
     /// Inputs:
-    /// - Package name `foobar` supplied to `build_scan_cmds_for_pkg`.
+    /// - Package name `foobar` supplied to `build_scan_cmds_for_pkg_without_sleuth`.
     ///
     /// Output:
     /// - Command list includes environment exports, git clone, makepkg fetch, optional scan sections, and summary note.
@@ -326,7 +240,7 @@ mod tests {
     /// Details:
     /// - Joins the command list to assert presence of key substrings, catching regressions in the scripted pipeline.
     fn build_scan_cmds_for_pkg_has_core_steps() {
-        let cmds = build_scan_cmds_for_pkg("foobar");
+        let cmds = build_scan_cmds_for_pkg_without_sleuth("foobar");
         let joined = cmds.join("\n");
 
         assert!(
